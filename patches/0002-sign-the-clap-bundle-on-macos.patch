@@ -1,0 +1,12 @@
+--- a/sdk/cmake/SonoreSDKHelpers.cmake
++++ b/sdk/cmake/SonoreSDKHelpers.cmake
+@@ -111,6 +111,9 @@
+       MACOSX_BUNDLE_BUNDLE_NAME "${TARGET}"
+       MACOSX_BUNDLE_GUI_IDENTIFIER "com.sonorie.${TARGET}")
+     _sonore_plugin_exports(${TARGET} clap_entry)
++    # GSDF patch 0002: the CLAP bundle was the one macOS bundle left unsigned; macOS skips or
++    # refuses an unsigned bundle exactly as described at _sonore_adhoc_sign.
++    _sonore_adhoc_sign(${TARGET})
+   elseif(UNIX)
+     # -Bsymbolic keeps our symbols ours when several plugins share a host process.
+     target_link_options(${TARGET} PRIVATE -Wl,-Bsymbolic)
