@@ -7,18 +7,18 @@ not available.
 
 | Format | CMake | Platforms |
 | --- | --- | --- |
-| CLAP | `sonore_add_clap`, or `CLAP` in `sonore_add_plugin` | Windows, Linux, macOS |
-| VST3 | `sonore_add_vst3`, or `VST3` | Windows, Linux, macOS |
-| Audio Unit (v2) | `sonore_add_au`, or `AU` (skipped off macOS) | macOS |
-| Audio Unit (v3) | `sonore_add_auv3`, or `AUV3` -- an app extension, see below | macOS, iOS and iPadOS |
-| LV2 | `sonore_add_lv2`, or `LV2` | Windows, Linux, macOS |
-| AAX (Native) | `sonore_add_aax`, or `AAX` -- with Avid's SDK, see below | Windows, macOS |
-| Standalone application | `sonore_add_standalone` | Windows, Linux, macOS, iOS and iPadOS (an app), Android (an APK) |
-| Browser (WebAssembly) | emscripten over `wasm_abi.h` | a browser, driven from an AudioWorklet (the worklet host is Sonorie's studio, not this repository) |
+| CLAP | `gsdf_add_clap`, or `CLAP` in `gsdf_add_plugin` | Windows, Linux, macOS |
+| VST3 | `gsdf_add_vst3`, or `VST3` | Windows, Linux, macOS |
+| Audio Unit (v2) | `gsdf_add_au`, or `AU` (skipped off macOS) | macOS |
+| Audio Unit (v3) | `gsdf_add_auv3`, or `AUV3` -- an app extension, see below | macOS, iOS and iPadOS |
+| LV2 | `gsdf_add_lv2`, or `LV2` | Windows, Linux, macOS |
+| AAX (Native) | `gsdf_add_aax`, or `AAX` -- with Avid's SDK, see below | Windows, macOS |
+| Standalone application | `gsdf_add_standalone` | Windows, Linux, macOS, iOS and iPadOS (an app), Android (an APK) |
+| Browser (WebAssembly) | emscripten over `wasm_abi.h` | a browser, driven from an AudioWorklet (the worklet host is not part of this SDK) |
 
 The CLAP wrapper owns the shared machinery: the DSP instance, parameters,
 state and the page bridge. Every other format adapts it, so a plugin cannot
-behave differently depending on which format a host loaded. `sonore_add_plugin`
+behave differently depending on which format a host loaded. `gsdf_add_plugin`
 compiles the source once and links that object into each format's bundle.
 
 VST3 is built against Steinberg's one-file C API header (VST 3.8.1,
@@ -28,7 +28,7 @@ not. The VST name and logo are optional; using them means following
 Steinberg's usage guidelines.
 
 The browser build takes the DSP half of the source, everything before
-`#include <sonore/plugin.h>`, so the preview runs the same DSP code as the
+`#include <gsdf/plugin.h>`, so the preview runs the same DSP code as the
 shipped plugin. The SDK's [README](../../README.md) has the emscripten command
 line and the functions the worklet calls.
 
@@ -78,15 +78,15 @@ the GPLv3, and this repository does not carry it. Unpack it anywhere and
 configure with its path:
 
 ```
-cmake -S . -B build -DSONORE_AAX_SDK_ROOT=C:/sdks/aax-sdk-2-9-0
+cmake -S . -B build -DGSDF_AAX_SDK_ROOT=C:/sdks/aax-sdk-2-9-0
 ```
 
 A generated project already names an AAX target, filed under the same two
 codes as its Audio Unit; in your own CMake it is one more call, or one more
-format in `sonore_add_plugin`:
+format in `gsdf_add_plugin`:
 
 ```
-sonore_add_aax(MyPluginAAX SOURCES plugin.cpp MANUFACTURER "Manu" PRODUCT "Mypl")
+gsdf_add_aax(MyPluginAAX SOURCES plugin.cpp MANUFACTURER "Manu" PRODUCT "Mypl")
 ```
 
 `MANUFACTURER` is your four-character code and `PRODUCT` this plugin's; Pro
@@ -115,17 +115,17 @@ iPadOS load (GarageBand, AUM, Cubasis, Logic Pro for iPad), and the only kind
 the Mac App Store accepts; Mac hosts load it beside an AUv2.
 
 ```
-sonore_add_auv3(MyPluginAUv3 SOURCES plugin.cpp
+gsdf_add_auv3(MyPluginAUv3 SOURCES plugin.cpp
   SUBTYPE "Myp3" MANUFACTURER "Manu" TYPE aufx VENDOR "My Company"
   NAME "My Plugin" BUNDLE_ID com.mycompany.myplugin VERSION 1.2.0)
 ```
 
-or `AUV3 MyPluginAUv3` (with `AUV3_SUBTYPE`) in `sonore_add_plugin`. A product
+or `AUV3 MyPluginAUv3` (with `AUV3_SUBTYPE`) in `gsdf_add_plugin`. A product
 shipping both formats gives the AUv3 its own subtype, or a Mac host sees one
 component twice. On the Mac the extension goes into a small app built beside
 it, `MyPluginAUv3.app` -- open it once, or put it in Applications, and every
 host lists the plugin. On iOS it goes into the plugin's own app: name it with
-`CONTAINER`, a `sonore_add_standalone` target.
+`CONTAINER`, a `gsdf_add_standalone` target.
 
 Both are signed ad hoc, which a Mac and a simulator run. Shipping needs your
 Developer ID (Mac) or a provisioning profile (iOS), and the App Store's review.
@@ -139,7 +139,7 @@ name; and either editor, the page or the native one.
 
 ## iPhone and iPad apps
 
-On iOS `sonore_add_standalone` builds `MyPluginApp.app`: the editor full screen
+On iOS `gsdf_add_standalone` builds `MyPluginApp.app`: the editor full screen
 inside the safe area, sound through RemoteIO while the app is in front, and a
 MIDI keyboard through CoreMIDI. An effect asks for the microphone once and hears
 it only while the sound goes to headphones or an interface -- through the
@@ -158,7 +158,7 @@ editor, and VoiceOver.
 ## Android apps
 
 Android has no plugin format a host loads, so a plugin there is an app, as it
-is with other frameworks. With the NDK's toolchain, `sonore_add_standalone`
+is with other frameworks. With the NDK's toolchain, `gsdf_add_standalone`
 builds `MyPluginApp.apk` beside the command-line program:
 
 ```
@@ -180,18 +180,18 @@ plugged in; and, for an effect, the microphone, by the same rule as on iOS.
 
 - **VST2.** Steinberg ended VST2 licensing in October 2018 and no longer
   distributes the SDK, so a plugin licensed after that date cannot legally ship
-  as VST2. `sonore_add_vst2()` is a configure error that says so. Every host that
+  as VST2. `gsdf_add_vst2()` is a configure error that says so. Every host that
   still loads VST2 also loads VST3 or CLAP.
 - **Plugins on Android.** There is no plugin format Android hosts share, so
   an Android build is an app (above).
-- **ARA** is a hook too (`sonore_add_ara()`): its SDK is Apache-2.0, but an ARA
+- **ARA** is a hook too (`gsdf_add_ara()`): its SDK is Apache-2.0, but an ARA
   plugin can only be proven inside an ARA host, and none is in the loop.
 
 ## Which format, which host, at run time
 
 A DSP that declares `setHostInfo` is told once, when the plugin is created,
 which host it is in. (An Audio Unit is told when its host names itself, which
-an AU host may not do; LV2 never says.) `sonore::PluginHostType` turns that
+an AU host may not do; LV2 never says.) `gsdf::PluginHostType` turns that
 into a known host and version, and `PluginHostType::getPluginLoadedAs()` says
 which format's entry point the host used.
 
@@ -202,19 +202,19 @@ capability instead.
 
 ```cpp
 // test-run
-#define SONORE_NUM_PARAMS 1
-#include <sonore/dsp.h>
-#include <sonore/plugin_host_type.h>
+#define GSDF_NUM_PARAMS 1
+#include <gsdf/dsp.h>
+#include <gsdf/plugin_host_type.h>
 
 #include <string>
 
-struct SonoreDsp {
+struct GsdfDsp {
   std::string hostLine; // [main thread] for the About box
 
-  void setHostInfo(const sonore::HostInfo& info) {
-    using Format = sonore::PluginHostType::PluginFormat;
-    const sonore::PluginHostType host(info);
-    const Format format = sonore::PluginHostType::getPluginLoadedAs();
+  void setHostInfo(const gsdf::HostInfo& info) {
+    using Format = gsdf::PluginHostType::PluginFormat;
+    const gsdf::PluginHostType host(info);
+    const Format format = gsdf::PluginHostType::getPluginLoadedAs();
     hostLine = std::string(host.getHostDescription()) + " " + host.getHostVersion() + ", as " +
                (format == Format::Clap         ? "CLAP"
                 : format == Format::Vst3       ? "VST3"
@@ -224,28 +224,28 @@ struct SonoreDsp {
                                                : "an unknown format");
   }
 
-  void prepare(const sonore::ProcessSpec&) {}
+  void prepare(const gsdf::ProcessSpec&) {}
 
-  void process(sonore::AudioBlock<float>& io, const float* p) {
-    const float g = sonore::dbToGain(p[0]);
+  void process(gsdf::AudioBlock<float>& io, const float* p) {
+    const float g = gsdf::dbToGain(p[0]);
     for (size_t c = 0; c < io.getNumChannels(); ++c)
       for (size_t i = 0; i < io.getNumSamples(); ++i) io.getChannelPointer(c)[i] *= g;
   }
 };
 
-#include <sonore/plugin.h>
+#include <gsdf/plugin.h>
 
-static const sonore::ParamInfo kParamTable[SONORE_NUM_PARAMS] = {
+static const gsdf::ParamInfo kParamTable[GSDF_NUM_PARAMS] = {
     {"gain", "Gain", "dB", -24.0f, 24.0f, 0.0f},
 };
 
-static const sonore::PluginDescriptor kDesc = {
+static const gsdf::PluginDescriptor kDesc = {
     "com.mycompany.hostaware", "Host Aware", "My Company", "1.0.0",
     "A gain that knows where it is.", "",
-    false, kParamTable, SONORE_NUM_PARAMS,
+    false, kParamTable, GSDF_NUM_PARAMS,
 };
 
-#include <sonore/formats.h>
+#include <gsdf/formats.h>
 ```
 
 (A gain with no smoothing, as here, zippers under automation; the

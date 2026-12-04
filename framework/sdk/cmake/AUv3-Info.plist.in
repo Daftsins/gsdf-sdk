@@ -17,22 +17,22 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>@SONORE_AUV3_DISPLAY_NAME@</string>
+  <string>@GSDF_AUV3_DISPLAY_NAME@</string>
   <key>CFBundleExecutable</key>
-  <string>@SONORE_AUV3_EXECUTABLE@</string>
+  <string>@GSDF_AUV3_EXECUTABLE@</string>
   <key>CFBundleIdentifier</key>
-  <string>@SONORE_AUV3_BUNDLE_ID@</string>
+  <string>@GSDF_AUV3_BUNDLE_ID@</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>@SONORE_AUV3_EXECUTABLE@</string>
+  <string>@GSDF_AUV3_EXECUTABLE@</string>
   <key>CFBundlePackageType</key>
   <string>XPC!</string>
   <key>CFBundleShortVersionString</key>
-  <string>@SONORE_AUV3_VERSION@</string>
+  <string>@GSDF_AUV3_VERSION@</string>
   <key>CFBundleVersion</key>
-  <string>@SONORE_AUV3_VERSION@</string>
-@SONORE_AUV3_PLATFORM_KEYS@
+  <string>@GSDF_AUV3_VERSION@</string>
+@GSDF_AUV3_PLATFORM_KEYS@
   <key>NSExtension</key>
   <dict>
     <key>NSExtensionAttributes</key>
@@ -41,24 +41,24 @@
       <array>
         <dict>
           <key>name</key>
-          <string>@SONORE_AUV3_VENDOR@: @SONORE_AUV3_DISPLAY_NAME@</string>
+          <string>@GSDF_AUV3_VENDOR@: @GSDF_AUV3_DISPLAY_NAME@</string>
           <key>description</key>
-          <string>@SONORE_AUV3_DISPLAY_NAME@</string>
+          <string>@GSDF_AUV3_DISPLAY_NAME@</string>
           <key>factoryFunction</key>
-          <string>@SONORE_AUV3_FACTORY_CLASS@</string>
+          <string>@GSDF_AUV3_FACTORY_CLASS@</string>
           <key>type</key>
-          <string>@SONORE_AUV3_TYPE@</string>
+          <string>@GSDF_AUV3_TYPE@</string>
           <key>subtype</key>
-          <string>@SONORE_AUV3_SUBTYPE@</string>
+          <string>@GSDF_AUV3_SUBTYPE@</string>
           <key>manufacturer</key>
-          <string>@SONORE_AUV3_MANUFACTURER@</string>
+          <string>@GSDF_AUV3_MANUFACTURER@</string>
           <key>version</key>
-          <integer>@SONORE_AUV3_VERSION_INT@</integer>
+          <integer>@GSDF_AUV3_VERSION_INT@</integer>
           <key>sandboxSafe</key>
           <true/>
           <key>tags</key>
           <array>
-            <string>@SONORE_AUV3_TAG@</string>
+            <string>@GSDF_AUV3_TAG@</string>
           </array>
         </dict>
       </array>
@@ -66,7 +66,7 @@
     <key>NSExtensionPointIdentifier</key>
     <string>com.apple.AudioUnit-UI</string>
     <key>NSExtensionPrincipalClass</key>
-    <string>@SONORE_AUV3_FACTORY_CLASS@</string>
+    <string>@GSDF_AUV3_FACTORY_CLASS@</string>
   </dict>
 </dict>
 </plist>

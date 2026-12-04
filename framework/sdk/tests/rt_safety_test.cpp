@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Sonore SDK: the real-time safety audit.
+// GSDF SDK: the real-time safety audit.
 //
 // Every audio SDK's documentation says the same thing: do not allocate, lock,
 // or touch the filesystem on the audio thread. Ours says it too, in comments,
@@ -35,11 +35,11 @@
 #include <vector>
 
 #include <clap/clap.h>
-#include <sonore/plugin.h>
+#include <gsdf/plugin.h>
 
 // Defined by clap_wrapper.h inside the plugin's own translation unit, which
 // this binary compiles into itself. A built plugin does not export it.
-extern "C" const sonore::PluginDescriptor* sonore_test_descriptor();
+extern "C" const gsdf::PluginDescriptor* gsdf_test_descriptor();
 
 // ── The counter ──────────────────────────────────────────────────────────────
 namespace {
@@ -125,8 +125,8 @@ void hostRequestRestart(const clap_host_t*) {}
 void hostRequestProcess(const clap_host_t*) {}
 void hostRequestCallback(const clap_host_t*) {}
 
-clap_host_t g_host = {CLAP_VERSION_INIT,       nullptr,          "com.sonorie.rt-audit",
-                      "Sonorie",               "",               "1.0",
+clap_host_t g_host = {CLAP_VERSION_INIT,       nullptr,          "dev.gsdf.rt-audit",
+                      "GSDF",               "",               "1.0",
                       hostGetExtension,        hostRequestRestart, hostRequestProcess,
                       hostRequestCallback};
 
@@ -208,7 +208,7 @@ int main() {
   // plugin.h states.
   {
     int which = -1;
-    const char* why = sonore::descriptorProblem(*sonore_test_descriptor(), &which);
+    const char* why = gsdf::descriptorProblem(*gsdf_test_descriptor(), &which);
     char line[256];
     if (why && which >= 0)
       std::snprintf(line, sizeof(line), "the descriptor is well-formed (parameter %d has %s)",
@@ -627,6 +627,6 @@ int main() {
   clap_entry.deinit();
 
   std::printf("\n%d checks, %d failure(s)\n", g_checks, g_failures);
-  if (g_failures == 0) std::printf("SONORE RT SAFETY PASSED\n");
+  if (g_failures == 0) std::printf("GSDF RT SAFETY PASSED\n");
   return g_failures == 0 ? 0 : 1;
 }

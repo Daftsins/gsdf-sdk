@@ -1,5 +1,0 @@
-upstream: https://github.com/SonorieAI/sonore-sdk.git
-commit: 530e3662ef20753c968418b3aec98156ecae3549
-synced: 2026-12-03
-patches: 0001-no-sonorie-marketplace-licensing.patch 0002-sign-the-clap-bundle-on-macos.patch
-links: localized to this copy (localize-links.py)

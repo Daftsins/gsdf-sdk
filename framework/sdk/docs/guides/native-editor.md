@@ -5,14 +5,14 @@ behaves the same on every machine.
 
 ## The one you get for free
 
-A plugin that supplies no web page (no `SONORE_UI_HTML`) opens the generic
+A plugin that supplies no web page (no `GSDF_UI_HTML`) opens the generic
 native editor: a row per parameter, folded into sections by each parameter's
 `group`, a keyboard along the bottom for an instrument, and the preset bar
 along the top where the host gives the plugin its presets. Nothing to write.
 
-`PluginDescriptor::editor` overrides that choice: `sonore::EditorKind::Native`
+`PluginDescriptor::editor` overrides that choice: `gsdf::EditorKind::Native`
 uses the native editor even when the plugin has a page, and
-`sonore::EditorKind::Web` asks for a webview without one. `PluginDescriptor::editorLimits` sets the smallest and largest
+`gsdf::EditorKind::Web` asks for a webview without one. `PluginDescriptor::editorLimits` sets the smallest and largest
 size (`minWidth`, `minHeight`, `maxWidth`, `maxHeight`) and whether either
 direction resizes.
 
@@ -22,8 +22,8 @@ the webview instead.
 
 ## One of your own
 
-Declare `createEditor` in `SonoreDsp` and return a
-`sonore::gfx::AudioProcessorEditor`. Its life:
+Declare `createEditor` in `GsdfDsp` and return a
+`gsdf::gfx::AudioProcessorEditor`. Its life:
 
 - `createEditor` is called on the main thread each time the host opens the
   editor.
@@ -35,12 +35,12 @@ The DSP outlives every editor it makes, so an editor may keep a reference to
 it. Anything the editor hands to the audio thread still goes through atomics.
 
 The widgets work in 0..1 and know nothing about parameters. An attachment binds
-one to a parameter, through the `sonore::gfx::EditorHost` the wrapper passes
+one to a parameter, through the `gsdf::gfx::EditorHost` the wrapper passes
 in:
 
-- `sonore::gfx::SliderAttachment` binds a slider or a knob,
-- `sonore::gfx::ButtonAttachment` binds a button to a two-state parameter,
-- `sonore::gfx::ComboAttachment` binds a combo box to a stepped one.
+- `gsdf::gfx::SliderAttachment` binds a slider or a knob,
+- `gsdf::gfx::ButtonAttachment` binds a button to a two-state parameter,
+- `gsdf::gfx::ComboAttachment` binds a combo box to a stepped one.
 
 A drag is one gesture: one automation edit and one undo step in the host.
 `sync()` pulls the host's value back, so the knob follows automation and preset
@@ -48,32 +48,32 @@ loads.
 
 ```cpp
 // test-run
-#define SONORE_NUM_PARAMS 2
-#include <sonore/dsp.h>
-#include <sonore/gfx/lookandfeel_versions.h>
-#include <sonore/gfx/plugin_editor.h>
-#include <sonore/gfx/preset_bar.h>
+#define GSDF_NUM_PARAMS 2
+#include <gsdf/dsp.h>
+#include <gsdf/gfx/lookandfeel_versions.h>
+#include <gsdf/gfx/plugin_editor.h>
+#include <gsdf/gfx/preset_bar.h>
 
 #include <memory>
 #include <string>
 
-namespace gfx = sonore::gfx;
+namespace gfx = gsdf::gfx;
 
-struct SonoreDsp {
-  sonore::Smooth gainSm, panSm;
+struct GsdfDsp {
+  gsdf::Smooth gainSm, panSm;
 
-  void prepare(const sonore::ProcessSpec& spec) {
+  void prepare(const gsdf::ProcessSpec& spec) {
     gainSm.setup((float) spec.sampleRate, 20.0f);
     panSm.setup((float) spec.sampleRate, 20.0f);
     gainSm.snap(1.0f);
     panSm.snap(0.0f);
   }
 
-  void process(sonore::AudioBlock<float>& io, const float* p) {
+  void process(gsdf::AudioBlock<float>& io, const float* p) {
     if (io.getNumChannels() < 2) return;
     float* L = io.getChannelPointer(0);
     float* R = io.getChannelPointer(1);
-    const float gain = sonore::dbToGain(p[0]);
+    const float gain = gsdf::dbToGain(p[0]);
     for (size_t i = 0; i < io.getNumSamples(); ++i) {
       const float g = gainSm.next(gain), pan = panSm.next(p[1]);
       L[i] *= g * (pan > 0.0f ? 1.0f - pan : 1.0f);
@@ -85,9 +85,9 @@ struct SonoreDsp {
   std::unique_ptr<gfx::AudioProcessorEditor> createEditor(const gfx::EditorHost& host);
 };
 
-#include <sonore/plugin.h>
+#include <gsdf/plugin.h>
 
-static const sonore::ParamInfo kParamTable[SONORE_NUM_PARAMS] = {
+static const gsdf::ParamInfo kParamTable[GSDF_NUM_PARAMS] = {
     {"gain", "Gain", "dB", -24.0f, 12.0f, 0.0f},
     {"pan", "Pan", "", -1.0f, 1.0f, 0.0f},
 };
@@ -99,7 +99,7 @@ public:
     look_.setColourScheme(gfx::LookAndFeel_V4::getMidnightColourScheme());
     setLookAndFeel(&look_);
 
-    for (int i = 0; i < SONORE_NUM_PARAMS; ++i) {
+    for (int i = 0; i < GSDF_NUM_PARAMS; ++i) {
       Knob& k = knobs_[i];
       k.name.setText(kParamTable[i].label);
       k.name.setJustify(gfx::Justify::Centred);
@@ -132,8 +132,8 @@ public:
       presets_.setBounds({0.0f, 0.0f, r.w, gfx::PresetBar::kHeight});
       top = gfx::PresetBar::kHeight;
     }
-    const float w = r.w / SONORE_NUM_PARAMS;
-    for (int i = 0; i < SONORE_NUM_PARAMS; ++i) {
+    const float w = r.w / GSDF_NUM_PARAMS;
+    for (int i = 0; i < GSDF_NUM_PARAMS; ++i) {
       const float x = w * (float) i;
       knobs_[i].name.setBounds({x, top + 8.0f, w, 20.0f});
       knobs_[i].slider.setBounds({x + 16.0f, top + 32.0f, w - 32.0f, r.h - top - 72.0f});
@@ -150,36 +150,36 @@ private:
   // Declared first, destroyed last: the children draw with it.
   gfx::LookAndFeel_V4 look_;
   gfx::PresetBar presets_;
-  Knob knobs_[SONORE_NUM_PARAMS];
+  Knob knobs_[GSDF_NUM_PARAMS];
 };
 
-inline std::unique_ptr<gfx::AudioProcessorEditor> SonoreDsp::createEditor(const gfx::EditorHost& host) {
+inline std::unique_ptr<gfx::AudioProcessorEditor> GsdfDsp::createEditor(const gfx::EditorHost& host) {
   return std::unique_ptr<gfx::AudioProcessorEditor>(new TrimEditor(host));
 }
 
-static const sonore::PluginDescriptor kDesc = {
+static const gsdf::PluginDescriptor kDesc = {
     "com.mycompany.trimeditor", "Trim Editor", "My Company", "1.0.0",
     "A gain and pan with an editor of its own.", "",
-    false, kParamTable, SONORE_NUM_PARAMS,
+    false, kParamTable, GSDF_NUM_PARAMS,
 };
 
-#include <sonore/formats.h>
+#include <gsdf/formats.h>
 ```
 
 ## Widgets
 
-`gfx/widgets.h` has the basics: `sonore::gfx::Slider` (rotary, linear and bar
-styles), `sonore::gfx::Button`, `sonore::gfx::Label` and
-`sonore::gfx::ComboBox`. The other headers under `gfx/` add:
+`gfx/widgets.h` has the basics: `gsdf::gfx::Slider` (rotary, linear and bar
+styles), `gsdf::gfx::Button`, `gsdf::gfx::Label` and
+`gsdf::gfx::ComboBox`. The other headers under `gfx/` add:
 
 - text fields, tables and tree views,
 - menus, a menu bar and toolbars,
 - a colour selector, a code editor and an on-screen keyboard,
-- images: PNG, JPEG, GIF, and SVG through `sonore::gfx::Drawable`,
-- layout helpers: `sonore::gfx::FlexBox` and `sonore::gfx::Grid`,
-- audio displays in `gfx/audio_display.h`: `sonore::gfx::AudioVisualiser` (a
-  scope), `sonore::gfx::WaveformView` (a recording with a playhead) and
-  `sonore::gfx::SpectrumView` (an analyzer).
+- images: PNG, JPEG, GIF, and SVG through `gsdf::gfx::Drawable`,
+- layout helpers: `gsdf::gfx::FlexBox` and `gsdf::gfx::Grid`,
+- audio displays in `gfx/audio_display.h`: `gsdf::gfx::AudioVisualiser` (a
+  scope), `gsdf::gfx::WaveformView` (a recording with a playhead) and
+  `gsdf::gfx::SpectrumView` (an analyzer).
 
 Each header's comment says what it is for, and the
 [API reference](../index.md) lists them under *Native GUI*.
@@ -190,15 +190,15 @@ window drops it down as a real menu.
 
 ## Showing the spectrum
 
-`SpectrumView` draws what a `sonore::SpectrumFeed` measured. The feed belongs
+`SpectrumView` draws what a `gsdf::SpectrumFeed` measured. The feed belongs
 to whatever owns the audio, as a scope's buffer does: `process()` pushes each
 block into it, and the view only points at it. The plugin wrappers already
 keep one for the output and one for the input, for the web bridge. A native
 editor can keep its own:
 
 ```cpp
-// In SonoreDsp: a member, and the end of process() feeds it.
-sonore::SpectrumFeed spectrum;
+// In GsdfDsp: a member, and the end of process() feeds it.
+gsdf::SpectrumFeed spectrum;
 double rate = 48000.0; // set in prepare()
 // ...
 const float* ch[2] = {io.getChannelPointer(0),
@@ -226,9 +226,9 @@ feel's.
 
 ## LookAndFeel
 
-Appearance lives in a `sonore::gfx::LookAndFeel`, separately from behaviour.
+Appearance lives in a `gsdf::gfx::LookAndFeel`, separately from behaviour.
 `setLookAndFeel()` on a widget applies to it and everything inside it.
-`sonore::gfx::LookAndFeel_V4` draws from nine colours, with four built-in
+`gsdf::gfx::LookAndFeel_V4` draws from nine colours, with four built-in
 schemes: `getDarkColourScheme()`, `getMidnightColourScheme()`,
 `getGreyColourScheme()` and `getLightColourScheme()`. For a look of your own,
 derive from `LookAndFeel` and override the `draw...` methods you want, such as
@@ -236,7 +236,7 @@ derive from `LookAndFeel` and override the `draw...` methods you want, such as
 
 ## The preset bar
 
-`sonore::gfx::PresetBar` is the strip the generic editor shows: the preset's
+`gsdf::gfx::PresetBar` is the strip the generic editor shows: the preset's
 name (marked when the sound has changed since it was loaded), previous and
 next, Save, and a menu with Save As, Rename, Delete, Import, Export and Show
 Folder. Construct it with `host.presets` and call `tick()` each frame, as above.

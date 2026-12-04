@@ -1,14 +1,19 @@
-# Sonore SDK
+# GSDF SDK
 
-Sonorie's own audio-plugin framework. Header-only C++17, no framework
-dependency, and **ours**, which is the point.
+GSDF's own audio-plugin framework. Header-only C++17, no framework
+dependency: one `plugin.cpp` builds a CLAP, VST3, Audio Unit, LV2 and
+standalone app. It ships inside the GSDF plugin kit, and every fix reaches every
+GSDF plugin with `gsdf update`.
 
-Questions, or a measurement that disagrees with one of ours:
-**[Discord](https://discord.gg/4bvsn8r8CG)**.
+The GSDF SDK is derived from the [Sonore SDK](https://github.com/SonorieAI/sonore-sdk)
+by Sonorie (Apache-2.0), taken at upstream commit `530e3662ef20`. Every file has
+been modified by Daftsins: renamed to `gsdf`, Sonorie's marketplace licensing
+removed, and the changes listed in [CHANGELOG.md](CHANGELOG.md). It is not an
+official Sonore distribution and is not endorsed by Sonorie; see `NOTICE`.
 
 ## Documentation
 
-Guides, short and task by task, whose code the test suite compiles and runs:
+Guides, short and task by task:
 
 - [Getting started](docs/guides/getting-started.md) -- a generated project into a DAW
 - [Parameters and state](docs/guides/parameters-and-state.md) and [presets](docs/guides/presets.md)
@@ -16,47 +21,15 @@ Guides, short and task by task, whose code the test suite compiles and runs:
 - [MIDI and MPE](docs/guides/midi-and-mpe.md) and [hosting plugins](docs/guides/hosting.md)
 - [Testing your plugin](docs/guides/testing.md), [platforms and formats](docs/guides/platforms-and-formats.md), [versions and compatibility](docs/guides/versions.md)
 
-The API reference is generated from the headers' own comments, grouped by area
-([docs/index.md](docs/index.md) lists the areas): `npm run docs` builds it into
-`sdk/build/docs/html` -- on Windows, `npm run docs:fetch` fetches Doxygen first
--- and CI keeps every build of it as an artifact.
-
-## Why this exists
-
-Sonorie used to generate projects against a third-party framework, and the
-commercial terms of that kind of framework do not survive contact with this
-business. They forbid building a product that creates other products (which is
-precisely what a SaaS that generates plugins is), so no standard tier covers the
-model, and the copyleft alternative would make every wasm preview we serve and
-every binary our build farm ships a copyleft work, incompatible with selling
-closed plugins on the marketplace.
-
-Owning the framework removes the question entirely: the only licence that
-governs a generated plugin is the one *we* choose.
-
-It also happens to be small. A built example:
-
-| Artifact | Size |
-| --- | --- |
-| `SonoreSaturator.clap` (Windows x64, MSVC Release: every format's code in one module, the native editor, the WebView2 loader linked statically) | 494 KB |
-| `saturator.wasm` (same DSP, browser preview) | 10.6 KB |
-
-The `.clap` figure was measured on 2026-10-12 (it was 434 KB on 2026-10-10). This table used to say
-18.5 KB, which was a CLAP built before the native editor, the page bridge and
-the other formats existed -- true once, and repeated long after it stopped
-being. The wasm figure has not been re-measured since the browser ABI grew
-pooled instances and a key inlet; `npm run verify:sdk` with emscripten on
-PATH builds it into `sdk/build/wasm/`.
-
 What changed between versions, and what an upgrade can change for an existing
-plugin, is in [CHANGELOG.md](CHANGELOG.md); `<sonore/version.h>` says which version
+plugin, is in [CHANGELOG.md](CHANGELOG.md); `<gsdf/version.h>` says which version
 a build has.
 
 ## What's in it
 
 ```
 sdk/
-  include/sonore/
+  include/gsdf/
     audio.h           ProcessSpec, AudioBlock, MidiMessage, MidiBuffer
     dsp.h             the toolkit's entry point (pulls in everything indented below)
       effects.h       reverb, chorus, phaser, limiter, gate, crossover, panner
@@ -111,7 +84,7 @@ sdk/
                       lanes, the same bits on every backend
     plugin.h          ParamInfo, PluginDescriptor, value formatting/parsing
     presets.h         factory presets, compiled in rather than files on disk
-    gui.h             the window.sonore bridge, meters + VU, UI event queue
+    gui.h             the window.gsdf bridge, meters + VU, UI event queue
     webview_win32.h   Windows backend (Edge WebView2)
     webview_gtk.h     Linux backend (GTK3 + WebKitGTK, dlopened at runtime)
     webview_cocoa.h   macOS backend (WKWebView via the Objective-C runtime)
@@ -146,7 +119,7 @@ sdk/
   third_party/lv2/    the LV2 headers (ISC, vendored)
   third_party/minimp3.h, stb_vorbis.c   MP3 and Ogg Vorbis decoding (vendored;
                       licences in THIRD_PARTY_NOTICES.md)
-  cmake/              the sonore_add_* helpers (SonoreSDKHelpers.cmake), the
+  cmake/              the gsdf_add_* helpers (GsdfSDKHelpers.cmake), the
                       find_package() config, and the WebView2 SDK fetch (BSD-3,
                       downloaded, never vendored)
   examples/           saturator (effect with its own page), trim, ducker
@@ -160,7 +133,7 @@ sdk/
                       and gui_shot (photographs a built plugin's interface)
 ```
 
-Everything under `include/sonore` is our own implementation of published,
+Everything under `include/gsdf` is our own implementation of published,
 standard DSP (RBJ's EQ cookbook coefficients, TPT/zero-delay-feedback filter
 topologies, polyBLEP band limiting, Schroeder reverb elements), written from the
 maths, not adapted from any framework's source.
@@ -177,11 +150,11 @@ ctest --test-dir sdk/build -C Release            # everything, about 15 minutes
 ```
 
 Every example lands in `sdk/build/Release` (`sdk/build` on single-config
-generators): `SonoreShowcase.clap`, the `vst3/SonoreShowcaseVST3.vst3`
-folder (on macOS, `SonoreShowcaseVST3.vst3` itself), `SonoreShowcaseLV2.lv2`,
+generators): `GsdfShowcase.clap`, the `vst3/GsdfShowcaseVST3.vst3`
+folder (on macOS, `GsdfShowcaseVST3.vst3` itself), `GsdfShowcaseLV2.lv2`,
 and the same for each example. Copy each as it is: a host finds the binary
 in a VST3 folder by the folder's name
-(`SonoreShowcaseVST3.vst3/Contents/x86_64-win/SonoreShowcaseVST3.vst3`), so
+(`GsdfShowcaseVST3.vst3/Contents/x86_64-win/GsdfShowcaseVST3.vst3`), so
 a renamed one does not load in a host that looks for it that way -- the
 SDK's own `host.h` among them. To hear one, copy it where your DAW looks --
 CLAP: `%LOCALAPPDATA%\Programs\Common\CLAP` or `~/Library/Audio/Plug-Ins/CLAP`
@@ -190,14 +163,14 @@ or `~/.clap`; VST3: `%LOCALAPPDATA%\Programs\Common\VST3`,
 showcase: its editor is built from the SDK's own widgets, and its curve is
 whatever expression you type.
 
-`SonorePlayer` is a desktop application made with the SDK: open an audio file
+`GsdfPlayer` is a desktop application made with the SDK: open an audio file
 and play it through the default output. Each example also has a standalone
-build that runs without a DAW (`SonoreShowcaseApp`, `SonoreSaturatorApp`,
-`SonoreSynthApp`, `SonoreArpApp`).
+build that runs without a DAW (`GsdfShowcaseApp`, `GsdfSaturatorApp`,
+`GsdfSynthApp`, `GsdfArpApp`).
 
 User presets live in a folder per plugin -- `Documents\<Vendor>\<Plugin>\Presets` on Windows,
 `~/Library/Audio/Presets/<Vendor>/<Plugin>` on macOS, `$XDG_DATA_HOME/<vendor>/<plugin>/presets`
-on Linux -- and `SONORE_PRESET_ROOT` points every plugin somewhere else, which is what the tests do.
+on Linux -- and `GSDF_PRESET_ROOT` points every plugin somewhere else, which is what the tests do.
 The showcase's Presets menu saves into it.
 
 With REAPER installed, `npm run verify:reaper` drives every example inside it
@@ -217,7 +190,7 @@ The quickest start is a generated project: every format, the standalone and
 their self-checks from one `src/plugin.cpp`, with only CMake needed.
 
 ```
-cmake -DNAME="My Filter" -DVENDOR="My Company" -P sdk/cmake/sonore_new_plugin.cmake
+cmake -DNAME="My Filter" -DVENDOR="My Company" -P sdk/cmake/gsdf_new_plugin.cmake
 cmake -S MyFilter -B MyFilter/build
 cmake --build MyFilter/build --config Release
 ctest --test-dir MyFilter/build -C Release
@@ -226,7 +199,7 @@ ctest --test-dir MyFilter/build -C Release
 `-DTYPE=instrument` starts an eight-voice synth instead of a filter. Run from
 a checkout, the project builds against that checkout (and its `ctest` adds
 the real-time audit); run from an installed SDK
-(`<prefix>/share/SonoreSDK/cmake/`), it uses `find_package`. It never writes
+(`<prefix>/share/GsdfSDK/cmake/`), it uses `find_package`. It never writes
 into a folder that has anything in it. The id it derives,
 `com.mycompany.myfilter`, is the plugin's identity in every saved session:
 pass `-DID=` now if that is not the one to keep, and `-DAU_SUBTYPE=` /
@@ -234,19 +207,19 @@ pass `-DID=` now if that is not the one to keep, and `-DAU_SUBTYPE=` /
 clap-validator and pluginval at strictness 10 as generated, and the
 `new_plugin` and `install_consume` tests build one of each on every run.
 
-What the file holds: a `SonoreDsp` struct, a parameter table, a descriptor,
+What the file holds: a `GsdfDsp` struct, a parameter table, a descriptor,
 and one include at the end. That's the whole surface:
 
 ```cpp
-#define SONORE_NUM_PARAMS 2
-#include <sonore/dsp.h>
+#define GSDF_NUM_PARAMS 2
+#include <gsdf/dsp.h>
 
-struct SonoreDsp {
-  sonore::SVF filter[2];          // one per channel: a filter is its state
-  sonore::Smooth cutoffSm, gainSm;
+struct GsdfDsp {
+  gsdf::SVF filter[2];          // one per channel: a filter is its state
+  gsdf::Smooth cutoffSm, gainSm;
   bool fresh = true;
 
-  void prepare(const sonore::ProcessSpec& spec) {
+  void prepare(const gsdf::ProcessSpec& spec) {
     for (auto& f : filter) {
       f.setSampleRate((float) spec.sampleRate);
       f.reset();
@@ -256,8 +229,8 @@ struct SonoreDsp {
     fresh = true;
   }
 
-  void process(sonore::AudioBlock<float>& io, const float* p) {
-    const float gain = sonore::dbToGain(p[1]);
+  void process(gsdf::AudioBlock<float>& io, const float* p) {
+    const float gain = gsdf::dbToGain(p[1]);
     if (fresh) {                  // the first block starts AT the settings,
       cutoffSm.snap(p[0]);        // rather than gliding in from zero
       gainSm.snap(gain);
@@ -278,28 +251,28 @@ struct SonoreDsp {
   }
 };
 
-#include <sonore/plugin.h>
+#include <gsdf/plugin.h>
 
-static const sonore::ParamInfo kParamTable[SONORE_NUM_PARAMS] = {
+static const gsdf::ParamInfo kParamTable[GSDF_NUM_PARAMS] = {
     // The last field is the knob's skew: 1 kHz at the middle of its travel,
     // where a linear 20 Hz..20 kHz would put it at five per cent.
     {"cutoff", "Cutoff", "Hz", 20.0f, 20000.0f, 1000.0f, 0, nullptr, nullptr, 0, true, false, false,
-     sonore::skewForCentre(20.0f, 20000.0f, 1000.0f)},
+     gsdf::skewForCentre(20.0f, 20000.0f, 1000.0f)},
     {"gain", "Gain", "dB", -24.0f, 24.0f, 0.0f},
 };
 
-static const sonore::PluginDescriptor kDesc = {   // the wrappers read `kDesc`
+static const gsdf::PluginDescriptor kDesc = {   // the wrappers read `kDesc`
     "com.example.myfilter", "My Filter", "Me", "1.0.0",
     "A filter.", "https://example.com",
     false,              // effect (true = instrument)
-    kParamTable, SONORE_NUM_PARAMS,
+    kParamTable, GSDF_NUM_PARAMS,
 };
 
-#include <sonore/formats.h>   // CLAP, and every format this target is built as
+#include <gsdf/formats.h>   // CLAP, and every format this target is built as
 ```
 
-The names are fixed: the DSP is `SonoreDsp`, the descriptor `kDesc`, and
-`SONORE_NUM_PARAMS` is the size of the table it points at. The descriptor's
+The names are fixed: the DSP is `GsdfDsp`, the descriptor `kDesc`, and
+`GSDF_NUM_PARAMS` is the size of the table it points at. The descriptor's
 defaults are a fixed-stereo effect, which is why the loop above handles two
 channels; a DSP that handles any width widens `minChannels`/`maxChannels`.
 A DEBUG build of the CLAP checks the descriptor as it loads -- an empty id, a
@@ -321,10 +294,10 @@ input, drops the audio input bus and files them as instruments, and take the
 MIDI in a third argument:
 
 ```cpp
-void process(sonore::AudioBlock<float>& io, const float* p, sonore::MidiBuffer& midi);
+void process(gsdf::AudioBlock<float>& io, const float* p, gsdf::MidiBuffer& midi);
 ```
 
-`sonore::MidiMessage::noteOn(channel, ...)` and the other constructors take a
+`gsdf::MidiMessage::noteOn(channel, ...)` and the other constructors take a
 channel from 0 to 15, while `getChannel()` answers 1 to 16, as MIDI is written:
 `noteOn(m.getChannel() - 1, ...)` is the round trip.
 
@@ -339,10 +312,10 @@ calls it before every block, so a delay can lock to eighth notes and an LFO can
 restart on the bar. A DSP that doesn't declare it pays nothing.
 
 ```cpp
-void setTransport(const sonore::TransportInfo& t);
+void setTransport(const gsdf::TransportInfo& t);
 // t.tempo, t.positionBeats, t.barPhase(), t.isPlaying, t.loopStartBeats/loopEndBeats
-// sonore::noteLengthInSamples(t, sampleRate, 8, NoteFlavour::Dotted)
-// sonore::SyncedLfo: phase derived from the timeline, so a loop repeats exactly
+// gsdf::noteLengthInSamples(t, sampleRate, 8, NoteFlavour::Dotted)
+// gsdf::SyncedLfo: phase derived from the timeline, so a loop repeats exactly
 ```
 
 The rest of the optional hooks work the same way: declare one and the
@@ -355,15 +328,15 @@ non-const `latencySamples()`, `tailSamples()`, `saveState()` or
 | --- | --- |
 | `int latencySamples() const` | the host is told the delay, and told again when it changes |
 | `int tailSamples() const` | a reverb or delay is not cut off at stop or at the end of a render |
-| `float gainReduction() const` | the page's `sonore.gr` / `onGR(cb)` shows it, in positive dB: forward a dynamics class's own (`return comp.gainReduction();`) and a gain-reduction meter has something to read |
+| `float gainReduction() const` | the page's `gsdf.gr` / `onGR(cb)` shows it, in positive dB: forward a dynamics class's own (`return comp.gainReduction();`) and a gain-reduction meter has something to read |
 | `void reset()` | a host's "start over" calls it instead of `prepare()` (see below) |
-| `void saveState(sonore::StateBag&) const` / `void loadState(const sonore::StateBag&)` | extra state (a file path, a learned value) is saved with the session; include `<sonore/state_bag.h>` before the struct |
+| `void saveState(gsdf::StateBag&) const` / `void loadState(const gsdf::StateBag&)` | extra state (a file path, a learned value) is saved with the session; include `<gsdf/state_bag.h>` before the struct |
 | `bool consumeStateDirty()` | the host is told the extra state changed, so it offers to save |
-| `void loadFile(const char* purpose, const char* path)` | the page's file picker (`sonore.chooseFile(purpose)`) delivers a path |
-| `void setHostInfo(const sonore::HostInfo&)` / `void setTrackInfo(const sonore::TrackInfo&)` | which host, which track (name, colour) |
+| `void loadFile(const char* purpose, const char* path)` | the page's file picker (`gsdf.chooseFile(purpose)`) delivers a path |
+| `void setHostInfo(const gsdf::HostInfo&)` / `void setTrackInfo(const gsdf::TrackInfo&)` | which host, which track (name, colour) |
 | `int voiceCapacity() const` | a CLAP host learns the polyphony (voice-info), for voice stacking and MPE allocation |
 | `process(AudioBlock<float>& io, AudioBlock<float>& sidechain, const float* p)` | a second, key input bus |
-| `process(sonore::ProcessContext& ctx, const float* p)` | everything at once: MIDI in and out, aux outputs, MPE expression, offline flag |
+| `process(gsdf::ProcessContext& ctx, const float* p)` | everything at once: MIDI in and out, aux outputs, MPE expression, offline flag |
 | `process(AudioBlock<double>& io, const float* p)` | 64-bit processing where the host offers it; the toolkit's processors have double forms (`BiquadT<double>`, `DelayLine<N, double>`, `Oversampler<2, 33, double>`, ...) for a DSP written as a template |
 
 **What runs where.** `process()` and `reset()` run on the audio thread:
@@ -373,40 +346,40 @@ buffers are sized, but it is not only called from the main thread: without a
 on the audio thread, and an LV2 host's switch into or out of freewheeling
 always does. So either give the DSP a `reset()` that forgets what is sounding
 and keeps what `prepare()` sized, or make `prepare()` allocate nothing when the
-rate and block size have not changed. `sonore_add_rt_test(MyRt SOURCES
+rate and block size have not changed. `gsdf_add_rt_test(MyRt SOURCES
 plugin.cpp)` checks it: it builds a program with your plugin's source compiled
 in, which counts every allocation made on the audio thread across sample rates
 and block sizes (allocations only -- locks are not measured). It makes the
 executable, not a test: register it with `add_test` yourself. It needs a source
 checkout of the SDK; an installed one does not carry the audit.
 
-The **same DSP** builds for the browser through `<sonore/wasm_abi.h>`. That is
+The **same DSP** builds for the browser through `<gsdf/wasm_abi.h>`. That is
 what makes the live preview bit-identical to the shipped plugin: not a
 similar model of it, the same code. The browser build takes the DSP half of
-the source -- everything before `#include <sonore/plugin.h>` -- and appends
+the source -- everything before `#include <gsdf/plugin.h>` -- and appends
 the ABI glue in its place:
 
 ```
-# dsp.cpp = plugin.cpp up to #include <sonore/plugin.h>, then:
-#   #include <sonore/wasm_abi.h>
+# dsp.cpp = plugin.cpp up to #include <gsdf/plugin.h>, then:
+#   #include <gsdf/wasm_abi.h>
 em++ dsp.cpp -o plugin.wasm -O3 -std=c++17 --no-entry -fno-exceptions -fno-rtti \
   -sSTANDALONE_WASM=1 -sERROR_ON_UNDEFINED_SYMBOLS=1 -I sdk/include \
-  -sEXPORTED_FUNCTIONS=_sonore_init,_sonore_process,_sonore_in_ptr,_sonore_out_ptr,\
-_sonore_params_ptr,_sonore_num_params,_sonore_max_frames,_sonore_channels,\
-_sonore_midi_ptr,_sonore_midi_count,_sonore_wants_midi,_sonore_latency
+  -sEXPORTED_FUNCTIONS=_gsdf_init,_gsdf_process,_gsdf_in_ptr,_gsdf_out_ptr,\
+_gsdf_params_ptr,_gsdf_num_params,_gsdf_max_frames,_gsdf_channels,\
+_gsdf_midi_ptr,_gsdf_midi_count,_gsdf_wants_midi,_gsdf_latency
 ```
 
-The module is driven from an AudioWorklet: `sonore_init(sampleRate)` once,
-then per call write up to `sonore_max_frames()` (128) frames of planar float
-input at `sonore_in_ptr()` (channel stride 128, two channels), the parameter
-values at `sonore_params_ptr()`, any MIDI as `[frame, status, data1, data2]`
-quads at `sonore_midi_ptr()` with `sonore_midi_count(n)`, call
-`sonore_process(frames)`, and read `sonore_out_ptr()`. `sonore_latency()` is
-the delay to compensate; `sonore_set_transport(bpm, beats, playing)` and
-`sonore_sidechain_ptr()` carry tempo and a key input, and need adding to the
+The module is driven from an AudioWorklet: `gsdf_init(sampleRate)` once,
+then per call write up to `gsdf_max_frames()` (128) frames of planar float
+input at `gsdf_in_ptr()` (channel stride 128, two channels), the parameter
+values at `gsdf_params_ptr()`, any MIDI as `[frame, status, data1, data2]`
+quads at `gsdf_midi_ptr()` with `gsdf_midi_count(n)`, call
+`gsdf_process(frames)`, and read `gsdf_out_ptr()`. `gsdf_latency()` is
+the delay to compensate; `gsdf_set_transport(bpm, beats, playing)` and
+`gsdf_sidechain_ptr()` carry tempo and a key input, and need adding to the
 export list when the host uses them. `tests/wasm_build_test.mjs` builds the examples this
-way and drives them as the worklet does; the worklet host itself is Sonorie's
-studio, not part of this repository.
+way and drives them as the worklet does; the worklet host itself is not part
+of this SDK.
 
 ## The interface
 
@@ -451,16 +424,16 @@ gives it the theme's text colour. Text inside an SVG is not drawn: export it
 as outlines.
 
 A plugin with a face of its own supplies it as an HTML document, shown in an
-OS webview (Edge WebView2 on Windows) and wired through a `window.sonore`
+OS webview (Edge WebView2 on Windows) and wired through a `window.gsdf`
 bridge that is **API-identical to the studio preview's**. Define
-`SONORE_UI_HTML` and the same markup that was approved in the browser opens in
+`GSDF_UI_HTML` and the same markup that was approved in the browser opens in
 the DAW:
 
 ```cpp
-#define SONORE_UI_WIDTH 620
-#define SONORE_UI_HEIGHT 300
-#define SONORE_UI_HTML R"HTML(<!doctype html>...)HTML"
-#include <sonore/formats.h>
+#define GSDF_UI_WIDTH 620
+#define GSDF_UI_HEIGHT 300
+#define GSDF_UI_HTML R"HTML(<!doctype html>...)HTML"
+#include <gsdf/formats.h>
 ```
 
 `PluginDescriptor::editor` overrides the choice (`EditorKind::Native` for a
@@ -472,19 +445,19 @@ What the page gets:
 
 | API | |
 | --- | --- |
-| `sonore.name` / `sonore.params` | identity and the parameter table; a parameter the plugin reports (a meter) has `readOnly`, and `set`, `begin` and `end` ignore it; a stepped one lists its positions in `options`, and each has a `curve` (`'log'`/`'linear'`) and a `group` |
-| `sonore.get(i)` / `set(i, v)` | plain-value access |
-| `sonore.begin(i)` / `end(i)` | gestures: one undo step per drag |
-| `sonore.on(cb)` | `cb(values, index, value)` on any change, from the UI *or* host automation |
-| `sonore.onLevel(cb)` / `onVU(cb)` | meters, up to ~30 times a second -- when the level moves; a silent or steady signal sends nothing new, so do not use it as a clock |
-| `sonore.onGR(cb)` / `sonore.gr` | gain reduction in positive dB, from a DSP that declares `gainReduction() const`; 0 otherwise |
-| `sonore.onSpectrum(cb, {input})` / `sonore.spectrumFrame` | the output's spectrum (and the input's, when asked): 256 dBFS points on a fixed log grid, 20 Hz to 20 kHz, a full-scale sine reading 0 dBFS. The plugin measures nothing until the first call (`spectrum_feed.h`) |
-| `sonore.format(i, v)` | the same text the host shows |
-| `sonore.noteOn/noteOff` | on-screen keyboards for instruments |
-| `sonore.presets` / `loadPreset(i)` | factory preset names, applied C++-side |
-| `'sonore:ready'` event | fired once the bridge exists |
+| `gsdf.name` / `gsdf.params` | identity and the parameter table; a parameter the plugin reports (a meter) has `readOnly`, and `set`, `begin` and `end` ignore it; a stepped one lists its positions in `options`, and each has a `curve` (`'log'`/`'linear'`) and a `group` |
+| `gsdf.get(i)` / `set(i, v)` | plain-value access |
+| `gsdf.begin(i)` / `end(i)` | gestures: one undo step per drag |
+| `gsdf.on(cb)` | `cb(values, index, value)` on any change, from the UI *or* host automation |
+| `gsdf.onLevel(cb)` / `onVU(cb)` | meters, up to ~30 times a second -- when the level moves; a silent or steady signal sends nothing new, so do not use it as a clock |
+| `gsdf.onGR(cb)` / `gsdf.gr` | gain reduction in positive dB, from a DSP that declares `gainReduction() const`; 0 otherwise |
+| `gsdf.onSpectrum(cb, {input})` / `gsdf.spectrumFrame` | the output's spectrum (and the input's, when asked): 256 dBFS points on a fixed log grid, 20 Hz to 20 kHz, a full-scale sine reading 0 dBFS. The plugin measures nothing until the first call (`spectrum_feed.h`) |
+| `gsdf.format(i, v)` | the same text the host shows |
+| `gsdf.noteOn/noteOff` | on-screen keyboards for instruments |
+| `gsdf.presets` / `loadPreset(i)` | factory preset names, applied C++-side |
+| `'gsdf:ready'` event | fired once the bridge exists |
 
-A page written in TypeScript references `sonore/sonore.d.ts`, installed with the
+A page written in TypeScript references `gsdf/gsdf.d.ts`, installed with the
 headers, and is checked against every member above.
 
 Turning a knob on the page emits real CLAP gesture + value events, so it records
@@ -497,10 +470,10 @@ Per platform:
   at configure time rather than vendored, and linked statically so a built
   `.clap` has no DLL beside it. Without the Edge runtime a CLAP or VST3 opens
   the SDK-drawn native editor instead; an LV2 interface is not offered, so the
-  host shows its own controls; the standalone says why. `SONORE_WEBVIEW2_DIR` (a CMake variable or an environment
+  host shows its own controls; the standalone says why. `GSDF_WEBVIEW2_DIR` (a CMake variable or an environment
   variable) keeps the download in a directory that outlives the build, so a
   machine that has fetched it once configures offline; without network and
-  without that cache, `-DSONORE_GUI=OFF` leaves the webview out (the native
+  without that cache, `-DGSDF_GUI=OFF` leaves the webview out (the native
   editor is not affected).
 - **Linux**: GTK3 + WebKitGTK, embedded through `gtk_plug_new` (XEmbed).
   Everything is **dlopened at runtime**, newest WebKit first: `webkit2gtk-4.1`
@@ -521,9 +494,9 @@ install it once (`cmake --install <build> --prefix <dir>`) and find it from any
 project -- the helpers come with it:
 
 ```cmake
-find_package(SonoreSDK 1.0 REQUIRED)   # with <dir> in CMAKE_PREFIX_PATH
-sonore_add_clap(MyPlugin SOURCES plugin.cpp)
-target_link_libraries(MyTool PRIVATE SonoreSDK::sonore_sdk)  # a plain program
+find_package(GsdfSDK 1.0 REQUIRED)   # with <dir> in CMAKE_PREFIX_PATH
+gsdf_add_clap(MyPlugin SOURCES plugin.cpp)
+target_link_libraries(MyTool PRIVATE GsdfSDK::gsdf_sdk)  # a plain program
 ```
 
 The `install_consume` test does exactly that on every run: a CLAP, a VST3, an
@@ -534,24 +507,24 @@ add_subdirectory(sdk)
 # Every format from ONE compile -- the wrappers are templates over your DSP,
 # so compiling once with all of them defined and linking that object into
 # each bundle costs a third of compiling per format:
-sonore_add_plugin(MyPlugin SOURCES plugin.cpp
+gsdf_add_plugin(MyPlugin SOURCES plugin.cpp
   CLAP MyPlugin  VST3 MyPluginVST3  AU MyPluginAU  LV2 MyPluginLV2
   AU_TYPE aufx  AU_SUBTYPE "Mypl" AU_MANUFACTURER "Manu"
   AU_VENDOR "My Company" AU_NAME "My Plugin" AU_BUNDLE_ID com.mycompany.myplugin
   VERSION 1.0.0)
 
 # Or one target per format:
-sonore_add_clap(MyPlugin     SOURCES plugin.cpp)  # -> MyPlugin.clap
-sonore_add_vst3(MyPluginVST3 SOURCES plugin.cpp)  # -> MyPluginVST3.vst3 (see below)
-sonore_add_au(MyPluginAU     SOURCES plugin.cpp   # -> MyPluginAU.component (macOS)
+gsdf_add_clap(MyPlugin     SOURCES plugin.cpp)  # -> MyPlugin.clap
+gsdf_add_vst3(MyPluginVST3 SOURCES plugin.cpp)  # -> MyPluginVST3.vst3 (see below)
+gsdf_add_au(MyPluginAU     SOURCES plugin.cpp   # -> MyPluginAU.component (macOS)
   TYPE aufx SUBTYPE "Mypl" MANUFACTURER "Manu" VENDOR "My Company" NAME "My Plugin")
-sonore_add_standalone(MyApp  SOURCES plugin.cpp)  # -> a runnable MyApp
-sonore_add_lv2(MyPluginLV2   SOURCES plugin.cpp)  # -> MyPluginLV2.lv2/
+gsdf_add_standalone(MyApp  SOURCES plugin.cpp)  # -> a runnable MyApp
+gsdf_add_lv2(MyPluginLV2   SOURCES plugin.cpp)  # -> MyPluginLV2.lv2/
 ```
 
-Each helper defines the macro `formats.h` reads (`SONORE_BUILD_VST3`, ...), so
+Each helper defines the macro `formats.h` reads (`GSDF_BUILD_VST3`, ...), so
 the same `plugin.cpp` becomes whichever format the target is. `VERSION` in
-`sonore_add_plugin` reaches the Audio Unit's plist only; CLAP, VST3 and LV2
+`gsdf_add_plugin` reaches the Audio Unit's plist only; CLAP, VST3 and LV2
 report the descriptor's `version`, so keep the two the same.
 
 **An Audio Unit's identity is the CMake call's, not the descriptor's.** `TYPE`
@@ -559,14 +532,14 @@ is `aufx` for an effect and `aumu` for an instrument: an instrument left at
 the default is filed as an effect, and no player finds it. `SUBTYPE` and
 `MANUFACTURER` are the four-character codes the system registers it by, and
 `VENDOR: NAME` is what a host lists. Left out, the codes and the vendor
-default to Sonorie's own, which every AU built without them shares (the helper
+default to GSDF's own, which every AU built without them shares (the helper
 warns), and `NAME` to the target's name.
 
-**Hosting plugins.** `sonore/host.h` is the other end: it loads CLAP, VST3 and
+**Hosting plugins.** `gsdf/host.h` is the other end: it loads CLAP, VST3 and
 LV2 plugins (`describeFile`, `scanDirectory`, `loadPlugin`), keeps a scan cache
 (`plugin_cache.h`) and runs them in a graph (`graph.h`). CLAP needs only
-`sonore_sdk`; VST3 and LV2 hosting compile in where their C headers are found,
-which `sonore_enable_hosting(MyHost)` arranges -- without it a host builds,
+`gsdf_sdk`; VST3 and LV2 hosting compile in where their C headers are found,
+which `gsdf_enable_hosting(MyHost)` arranges -- without it a host builds,
 hosts CLAP, and finds no VST3 or LV2 plugin at all.
 
 **Where the outputs go.** Copy each to the folder hosts scan:
@@ -612,7 +585,7 @@ MyApp --shot out.bmp 5      # (Windows) open, wait, screenshot, exit
 **The same source builds every format.** The CLAP wrapper owns the shared
 machinery (the DSP instance, parameters, state, the webview bridge) and the
 others adapt it, so a plugin cannot behave differently depending on which format
-a host loaded. `sonore_add_plugin` compiles the source once with every format
+a host loaded. `gsdf_add_plugin` compiles the source once with every format
 on. On Linux and macOS each module exports its own format's entry points and
 `clap_entry` (a version script, an exported-symbols list); on Windows a module
 built this way exports every format's -- the `.clap` also answers
@@ -634,12 +607,12 @@ VST3; the VST name and logo are optional and follow their usage guidelines.
 **AAX is built against the developer's own copy of Avid's SDK.** Avid gives the
 AAX SDK to registered developers (developer.avid.com/aax), under their licence
 or the GPLv3, and this repository does not carry it. `aax_wrapper.h` is our
-code, written against SDK 2.9.0; `sonore_add_aax()` compiles it, with the AAX
-library built from the SDK's sources, when `SONORE_AAX_SDK_ROOT` points at the
+code, written against SDK 2.9.0; `gsdf_add_aax()` compiles it, with the AAX
+library built from the SDK's sources, when `GSDF_AAX_SDK_ROOT` points at the
 unpacked SDK, and skips loudly when it does not:
 
 ```cmake
-sonore_add_aax(MyPluginAAX SOURCES plugin.cpp MANUFACTURER "Manu" PRODUCT "Mypl")
+gsdf_add_aax(MyPluginAAX SOURCES plugin.cpp MANUFACTURER "Manu" PRODUCT "Mypl")
 # or, with the other formats: AAX MyPluginAAX AAX_MANUFACTURER "Manu" AAX_PRODUCT "Mypl"
 ```
 
@@ -690,8 +663,8 @@ WebKitGTK are dev packages). For the full Linux GUI proof (a real GTK main
 loop, a real X window, a real page driving a parameter), there is a container:
 
 ```
-docker build -f sdk/tests/linux-gui.Dockerfile -t sonore-linux-gui sdk
-docker run --rm sonore-linux-gui
+docker build -f sdk/tests/linux-gui.Dockerfile -t gsdf-linux-gui sdk
+docker run --rm gsdf-linux-gui
 ```
 
 A build without those packages still runs and prints *"window embedding not
@@ -791,7 +764,7 @@ way:
 
 ```
 # the standalone's window minimum, driven on the BUILT application
-g++ -std=c++17 -O2 -static -DSONORE_BUILD_STANDALONE -I include \
+g++ -std=c++17 -O2 -static -DGSDF_BUILD_STANDALONE -I include \
     -I third_party/clap/include -o SatApp.exe examples/saturator/plugin.cpp \
     -lole32 -loleaut32 -lwinmm -luuid -lgdi32 -luiautomationcore -lshlwapi -ldwmapi
 g++ -std=c++17 -O2 -static -o standalone_size_test.exe \
@@ -855,7 +828,7 @@ be *decided about*, and *"out of scope, because…"* closes one as well as
 building it does. Most honestly are: `MenuBarComponent`, `SidePanel`,
 `MultiDocumentPanel`, the plugin chooser a hosting application draws for
 itself, and roughly forty core classes that the C++ standard library has done
-since C++11. (Hosting itself is built: `sonore/host.h` loads CLAP, VST3 and LV2
+since C++11. (Hosting itself is built: `gsdf/host.h` loads CLAP, VST3 and LV2
 plugins, scans for them, caches what it found and runs them in a graph; hosting
 an Audio Unit is a named gap.) What the check refuses is silence.
 
@@ -881,17 +854,17 @@ any parity claim, including one made in this file.
 ## Versions and compatibility
 
 The SDK follows [Semantic Versioning](https://semver.org) from 1.0.0, and the
-version a build has is `SONORE_SDK_VERSION` (`version.h`). What a number
+version a build has is `GSDF_SDK_VERSION` (`version.h`). What a number
 promises:
 
 - **Within 1.x, code that built keeps building.** The public API -- what is
-  in `namespace sonore` and its named sub-namespaces, outside any `detail`
+  in `namespace gsdf` and its named sub-namespaces, outside any `detail`
   namespace, plus the CMake helpers -- is not removed or changed in a way that
   breaks a caller. A minor version adds; a patch fixes.
 - **Nothing is removed without a warning first.** A part of the API on its
-  way out is marked `SONORE_DEPRECATED("<version>: use <replacement>")` for at
+  way out is marked `GSDF_DEPRECATED("<version>: use <replacement>")` for at
   least one minor release, keeps working while it is, and goes only in the
-  next major. `SONORE_NO_DEPRECATION_WARNINGS` silences the marks in a build
+  next major. `GSDF_NO_DEPRECATION_WARNINGS` silences the marks in a build
   that cannot act on them yet.
 - **What a user saved keeps loading.** Plugin state, presets and sessions
   written by any 1.x build load in every later 1.x build. Where a fix changes
@@ -909,7 +882,7 @@ third-party notices beside it ([`LICENSE`](../LICENSE),
 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)). Use it in closed
 commercial products; the patent grant travels with it.
 
-Everything under `include/sonore`, `examples` and `tests` is our own code,
+Everything under `include/gsdf`, `examples` and `tests` is our own code,
 and its DSP is implemented from published mathematics rather than adapted from
 another framework's source, which is what makes the provenance clean enough to
 publish. `third_party/` holds five vendored pieces, each permissive: the CLAP

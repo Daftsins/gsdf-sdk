@@ -1,12 +1,12 @@
-// An MCP server for the Sonore SDK, so a coding agent can look the API up
+// An MCP server for the GSDF SDK, so a coding agent can look the API up
 // instead of guessing at it.
 //
 // WHY THIS EXISTS. The failure mode when a model writes against an unfamiliar
 // C++ library is not that it refuses: it invents. It reaches for a class name
 // that sounds like it should exist, gives a real class a method from a different
 // library, and hands you code that reads perfectly and does not compile. The
-// answer is not a better prompt, it is letting the agent ASK. `sonore_search`
-// says whether a name exists at all; `sonore_declaration` returns the real one.
+// answer is not a better prompt, it is letting the agent ASK. `gsdf_search`
+// says whether a name exists at all; `gsdf_declaration` returns the real one.
 //
 // THE ONE PROMISE. "Nothing matches" tells an agent to stop using a name, so it
 // must never be said about a name the headers contain. Search therefore looks
@@ -26,28 +26,28 @@
 // stdio transport is.
 //
 // Register it with any MCP client, for example in Claude Code:
-//   claude mcp add --scope user sonore-sdk -- node /path/to/sonore-sdk/scripts/mcp-server.mjs
+//   claude mcp add --scope user gsdf-sdk -- node /path/to/gsdf-sdk/scripts/mcp-server.mjs
 //
 // Or by hand, in a client's config:
-//   { "mcpServers": { "sonore-sdk": {
+//   { "mcpServers": { "gsdf-sdk": {
 //       "command": "node",
-//       "args": ["/path/to/sonore-sdk/scripts/mcp-server.mjs"] } } }
+//       "args": ["/path/to/gsdf-sdk/scripts/mcp-server.mjs"] } } }
 
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join, relative, dirname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const INC = join(ROOT, "sdk", "include", "sonore");
+const INC = join(ROOT, "sdk", "include", "gsdf");
 const EXAMPLES = join(ROOT, "sdk", "examples");
 
 // The SDK's own version, from the one place it is written.
 const VERSION = (() => {
   try {
-    return readFileSync(join(ROOT, "sdk", "CMakeLists.txt"), "utf8").match(/project\(SonoreSDK VERSION ([\d.]+)/)?.[1] ?? "0.0.0";
+    return readFileSync(join(ROOT, "sdk", "CMakeLists.txt"), "utf8").match(/project\(GsdfSDK VERSION ([\d.]+)/)?.[1] ?? "0.0.0";
   } catch { return "0.0.0"; }
 })();
-const SERVER_INFO = { name: "sonore-sdk", title: "Sonore SDK", version: VERSION };
+const SERVER_INFO = { name: "gsdf-sdk", title: "GSDF SDK", version: VERSION };
 
 // Newest first. Modern versions are per-request; legacy ones are negotiated
 // once, by `initialize`.
@@ -73,7 +73,7 @@ function purposeOf(text) {
     if (!line.startsWith("//")) continue;
     const body = line.replace(/^\/+\s?/, "").trim();
     if (!body || /^SPDX/i.test(body)) continue;
-    return body.replace(/^Sonore SDK[:,.]?\s*/i, "").replace(/^[.\s]+/, "").replace(/\.$/, "");
+    return body.replace(/^GSDF SDK[:,.]?\s*/i, "").replace(/^[.\s]+/, "").replace(/\.$/, "");
   }
   return "";
 }
@@ -162,7 +162,7 @@ const ALL_NAMES = [...new Set([...HEADERS.flatMap((h) => h.types), ...DECLS.map(
 
 // ── Matching ────────────────────────────────────────────────────────────────
 
-/** "sonore::LadderFilter", "ladder filter", "ladder_filter" and "LadderFilter"
+/** "gsdf::LadderFilter", "ladder filter", "ladder_filter" and "LadderFilter"
  *  all reduce to the same words. */
 function wordsOf(query) {
   const last = String(query).trim().split("::").pop() ?? "";
@@ -260,8 +260,8 @@ function toolSearch(args) {
   // Not declared under that name. Before saying so, read the code itself, then
   // the comments: a name the SDK calls but you write (latencySamples on your
   // own DSP), or one its prose explains, is not "nothing".
-  // [\W_]: an underscore joins the words of a name like sonore_add_plugin or
-  // SONORE_UI_HTML, and \W alone stepped over every one of them.
+  // [\W_]: an underscore joins the words of a name like gsdf_add_plugin or
+  // GSDF_UI_HTML, and \W alone stepped over every one of them.
   const word = new RegExp(`\\b${words.join("[\\W_]*")}\\b`, "i");
   const inCode = [], inComments = [];
   for (const h of HEADERS) {
@@ -272,7 +272,7 @@ function toolSearch(args) {
   }
   if (inCode.length) {
     return `The SDK declares nothing called "${query}", but its code uses the name. ` +
-      `It may be something your plugin declares and the SDK looks for, which sonore_rules explains:\n\n` +
+      `It may be something your plugin declares and the SDK looks for, which gsdf_rules explains:\n\n` +
       inCode.slice(0, max).join("\n");
   }
   if (inComments.length) {
@@ -283,7 +283,7 @@ function toolSearch(args) {
   return `Nothing in the SDK matches "${query}".\n\n` +
     (near.length ? `Did you mean: ${near.join(", ")}?\n\n` : "") +
     `That is an answer, not a failure: the SDK does not have it, so do not write code ` +
-    `that assumes it does. Try a broader word, or sonore_headers to see the surface.`;
+    `that assumes it does. Try a broader word, or gsdf_headers to see the surface.`;
 }
 
 /** The lines that declare something: its doc comment above, any template line,
@@ -307,7 +307,7 @@ function declarationBlock(h, start, { body }) {
 
 function toolDeclaration(args) {
   const want = text(args, "name", { required: true }).split("::").pop();
-  if (!/^[A-Za-z_]\w*$/.test(want)) throw new UsageError(`"name" must be one C++ identifier, e.g. LadderFilter; for words, use sonore_search.`);
+  if (!/^[A-Za-z_]\w*$/.test(want)) throw new UsageError(`"name" must be one C++ identifier, e.g. LadderFilter; for words, use gsdf_search.`);
   for (const h of HEADERS) {
     if (!h.types.includes(want)) continue;
     const start = h.lines.findIndex((l) =>
@@ -321,23 +321,23 @@ function toolDeclaration(args) {
     return decls.slice(0, 4).map((d) => {
       const block = declarationBlock(d.h, d.line, { body: d.kind === "enum" });
       const target = d.kind === "alias" ? d.h.code[d.line].match(/=\s*(?:typename\s+)?([A-Z]\w*)/)?.[1] : null;
-      const more = target && target !== want ? `\n\nThat is an alias: ask sonore_declaration for ${target} to see its members.` : "";
+      const more = target && target !== want ? `\n\nThat is an alias: ask gsdf_declaration for ${target} to see its members.` : "";
       return `${where(d.h, d.line)}  (${d.kind})\n\n${clip(block, 4000)}${more}`;
     }).join("\n\n---\n\n");
   }
   const near = nearMisses(want);
   return `Nothing public is called "${want}".` +
-    (near.length ? ` Did you mean: ${near.join(", ")}?` : ` Use sonore_search to find the real name;`) +
+    (near.length ? ` Did you mean: ${near.join(", ")}?` : ` Use gsdf_search to find the real name;`) +
     ` Inventing a name is the most common way code fails to compile here.`;
 }
 
 function toolHeader(args) {
-  const want = text(args, "name", { required: true }).replace(/^<|>$/g, "").replace(/^sonore\//, "");
+  const want = text(args, "name", { required: true }).replace(/^<|>$/g, "").replace(/^gsdf\//, "");
   const h = HEADERS.find((x) => x.name === want || x.rel.endsWith(`/${want}`));
-  if (!h) throw new UsageError(`No header called "${want}". sonore_headers lists them all.`);
+  if (!h) throw new UsageError(`No header called "${want}". gsdf_headers lists them all.`);
   return `${h.rel}\n${h.purpose ? `\n${h.purpose}\n` : ""}\n` +
     `Public types (${h.types.length}):\n${h.types.join(", ") || "(none)"}\n\n` +
-    `Include as: #include <sonore/${h.rel.split("include/sonore/")[1]}>`;
+    `Include as: #include <gsdf/${h.rel.split("include/gsdf/")[1]}>`;
 }
 
 function toolHeaders(args) {
@@ -345,7 +345,7 @@ function toolHeaders(args) {
   const words = wordsOf(filter);
   const rows = HEADERS
     .filter((h) => !words.length || matches(words, h.name) || matches(words, h.purpose))
-    .map((h) => `${h.rel.split("include/sonore/")[1]}${h.purpose ? `: ${h.purpose}` : ""}`);
+    .map((h) => `${h.rel.split("include/gsdf/")[1]}${h.purpose ? `: ${h.purpose}` : ""}`);
   return rows.length ? rows.join("\n") : `No header matches "${filter}". Call it without a filter for all ${HEADERS.length}.`;
 }
 
@@ -372,7 +372,7 @@ function exampleFiles(dir) {
     if (!generated) for (const m of body.matchAll(/^\s*#\s*include\s+"([^"]+)"/gm)) visit(m[1]);
   };
   visit(main);
-  // A face served from a folder (sonore_add_ui): the page and its scripts are
+  // A face served from a folder (gsdf_add_ui): the page and its scripts are
   // the example as much as the source is.
   const ui = join(folder, "ui");
   if (existsSync(ui)) {
@@ -416,9 +416,9 @@ const schema = (properties, required = []) =>
   ({ type: "object", properties, ...(required.length ? { required } : {}), additionalProperties: false });
 
 const TOOLS = [
-  { name: "sonore_search", alias: "search", title: "Search the SDK",
+  { name: "gsdf_search", alias: "search", title: "Search the SDK",
     description:
-      "Search the Sonore SDK for a class, function, alias, header or concept. Use it BEFORE " +
+      "Search the GSDF SDK for a class, function, alias, header or concept. Use it BEFORE " +
       "naming anything you have not verified. Words match in any order and by stem, so " +
       "\"ladder filter\" finds LadderFilter. An empty result means the SDK does not have it, " +
       "which is a real answer.",
@@ -428,9 +428,9 @@ const TOOLS = [
     }, ["query"]),
     run: toolSearch },
 
-  { name: "sonore_declaration", alias: "type", title: "Read a declaration",
+  { name: "gsdf_declaration", alias: "type", title: "Read a declaration",
     description:
-      "The real declaration of a public class, struct, function, alias or enum in the Sonore SDK, " +
+      "The real declaration of a public class, struct, function, alias or enum in the GSDF SDK, " +
       "with the comment that explains why it exists. Use it for exact signatures instead of " +
       "guessing them from another library.",
     inputSchema: schema({
@@ -438,21 +438,21 @@ const TOOLS = [
     }, ["name"]),
     run: toolDeclaration },
 
-  { name: "sonore_header", alias: "header", title: "Describe a header",
-    description: "What one Sonore SDK header is for, every public type in it, and the include line.",
+  { name: "gsdf_header", alias: "header", title: "Describe a header",
+    description: "What one GSDF SDK header is for, every public type in it, and the include line.",
     inputSchema: schema({
       name: { type: "string", maxLength: 200, description: "Header file name, e.g. dsp.h or gfx/canvas.h." },
     }, ["name"]),
     run: toolHeader },
 
-  { name: "sonore_headers", alias: "headers", title: "List the headers",
-    description: "Every Sonore SDK header with a one-line purpose, optionally filtered by words.",
+  { name: "gsdf_headers", alias: "headers", title: "List the headers",
+    description: "Every GSDF SDK header with a one-line purpose, optionally filtered by words.",
     inputSchema: schema({
       filter: { type: "string", maxLength: 200, description: "Optional words, e.g. audio input." },
     }),
     run: toolHeaders },
 
-  { name: "sonore_example", alias: "example", title: "Read a working example",
+  { name: "gsdf_example", alias: "example", title: "Read a working example",
     description:
       "A complete working source from the SDK's examples, one file per call: the main source " +
       "by default, then any local header it includes by name. " +
@@ -463,9 +463,9 @@ const TOOLS = [
     }),
     run: toolExample },
 
-  { name: "sonore_rules", alias: "rules", title: "The rules of a plugin",
+  { name: "gsdf_rules", alias: "rules", title: "The rules of a plugin",
     description:
-      "The shape of a Sonore plugin and the rules that are not guessable from the API: which " +
+      "The shape of a GSDF plugin and the rules that are not guessable from the API: which " +
       "process signature makes an instrument, latency reporting, what is forbidden on the audio " +
       "thread, and which objects are too big for the stack. Read it once before writing a plugin.",
     inputSchema: schema({}),
@@ -473,10 +473,10 @@ const TOOLS = [
 ];
 
 const INSTRUCTIONS =
-  "The Sonore SDK, looked up instead of guessed. Before writing plugin code, call sonore_rules once " +
+  "The GSDF SDK, looked up instead of guessed. Before writing plugin code, call gsdf_rules once " +
   "for the shape of a plugin. Before naming any class, function or method you have not seen in this " +
-  "SDK, call sonore_search: an empty result means it does not exist. Use sonore_declaration for exact " +
-  "signatures and sonore_example for a complete plugin of the kind you are writing.";
+  "SDK, call gsdf_search: an empty result means it does not exist. Use gsdf_declaration for exact " +
+  "signatures and gsdf_example for a complete plugin of the kind you are writing.";
 
 const listedTools = () => TOOLS.map(({ name, title, description, inputSchema }) =>
   ({ name, title, description, inputSchema, annotations: { title, ...READ_ONLY } }));
@@ -603,8 +603,8 @@ function onLine(line) {
 
 // ── npm run verify:mcp ──────────────────────────────────────────────────────
 // The one promise, checked: every public type reads back through
-// sonore_declaration, and every name the shape and rules of a plugin use is
-// found by sonore_search. A false "nothing matches" would tell an agent to
+// gsdf_declaration, and every name the shape and rules of a plugin use is
+// found by gsdf_search. A false "nothing matches" would tell an agent to
 // delete code that was right. The protocol is checked in both eras too.
 
 if (process.argv.includes("--check")) {
@@ -614,42 +614,42 @@ if (process.argv.includes("--check")) {
   const call = (name, args) => callTool({ name, arguments: args }).result;
   const textOf = (r) => r?.content?.[0]?.text ?? "";
   for (const h of HEADERS) {
-    for (const t of h.types) if (/^Nothing public/.test(textOf(call("sonore_declaration", { name: t })))) failures.push(`sonore_declaration ${t} (${h.rel})`);
+    for (const t of h.types) if (/^Nothing public/.test(textOf(call("gsdf_declaration", { name: t })))) failures.push(`gsdf_declaration ${t} (${h.rel})`);
   }
   const rules = toolRules();
   const used = new Set([
-    ...[...rules.matchAll(/\bsonore::([A-Za-z_]\w*)/g)].map((m) => m[1]),
+    ...[...rules.matchAll(/\bgsdf::([A-Za-z_]\w*)/g)].map((m) => m[1]),
     ...[...rules.matchAll(/\.([a-z]\w*)\(/g)].map((m) => m[1]),
     ...[...rules.matchAll(/`(?:int\s+)?([A-Za-z_]\w*)(?:[<(][^`]*)?`/g)].map((m) => m[1]),
   ]);
   const names = [...used].filter((n) => n.length > 2 && n !== "new");
   for (const name of names) {
-    if (/^Nothing in the SDK matches/.test(textOf(call("sonore_search", { query: name })))) failures.push(`sonore_search ${name}`);
+    if (/^Nothing in the SDK matches/.test(textOf(call("gsdf_search", { query: name })))) failures.push(`gsdf_search ${name}`);
   }
   for (const kind of Object.keys(EXAMPLE_KINDS)) {
-    if (call("sonore_example", { kind }).isError) failures.push(`sonore_example ${kind}`);
+    if (call("gsdf_example", { kind }).isError) failures.push(`gsdf_example ${kind}`);
   }
   for (const t of TOOLS) {
     if (t.inputSchema.additionalProperties !== false) failures.push(`${t.name}: inputSchema allows unknown arguments`);
     if (!/^[A-Za-z0-9_.-]{1,128}$/.test(t.name)) failures.push(`${t.name}: not a valid tool name`);
     if (call(t.alias, {}).isError === undefined && t.inputSchema.required) failures.push(`${t.alias}: alias accepts a call missing its required argument`);
   }
-  if (!call("sonore_search", {}).isError) failures.push("a missing required argument is not reported with isError");
+  if (!call("gsdf_search", {}).isError) failures.push("a missing required argument is not reported with isError");
 
   const meta = { [META_VERSION]: MODERN_VERSIONS[0], [META_CAPABILITIES]: {} };
   const expect = (label, reply, test) => { if (!test(reply)) failures.push(`${label}: ${JSON.stringify(reply).slice(0, 160)}`); };
   expect("request with no version before initialize", respond({ jsonrpc: "2.0", id: 1, method: "tools/list" }), (r) => r?.error?.code === -32602);
   expect("server/discover", respond({ jsonrpc: "2.0", id: 2, method: "server/discover", params: { _meta: meta } }),
-    (r) => r?.result?.resultType === "complete" && r.result.supportedVersions?.includes(MODERN_VERSIONS[0]) && typeof r.result.ttlMs === "number" && r.result.cacheScope && r.result._meta?.["io.modelcontextprotocol/serverInfo"]?.name === "sonore-sdk");
+    (r) => r?.result?.resultType === "complete" && r.result.supportedVersions?.includes(MODERN_VERSIONS[0]) && typeof r.result.ttlMs === "number" && r.result.cacheScope && r.result._meta?.["io.modelcontextprotocol/serverInfo"]?.name === "gsdf-sdk");
   expect("server/discover without _meta", respond({ jsonrpc: "2.0", id: 3, method: "server/discover" }), (r) => r?.error?.code === -32602);
   expect("modern tools/list", respond({ jsonrpc: "2.0", id: 4, method: "tools/list", params: { _meta: meta } }), (r) => r?.result?.tools?.length === TOOLS.length && r.result.resultType === "complete");
-  expect("modern tools/call", respond({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { _meta: meta, name: "sonore_search", arguments: { query: "dbToGain" } } }), (r) => r?.result?.resultType === "complete" && /dbToGain/.test(textOf(r.result)));
+  expect("modern tools/call", respond({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { _meta: meta, name: "gsdf_search", arguments: { query: "dbToGain" } } }), (r) => r?.result?.resultType === "complete" && /dbToGain/.test(textOf(r.result)));
   expect("unsupported modern version", respond({ jsonrpc: "2.0", id: 6, method: "tools/list", params: { _meta: { ...meta, [META_VERSION]: "2099-01-01" } } }),
     (r) => r?.error?.code === -32022 && r.error.data?.supported?.length && r.error.data.requested === "2099-01-01");
   expect("missing client capabilities", respond({ jsonrpc: "2.0", id: 7, method: "tools/list", params: { _meta: { [META_VERSION]: MODERN_VERSIONS[0] } } }), (r) => r?.error?.code === -32602);
   expect("legacy initialize falls back to the newest legacy version", respond({ jsonrpc: "2.0", id: 8, method: "initialize", params: { protocolVersion: "1999-01-01" } }), (r) => r?.result?.protocolVersion === LEGACY_VERSIONS[0]);
   expect("legacy tools/call by old name", respond({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "search", arguments: { query: "ladder filter" } } }), (r) => /LadderFilter/.test(textOf(r?.result)));
-  expect("American spelling finds the British name", respond({ jsonrpc: "2.0", id: 11, method: "tools/call", params: { _meta: meta, name: "sonore_search", arguments: { query: "spectrum analyzer" } } }), (r) => /SpectrumAnalyser/.test(textOf(r?.result)));
+  expect("American spelling finds the British name", respond({ jsonrpc: "2.0", id: 11, method: "tools/call", params: { _meta: meta, name: "gsdf_search", arguments: { query: "spectrum analyzer" } } }), (r) => /SpectrumAnalyser/.test(textOf(r?.result)));
   expect("unknown tool", respond({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "nope" } }), (r) => r?.error?.code === -32602);
 
   if (failures.length) {

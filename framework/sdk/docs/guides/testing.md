@@ -4,14 +4,14 @@ From a unit test of one filter to a DAW driving the built binary.
 
 ## What a generated project already runs
 
-`ctest` in a project from `sonore_new_plugin.cmake` runs:
+`ctest` in a project from `gsdf_new_plugin.cmake` runs:
 
 - **`MyFilterApp --verify`**: the standalone build renders the plugin offline,
   with no audio device and no window. It fails on a NaN or an infinity, on
   silence where there should be sound, on a render that blows up, and on a
   malformed descriptor. An effect is also fed a file it writes itself; an
   instrument must sound on a held note and fall silent after its release.
-- **The real-time audit** (`sonore_add_rt_test`, with a source checkout of the
+- **The real-time audit** (`gsdf_add_rt_test`, with a source checkout of the
   SDK): your plugin's source, compiled into a program that counts every memory
   allocation made on the audio thread, across sample rates and block sizes. It
   counts allocations only; locks are not measured.
@@ -21,31 +21,31 @@ listening or for a comparison of your own.
 
 ## Unit tests
 
-`sonore/unit_test.h` is a small test framework, in the shape that code ported
+`gsdf/unit_test.h` is a small test framework, in the shape that code ported
 from another framework often expects:
 
-- a `sonore::UnitTest` per area, with `beginTest` and the `expect` family
+- a `gsdf::UnitTest` per area, with `beginTest` and the `expect` family
   inside its `runTest()`;
 - a static instance of it, which registers itself;
-- a `sonore::UnitTestRunner` that runs them all.
+- a `gsdf::UnitTestRunner` that runs them all.
 
 Each test gets a reproducible random generator (`getRandom()`), and the runner
 logs the seed so a failure can be replayed.
 
 ```cpp
 // test-run
-#include <sonore/dsp.h>
-#include <sonore/unit_test.h>
+#include <gsdf/dsp.h>
+#include <gsdf/unit_test.h>
 
 #include <algorithm>
 #include <cmath>
 
-struct LowpassTests : sonore::UnitTest {
+struct LowpassTests : gsdf::UnitTest {
   LowpassTests() : UnitTest("Lowpass", "dsp") {}
 
   void runTest() override {
     beginTest("DC passes");
-    sonore::SVF f;
+    gsdf::SVF f;
     f.setSampleRate(48000.0f);
     f.set(1000.0f, 0.707f);
     for (int i = 0; i < 48000; ++i) f.process(1.0f);
@@ -64,13 +64,13 @@ struct LowpassTests : sonore::UnitTest {
 static LowpassTests lowpassTests;
 
 int main() {
-  sonore::UnitTestRunner runner;
+  gsdf::UnitTestRunner runner;
   runner.runAllTests();
   return runner.getTotalFailures() == 0 ? 0 : 1;
 }
 ```
 
-Register it like any program: `add_executable`, `target_link_libraries(... sonore_sdk)`,
+Register it like any program: `add_executable`, `target_link_libraries(... gsdf_sdk)`,
 `add_test`. Check against a number you can defend (the standard, the paper, the
 analytic result), not against what the code printed last time.
 
@@ -90,7 +90,7 @@ What a host vendor or a store runs first:
 
 On Windows, clap-validator's preset-discovery checks fail on the default preset
 folder: it refuses a preset location that does not begin with `/`, and a
-drive-letter path never does. Run it with `SONORE_PRESET_ROOT` set to a folder
+drive-letter path never does. Run it with `GSDF_PRESET_ROOT` set to a folder
 spelled `//?/C:/...`. Windows opens that like any other path, and the validator
 accepts it.
 
@@ -104,7 +104,7 @@ closing. It is the check to run after changing anything in a process path,
 state, parameters, presets or latency in the SDK itself.
 
 - It runs on Windows only; anywhere else it skips.
-- Run it from the repository root, with REAPER installed (`SONORE_REAPER`
+- Run it from the repository root, with REAPER installed (`GSDF_REAPER`
   points at it outside the default folder) and a Release build in
   `sdk/build/Release` (`--build <dir>` names another).
 - It runs REAPER with a profile of its own and never touches yours.

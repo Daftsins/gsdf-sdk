@@ -1,17 +1,17 @@
-// @NAME@ -- an instrument built on the Sonore SDK.
+// @NAME@ -- an instrument built on the GSDF SDK.
 //
-// A plugin is a SonoreDsp struct, a parameter table, a descriptor and one
+// A plugin is a GsdfDsp struct, a parameter table, a descriptor and one
 // include at the end; the same file builds the CLAP, VST3, AU, LV2 and the
 // standalone app (see CMakeLists.txt). This one is an eight-voice saw synth,
 // to be replaced by your own sound.
-#define SONORE_NUM_PARAMS 3
-#include <sonore/dsp.h>
+#define GSDF_NUM_PARAMS 3
+#include <gsdf/dsp.h>
 
 namespace {
 
 struct Voice {
-  sonore::Oscillator osc;
-  sonore::ADSR env;
+  gsdf::Oscillator osc;
+  gsdf::ADSR env;
   float velocity = 0.0f;
 
   void setSampleRate(float sampleRate) {
@@ -20,7 +20,7 @@ struct Voice {
     env.reset(); // silent until the next note
   }
   void setEnvelope(float attack, float release) {
-    sonore::ADSR::Parameters p;
+    gsdf::ADSR::Parameters p;
     p.attack = attack;
     p.decay = 0.2f;
     p.sustain = 0.7f;
@@ -30,7 +30,7 @@ struct Voice {
   // VoiceManager calls these four.
   void noteOn(int note, float vel) {
     velocity = vel;
-    osc.setFreq((float) sonore::MidiMessage::getMidiNoteInHertz(note));
+    osc.setFreq((float) gsdf::MidiMessage::getMidiNoteInHertz(note));
     osc.reset();
     env.noteOn();
   }
@@ -45,16 +45,16 @@ struct Voice {
 
 } // namespace
 
-struct SonoreDsp {
-  sonore::VoiceManager<Voice, 8> voices;
-  sonore::Smooth levelSm;
+struct GsdfDsp {
+  gsdf::VoiceManager<Voice, 8> voices;
+  gsdf::Smooth levelSm;
   float lastAttack = -1.0f, lastRelease = -1.0f;
   bool fresh = true;
 
   // Called before audio starts and whenever the rate or block size changes.
   // It may also run on the audio thread (see the SDK README, "What runs
   // where"), so it allocates nothing.
-  void prepare(const sonore::ProcessSpec& spec) {
+  void prepare(const gsdf::ProcessSpec& spec) {
     for (int i = 0; i < voices.kNumVoices; ++i) {
       voices.voice(i).kill(); // a host that re-prepares sends no note-offs
       voices.voice(i).setSampleRate((float) spec.sampleRate);
@@ -69,7 +69,7 @@ struct SonoreDsp {
   // The audio thread: no allocation, no locks, no files. The ProcessContext
   // form carries the MIDI and everything that comes with a note: the host's
   // id for it, its expression, its end.
-  void process(sonore::ProcessContext& ctx, const float* p) {
+  void process(gsdf::ProcessContext& ctx, const float* p) {
     if (p[0] != lastAttack || p[1] != lastRelease) { // only when a control moved
       for (int i = 0; i < voices.kNumVoices; ++i) voices.voice(i).setEnvelope(p[0], p[1]);
       lastAttack = p[0];
@@ -78,14 +78,14 @@ struct SonoreDsp {
     // Every note, pedal and wheel at its own frame, not the block's first --
     // that is what keeps an instrument in time -- and the voices rendered
     // between them, into a bus this overwrites.
-    sonore::renderVoices(voices, ctx);
+    gsdf::renderVoices(voices, ctx);
 
-    const float level = sonore::dbToGain(p[2]);
+    const float level = gsdf::dbToGain(p[2]);
     if (fresh) {
       levelSm.snap(level);
       fresh = false;
     }
-    sonore::AudioBlock<float>& io = ctx.main;
+    gsdf::AudioBlock<float>& io = ctx.main;
     for (size_t i = 0; i < io.getNumSamples(); ++i) {
       const float g = levelSm.next(level);
       for (size_t c = 0; c < io.getNumChannels(); ++c) io.getChannelPointer(c)[i] *= g;
@@ -97,18 +97,18 @@ struct SonoreDsp {
   int activeVoices() const { return voices.activeVoices(); }
 };
 
-#include <sonore/plugin.h>
+#include <gsdf/plugin.h>
 
 // POSITIONAL: a parameter's index is its identity in every saved session.
 // Once this ships, only ever append rows.
-static const sonore::ParamInfo kParamTable[SONORE_NUM_PARAMS] = {
+static const gsdf::ParamInfo kParamTable[GSDF_NUM_PARAMS] = {
     // id, name, unit, min, max, default
     {"attack", "Attack", "s", 0.001f, 2.0f, 0.01f},
     {"release", "Release", "s", 0.01f, 4.0f, 0.3f},
     {"level", "Level", "dB", -40.0f, 6.0f, -12.0f},
 };
 
-static const sonore::PluginDescriptor kDesc = {
+static const gsdf::PluginDescriptor kDesc = {
     // The id is this plugin's identity to every host and session: unique
     // per product, and never changed once shipped. Keep the version equal
     // to VERSION in CMakeLists.txt.
@@ -116,9 +116,9 @@ static const sonore::PluginDescriptor kDesc = {
     "@DESCRIPTION@",
     "@URL@",
     true, // an instrument
-    kParamTable, SONORE_NUM_PARAMS,
+    kParamTable, GSDF_NUM_PARAMS,
     nullptr, 0, // no factory presets
     "synth",    // the category hosts file it under
 };
 
-#include <sonore/formats.h> // CLAP, and every format this target is built as
+#include <gsdf/formats.h> // CLAP, and every format this target is built as

@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-// Sonore SDK example: a sidechain ducker, the classic "kick pushes the bass
+// GSDF SDK example: a sidechain ducker, the classic "kick pushes the bass
 // down" tool. Its whole reason to exist is the SECOND process() argument: the
 // key input arrives on a second stereo bus that every format wrapper grows
 // automatically when the DSP declares the sidechain signature. No custom UI on
 // purpose: this example also proves the SDK-drawn native editor, which is
 // what a plugin without a page of its own gets.
-#define SONORE_NUM_PARAMS 4
+#define GSDF_NUM_PARAMS 4
 
 #include <string>
 
-#include <sonore/dsp.h>
-#include <sonore/state_bag.h>
+#include <gsdf/dsp.h>
+#include <gsdf/state_bag.h>
 
-struct SonoreDsp {
-  sonore::EnvFollower env;
-  sonore::Smooth duckSm, outSm;
+struct GsdfDsp {
+  gsdf::EnvFollower env;
+  gsdf::Smooth duckSm, outSm;
   float lastAttack = -1.0f, lastRelease = -1.0f;
 
-  void prepare(const sonore::ProcessSpec& spec) {
+  void prepare(const gsdf::ProcessSpec& spec) {
     const float sr = (float) spec.sampleRate;
     env.setSampleRate(sr);
     env.setTimes(5.0f, 120.0f);
@@ -36,17 +36,17 @@ struct SonoreDsp {
   std::string keySource = "sidechain";
   int keyChannel = 0;
 
-  void saveState(sonore::StateBag& bag) const {
+  void saveState(gsdf::StateBag& bag) const {
     bag.setString("keySource", keySource);
     bag.setInt("keyChannel", keyChannel);
   }
 
-  void loadState(const sonore::StateBag& bag) {
+  void loadState(const gsdf::StateBag& bag) {
     keySource = bag.getString("keySource", "sidechain");
     keyChannel = (int) bag.getInt("keyChannel", 0);
   }
 
-  void process(sonore::AudioBlock<float>& io, sonore::AudioBlock<float>& sidechain,
+  void process(gsdf::AudioBlock<float>& io, gsdf::AudioBlock<float>& sidechain,
                const float* p) {
     const size_t n = io.getNumSamples();
     const size_t nch = io.getNumChannels();
@@ -65,7 +65,7 @@ struct SonoreDsp {
 
     // Once per block: the control is constant across it, and the smoother
     // does the ramp, so the dB-to-gain power need not run per sample.
-    const float outTarget = sonore::dbToGain(p[3]);
+    const float outTarget = gsdf::dbToGain(p[3]);
     for (size_t i = 0; i < n; ++i) {
       const float amount = duckSm.next(p[0] * 0.01f); // percentage control
       const float outGain = outSm.next(outTarget);
@@ -81,28 +81,28 @@ struct SonoreDsp {
   }
 };
 
-#include <sonore/plugin.h>
+#include <gsdf/plugin.h>
 
-static const sonore::ParamInfo kParamTable[SONORE_NUM_PARAMS] = {
+static const gsdf::ParamInfo kParamTable[GSDF_NUM_PARAMS] = {
     {"duck", "Duck", "%", 0.0f, 100.0f, 60.0f, 0},
     {"attack", "Attack", "ms", 0.1f, 100.0f, 5.0f, 0},
     {"release", "Release", "ms", 10.0f, 1000.0f, 120.0f, 0},
     {"output", "Output", "dB", -24.0f, 12.0f, 0.0f, 0},
 };
 
-static const sonore::PluginDescriptor kDesc = {
-    "com.sonorie.example.ducker",
-    "Sonore Ducker",
-    "Sonorie",
+static const gsdf::PluginDescriptor kDesc = {
+    "dev.gsdf.example.ducker",
+    "GSDF Ducker",
+    "GSDF",
     "1.0.0",
     "Sidechain ducker: the key input pushes the main signal down.",
-    "https://sonorie.com",
+    "https://github.com/Daftsins/gsdf",
     false, // effect
     kParamTable,
-    SONORE_NUM_PARAMS,
+    GSDF_NUM_PARAMS,
     nullptr, // no factory presets
     0,
     "dynamics", // -> lv2:DynamicsPlugin and friends per format
 };
 
-#include <sonore/formats.h> // CLAP, and every format this target is built as
+#include <gsdf/formats.h> // CLAP, and every format this target is built as

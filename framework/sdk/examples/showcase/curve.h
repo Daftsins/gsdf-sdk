@@ -4,7 +4,7 @@
 //
 // ── Why a table ─────────────────────────────────────────────────────────────
 //
-// sonore::Expression parses "x - pow(x, 3) / 3" and evaluates it, and its own
+// gsdf::Expression parses "x - pow(x, 3) / 3" and evaluates it, and its own
 // header says where: not on the audio thread, because evaluating allocates its
 // working stacks. And even if it did not, walking a tree per sample, four
 // times over at 4x oversampling, is a lot of work for a curve that changes only
@@ -29,7 +29,7 @@
 #include <memory>
 #include <string>
 
-#include <sonore/expression.h>
+#include <gsdf/expression.h>
 
 namespace showcase {
 
@@ -57,13 +57,13 @@ struct CurveTable {
  * Expression's standard functions (sin, abs, pow, min, max...), the three a
  * waveshaper wants and the standard set lacks -- tanh, sgn and clamp.
  */
-class CurveScope : public sonore::Expression::Scope {
+class CurveScope : public gsdf::Expression::Scope {
 public:
   double x = 0.0;
 
-  bool getSymbolValue(const std::string& symbol, sonore::Expression& value) const override {
-    if (symbol == "x") value = sonore::Expression(x);
-    else if (symbol == "pi") value = sonore::Expression(3.14159265358979323846);
+  bool getSymbolValue(const std::string& symbol, gsdf::Expression& value) const override {
+    if (symbol == "x") value = gsdf::Expression(x);
+    else if (symbol == "pi") value = gsdf::Expression(3.14159265358979323846);
     else return false;
     return true;
   }
@@ -90,7 +90,7 @@ public:
  */
 inline bool compileCurve(const std::string& text, CurveTable& out, std::string& error) {
   error.clear();
-  const sonore::Expression parsed = sonore::Expression::parse(text, &error);
+  const gsdf::Expression parsed = gsdf::Expression::parse(text, &error);
   if (!error.empty()) return false;
   CurveScope scope;
   // Sampled into a table of its own, so a failure half way leaves `out` as it

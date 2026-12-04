@@ -4,8 +4,8 @@
 #   npm run docs            (scripts/docs.mjs -- use that, not doxygen directly)
 #
 # Only what differs from Doxygen's defaults is set here. Three environment
-# variables come from scripts/docs.mjs: SONORE_SDK_DIR (the sdk/ folder),
-# SONORE_SDK_VERSION (from version.h) and SONORE_DOCS_AREAS (a generated file,
+# variables come from scripts/docs.mjs: GSDF_SDK_DIR (the sdk/ folder),
+# GSDF_SDK_VERSION (from version.h) and GSDF_DOCS_AREAS (a generated file,
 # below).
 #
 # ── Why every path is absolute ──────────────────────────────────────────────
@@ -19,8 +19,8 @@
 #
 # ── What it reads ───────────────────────────────────────────────────────────
 #
-# The public API is sdk/include/sonore (README, "Versions and compatibility"):
-# namespace sonore and its named sub-namespaces, outside any detail namespace.
+# The public API is sdk/include/gsdf (README, "Versions and compatibility"):
+# namespace gsdf and its named sub-namespaces, outside any detail namespace.
 # The headers carry their documentation as /** ... */ prose, written to be
 # read in the header; nothing here asks them to change shape for Doxygen.
 # Every class is extracted, commented or not, because a class a plugin uses is
@@ -44,29 +44,29 @@
 # yes, so what a header compiles in when an optional SDK is present (VST3 and
 # LV2 hosting) is documented.
 
-PROJECT_NAME           = "Sonore SDK"
-PROJECT_NUMBER         = $(SONORE_SDK_VERSION)
+PROJECT_NAME           = "GSDF SDK"
+PROJECT_NUMBER         = $(GSDF_SDK_VERSION)
 PROJECT_BRIEF          = "Header-only C++17 audio plugins: CLAP, VST3, AU, LV2 and a standalone from one source"
-OUTPUT_DIRECTORY       = $(SONORE_SDK_DIR)/build/docs
-WARN_LOGFILE           = $(SONORE_SDK_DIR)/build/docs/warnings.log
+OUTPUT_DIRECTORY       = $(GSDF_SDK_DIR)/build/docs
+WARN_LOGFILE           = $(GSDF_SDK_DIR)/build/docs/warnings.log
 
-INPUT                  = $(SONORE_SDK_DIR)/docs/index.md \
-                         $(SONORE_SDK_DIR)/README.md \
-                         $(SONORE_SDK_DIR)/docs/guides \
-                         $(SONORE_SDK_DIR)/include/sonore \
-                         $(SONORE_DOCS_AREAS)
+INPUT                  = $(GSDF_SDK_DIR)/docs/index.md \
+                         $(GSDF_SDK_DIR)/README.md \
+                         $(GSDF_SDK_DIR)/docs/guides \
+                         $(GSDF_SDK_DIR)/include/gsdf \
+                         $(GSDF_DOCS_AREAS)
 FILE_PATTERNS          = *.h *.md *.dox
 RECURSIVE              = YES
 EXCLUDE_PATTERNS       = */third_party/*
 EXCLUDE_SYMBOLS        = detail \
                          *detail \
                          *::detail::*
-USE_MDFILE_AS_MAINPAGE = $(SONORE_SDK_DIR)/docs/index.md
+USE_MDFILE_AS_MAINPAGE = $(GSDF_SDK_DIR)/docs/index.md
 
 FULL_PATH_NAMES        = YES
-STRIP_FROM_PATH        = $(SONORE_SDK_DIR)/include \
-                         $(SONORE_SDK_DIR)
-STRIP_FROM_INC_PATH    = $(SONORE_SDK_DIR)/include
+STRIP_FROM_PATH        = $(GSDF_SDK_DIR)/include \
+                         $(GSDF_SDK_DIR)
+STRIP_FROM_INC_PATH    = $(GSDF_SDK_DIR)/include
 JAVADOC_AUTOBRIEF      = YES
 MARKDOWN_SUPPORT       = YES
 AUTOLINK_SUPPORT       = YES
@@ -90,9 +90,9 @@ EXPAND_ONLY_PREDEF     = YES
 SEARCH_INCLUDES        = NO
 PREDEFINED             = _WIN32=1 \
                          "__has_include(x)=1" \
-                         "SONORE_DEPRECATED(message)=" \
-                         SONORE_JS_NOINLINE= \
-                         "SONORE_VST3_EXPORT=extern \"C\""
+                         "GSDF_DEPRECATED(message)=" \
+                         GSDF_JS_NOINLINE= \
+                         "GSDF_VST3_EXPORT=extern \"C\""
 
 QUIET                  = YES
 WARNINGS               = YES

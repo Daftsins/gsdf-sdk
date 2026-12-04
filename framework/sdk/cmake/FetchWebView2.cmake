@@ -6,22 +6,22 @@
 # dependency makes. The SDK itself is BSD-3-Clause (redistributable in
 # source and binary), so shipping the resulting binary is unrestricted.
 #
-# Defines: sonore_webview2 (INTERFACE): headers + the STATIC loader, so a built
+# Defines: gsdf_webview2 (INTERFACE): headers + the STATIC loader, so a built
 # .clap has no WebView2Loader.dll to ship beside it. The Edge WebView2 *runtime*
 # is a separate machine-level component that Windows 11 ships by default; when
 # it is missing the plugin degrades to a message instead of failing to load.
 
-if(TARGET sonore_webview2)
+if(TARGET gsdf_webview2)
   return()
 endif()
 
-set(SONORE_WEBVIEW2_VERSION "1.0.2903.40" CACHE STRING "WebView2 SDK version")
+set(GSDF_WEBVIEW2_VERSION "1.0.2903.40" CACHE STRING "WebView2 SDK version")
 # The package's SHA-256, checked by file(DOWNLOAD). Every seller build and the
 # build farm run this script against nuget.org, and a pinned version number is
 # not integrity: a hash is. Bumping the version means bumping this beside it
 # (`sha256sum` of the .nupkg); setting it EMPTY skips the check for a version
 # whose hash is not known yet, loudly, rather than failing to configure.
-set(SONORE_WEBVIEW2_SHA256
+set(GSDF_WEBVIEW2_SHA256
     "ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74"
     CACHE STRING "SHA-256 of the WebView2 SDK package (empty = unchecked)")
 # WHERE the SDK is unpacked, and it is worth an option: the default is inside
@@ -29,22 +29,22 @@ set(SONORE_WEBVIEW2_SHA256
 # nuget.org. That is slow, and it makes a transient network failure a FAILED
 # BUILD -- which is exactly what happened: a marketplace plugin shipped without
 # its Windows binary because this GET did not come back. Point
-# SONORE_WEBVIEW2_DIR (or the env var) at a persistent directory and the farm
+# GSDF_WEBVIEW2_DIR (or the env var) at a persistent directory and the farm
 # fetches once, the same deal FETCHCONTENT_BASE_DIR already gets for JUCE.
-if(NOT SONORE_WEBVIEW2_DIR AND DEFINED ENV{SONORE_WEBVIEW2_DIR})
-  set(SONORE_WEBVIEW2_DIR "$ENV{SONORE_WEBVIEW2_DIR}" CACHE PATH "WebView2 SDK cache directory")
+if(NOT GSDF_WEBVIEW2_DIR AND DEFINED ENV{GSDF_WEBVIEW2_DIR})
+  set(GSDF_WEBVIEW2_DIR "$ENV{GSDF_WEBVIEW2_DIR}" CACHE PATH "WebView2 SDK cache directory")
 endif()
-if(SONORE_WEBVIEW2_DIR)
+if(GSDF_WEBVIEW2_DIR)
   # One directory PER VERSION. The cache is shared by every build on a farm and
-  # outlives version bumps: unversioned, a bumped SONORE_WEBVIEW2_VERSION found
+  # outlives version bumps: unversioned, a bumped GSDF_WEBVIEW2_VERSION found
   # the old SDK already unpacked, skipped the download, and built against it.
-  set(_wv2_root "${SONORE_WEBVIEW2_DIR}/${SONORE_WEBVIEW2_VERSION}")
+  set(_wv2_root "${GSDF_WEBVIEW2_DIR}/${GSDF_WEBVIEW2_VERSION}")
 else()
   set(_wv2_root "${CMAKE_BINARY_DIR}/_deps/webview2")
 endif()
 set(_wv2_zip "${_wv2_root}/webview2.zip")
 set(_wv2_url
-    "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/${SONORE_WEBVIEW2_VERSION}")
+    "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/${GSDF_WEBVIEW2_VERSION}")
 
 # The loader is per-architecture; pick the one matching this build.
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -72,7 +72,7 @@ endif()
 # -- pass for a finished one, and every later configure then stopped at "static
 # loader not found" until somebody deleted the directory by hand.
 if(NOT EXISTS "${_wv2_root}/build/native/include/WebView2.h" OR NOT EXISTS "${_wv2_lib}")
-  message(STATUS "Fetching WebView2 SDK ${SONORE_WEBVIEW2_VERSION}")
+  message(STATUS "Fetching WebView2 SDK ${GSDF_WEBVIEW2_VERSION}")
   file(MAKE_DIRECTORY "${_wv2_root}")
   # RETRIED, because one HTTP GET against a third party is not a build system.
   # This was a single attempt with no timeout: nuget.org hiccupped during a
@@ -80,9 +80,9 @@ if(NOT EXISTS "${_wv2_root}/build/native/include/WebView2.h" OR NOT EXISTS "${_w
   # (the buyer got Linux only). A download that fails three times with a pause
   # between them is a real outage worth failing on; failing on the first is just
   # brittleness.
-  if(NOT SONORE_WEBVIEW2_SHA256)
+  if(NOT GSDF_WEBVIEW2_SHA256)
     message(WARNING "WebView2 SDK download is NOT integrity-checked "
-                    "(SONORE_WEBVIEW2_SHA256 is empty)")
+                    "(GSDF_WEBVIEW2_SHA256 is empty)")
   endif()
   set(_wv2_code 1)
   foreach(_wv2_try RANGE 1 3)
@@ -94,9 +94,9 @@ if(NOT EXISTS "${_wv2_root}/build/native/include/WebView2.h" OR NOT EXISTS "${_w
          INACTIVITY_TIMEOUT 60)
     list(GET _wv2_status 0 _wv2_code)
     list(GET _wv2_status 1 _wv2_msg)
-    if(_wv2_code EQUAL 0 AND SONORE_WEBVIEW2_SHA256)
+    if(_wv2_code EQUAL 0 AND GSDF_WEBVIEW2_SHA256)
       file(SHA256 "${_wv2_zip}" _wv2_got)
-      string(TOLOWER "${SONORE_WEBVIEW2_SHA256}" _wv2_want)
+      string(TOLOWER "${GSDF_WEBVIEW2_SHA256}" _wv2_want)
       if(NOT _wv2_got STREQUAL _wv2_want)
         set(_wv2_code 1)
         set(_wv2_msg "SHA256 ${_wv2_got}, expected ${_wv2_want}")
@@ -115,8 +115,8 @@ if(NOT EXISTS "${_wv2_root}/build/native/include/WebView2.h" OR NOT EXISTS "${_w
   if(NOT _wv2_code EQUAL 0)
     message(FATAL_ERROR "WebView2 SDK download failed after 3 attempts: ${_wv2_msg}\n"
                         "It is only needed for a plugin with a web page of its own. Offline, either "
-                        "configure with -DSONORE_GUI=OFF (no webview; the native editor still opens), "
-                        "or set SONORE_WEBVIEW2_DIR (CMake or environment) to a directory where an "
+                        "configure with -DGSDF_GUI=OFF (no webview; the native editor still opens), "
+                        "or set GSDF_WEBVIEW2_DIR (CMake or environment) to a directory where an "
                         "earlier, online configure kept the download.")
   endif()
   file(ARCHIVE_EXTRACT INPUT "${_wv2_zip}" DESTINATION "${_wv2_root}")
@@ -132,8 +132,8 @@ if(NOT EXISTS "${_wv2_lib}")
   message(FATAL_ERROR "WebView2 static loader not found for ${_wv2_arch}: ${_wv2_lib}")
 endif()
 
-add_library(sonore_webview2 INTERFACE)
-target_include_directories(sonore_webview2 INTERFACE "${_wv2_root}/build/native/include")
-target_link_libraries(sonore_webview2 INTERFACE "${_wv2_lib}" version shlwapi)
-target_compile_definitions(sonore_webview2 INTERFACE SONORE_HAS_WEBVIEW2=1)
+add_library(gsdf_webview2 INTERFACE)
+target_include_directories(gsdf_webview2 INTERFACE "${_wv2_root}/build/native/include")
+target_link_libraries(gsdf_webview2 INTERFACE "${_wv2_lib}" version shlwapi)
+target_compile_definitions(gsdf_webview2 INTERFACE GSDF_HAS_WEBVIEW2=1)
 message(STATUS "WebView2 SDK ready (${_wv2_arch})")

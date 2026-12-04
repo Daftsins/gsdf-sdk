@@ -1,4 +1,4 @@
-# Sonore SDK
+# GSDF SDK
 
 A header-only C++17 framework for audio plugins: one source file builds a CLAP,
 a VST3, an Audio Unit, an LV2 bundle, a standalone application and a browser
@@ -14,7 +14,7 @@ API reference generated from the headers' own comments.
 3. [The native editor](guides/native-editor.md) -- `createEditor`, widgets and
    attachments, `LookAndFeel`, the preset bar.
 4. [The web editor](guides/web-editor.md) -- a page as the plugin's face, and
-   the `window.sonore` bridge.
+   the `window.gsdf` bridge.
 5. [Presets](guides/presets.md) -- factory presets in the binary, the user's
    own in a folder.
 6. [MIDI and MPE](guides/midi-and-mpe.md) -- instruments, voices, per-note
@@ -33,7 +33,7 @@ how everything is verified, licensing.
 
 ## The API reference, by area
 
-The API reference documents everything public: `namespace sonore` and its named
+The API reference documents everything public: `namespace gsdf` and its named
 sub-namespaces, outside any `detail` namespace. Every header is filed under one
 area, and its page opens with the header's own top comment -- what the file is
 and why it is built the way it is. In the generated pages the areas are listed
@@ -46,7 +46,7 @@ under *Modules*.
 | Formats and wrappers | CLAP, VST3, AU, LV2, the standalone, the browser ABI | `formats.h` |
 | Hosting plugins | scanning, the scan cache, hosted plugins, a graph | `host.h`, `plugin_cache.h` |
 | Native GUI | components, widgets, LookAndFeel, text, images, windows | `gfx/widgets.h`, `gfx/plugin_editor.h` |
-| Web editor bridge | the `window.sonore` bridge and the OS webviews | `gui.h` |
+| Web editor bridge | the `window.gsdf` bridge and the OS webviews | `gui.h` |
 | Files and codecs | paths, streams, audio files, images, zip | `files.h`, `audiofile.h` |
 | MIDI and OSC | MIDI files, sequences, UMP, MIDI-CI, devices, OSC | `midi_file.h`, `ump.h` |
 | System, devices and network | audio devices, threads, processes, sockets, HTTP | `net.h`, `process.h` |

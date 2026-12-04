@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Sonore SDK example: a convolution reverb, and the integration proof for
+// GSDF SDK example: a convolution reverb, and the integration proof for
 // the other half of the toolkit.
 //
 // The sampler example proved the sample path. This one proves the convolution
@@ -16,25 +16,25 @@
 //
 // Both are declared here, and both are checked by the host tests against the
 // numbers this plugin actually produces.
-#define SONORE_NUM_PARAMS 4
+#define GSDF_NUM_PARAMS 4
 
 #include <atomic>
 #include <string>
 #include <vector>
 
-#include <sonore/dsp.h>
-#include <sonore/fft.h>
-#include <sonore/impulse.h>
-#include <sonore/state_bag.h>
-#include <sonore/waveform.h>
+#include <gsdf/dsp.h>
+#include <gsdf/fft.h>
+#include <gsdf/impulse.h>
+#include <gsdf/state_bag.h>
+#include <gsdf/waveform.h>
 
 // 512-sample partitions, 48 of them: half a second of impulse at 48 kHz.
 // Longer would mean more memory per instance for a tail most sources never
 // reach; the partition size is the latency, so it is the other half of the
 // same trade.
-using RoomConvolver = sonore::Convolver<512, 48>;
+using RoomConvolver = gsdf::Convolver<512, 48>;
 
-struct SonoreDsp {
+struct GsdfDsp {
   /** The two convolvers, as ONE object the audio thread can be handed whole.
    *
    *  A state load is [main-thread] and may come while process() runs -- CLAP
@@ -57,23 +57,23 @@ struct SonoreDsp {
    *  the instance's third-largest buffer and read by nothing -- 0.45 s of
    *  stereo at the session's rate, 691 KB at 192 kHz, of which the room
    *  plays the first 24576 frames. */
-  sonore::ImpulseResponse impulse;
+  gsdf::ImpulseResponse impulse;
   size_t impulseLength = 0; // of the response the room was last loaded with
-  sonore::WaveformPeaks peaks;
+  gsdf::WaveformPeaks peaks;
   // Compensated, because the convolver answers a block late: see the comment
   // on CompensatedDryWetMixer for what mixing a late wet against an undelayed
   // dry actually sounds like. The pre-delay is deliberately NOT compensated:
   // it is the creative offset, not the technical one.
-  sonore::CompensatedDryWetMixer<2, 1024> mixer;
-  sonore::Smooth outSm;
+  gsdf::CompensatedDryWetMixer<2, 1024> mixer;
+  gsdf::Smooth outSm;
   // Pre-delay and send glide too: the read point jumping to a new delay was a
   // click at every automation step, and the send a zipper.
-  sonore::Smooth preDelaySm, sendSm;
+  gsdf::Smooth preDelaySm, sendSm;
   bool snapControls = true; // the first block after a (re)start lands on them
   // 48000 samples covers the 200 ms control even at 192 kHz, and the line is
   // a fixed-size member: sizing it for a rate no one runs would cost every
   // instance the memory whether or not the control is ever moved.
-  sonore::DelayLine<48000> preDelayL, preDelayR;
+  gsdf::DelayLine<48000> preDelayL, preDelayR;
   std::string impulsePath; // empty means the built-in room
 
   double hostRate = 48000.0;
@@ -81,20 +81,20 @@ struct SonoreDsp {
   /** Built at CONSTRUCTION, not at prepare(): a host may save state before it
    *  ever prepares, and state that depends on when it was asked for is state a
    *  host cannot trust. The sampler example learned this from clap-validator. */
-  SonoreDsp() {
+  GsdfDsp() {
     room = new Room();
     buildDemoImpulse(48000.0);
     loadInto(*room);
   }
-  ~SonoreDsp() {
+  ~GsdfDsp() {
     delete room;
     delete pending.exchange(nullptr);
     delete retired.exchange(nullptr);
   }
-  SonoreDsp(const SonoreDsp&) = delete;
-  SonoreDsp& operator=(const SonoreDsp&) = delete;
+  GsdfDsp(const GsdfDsp&) = delete;
+  GsdfDsp& operator=(const GsdfDsp&) = delete;
 
-  void prepare(const sonore::ProcessSpec& spec) {
+  void prepare(const gsdf::ProcessSpec& spec) {
     // Never concurrent with process(), so whatever is in flight is settled
     // here directly.
     if (Room* next = pending.exchange(nullptr)) {
@@ -171,7 +171,7 @@ struct SonoreDsp {
       level *= 0.72f;
     }
 
-    impulse.loadFromSamples(ir.data(), length, 2, rate, rate, sonore::ImpulseNormalise::Energy);
+    impulse.loadFromSamples(ir.data(), length, 2, rate, rate, gsdf::ImpulseNormalise::Energy);
     impulsePath.clear();
   }
 
@@ -182,7 +182,7 @@ struct SonoreDsp {
                              impulse.length());
     peaks.build(impulse.channel(0), impulse.length(), 1, 256);
     impulseLength = impulse.length();
-    impulse = sonore::ImpulseResponse();
+    impulse = gsdf::ImpulseResponse();
   }
 
   /** [main-thread] Load the current impulse into a fresh Room and hand it to
@@ -231,9 +231,9 @@ struct SonoreDsp {
     return (int) (maxPreDelay + played + 2 * RoomConvolver::latency());
   }
 
-  void saveState(sonore::StateBag& bag) const { bag.setString("impulsePath", impulsePath); }
+  void saveState(gsdf::StateBag& bag) const { bag.setString("impulsePath", impulsePath); }
 
-  void loadState(const sonore::StateBag& bag) {
+  void loadState(const gsdf::StateBag& bag) {
     const std::string path = bag.getString("impulsePath", "");
     if (path == impulsePath) return; // nothing changed; do not rebuild
     if (!path.empty() && impulse.loadFromFile(path.c_str(), hostRate)) {
@@ -248,7 +248,7 @@ struct SonoreDsp {
     publishImpulse();
   }
 
-  void process(sonore::AudioBlock<float>& io, const float* p) {
+  void process(gsdf::AudioBlock<float>& io, const float* p) {
     // A new impulse, if the main thread published one. Adopted whole at a
     // block boundary; the old Room goes back to be freed there, not here.
     if (Room* next = pending.exchange(nullptr, std::memory_order_acq_rel)) {
@@ -274,7 +274,7 @@ struct SonoreDsp {
 
     // Once per block: the control is constant across it, and the smoother
     // does the ramp, so the dB-to-gain power need not run per sample.
-    const float outTarget = sonore::dbToGain(p[3]);
+    const float outTarget = gsdf::dbToGain(p[3]);
     for (size_t i = 0; i < n; ++i) {
       const float dryL = L[i], dryR = R[i];
 
@@ -301,32 +301,32 @@ struct SonoreDsp {
 // A test may want the DSP WITHOUT the wrappers -- tests/reverb_stress_test.cpp
 // drives this struct from two threads to prove the impulse handover -- and it
 // says so with this macro. A real build never defines it.
-#if !defined(SONORE_EXAMPLE_DSP_ONLY)
+#if !defined(GSDF_EXAMPLE_DSP_ONLY)
 
-#include <sonore/plugin.h>
+#include <gsdf/plugin.h>
 
-static const sonore::ParamInfo kParamTable[SONORE_NUM_PARAMS] = {
+static const gsdf::ParamInfo kParamTable[GSDF_NUM_PARAMS] = {
     {"predelay", "Pre-delay", "ms", 0.0f, 200.0f, 12.0f, 0, "Space"},
     {"mix", "Mix", "%", 0.0f, 100.0f, 30.0f, 0, "Space"},
     {"send", "Send", "", 0.0f, 4.0f, 1.0f, 0, "Space"},
     {"output", "Output", "dB", -24.0f, 12.0f, 0.0f, 0, "Output"},
 };
 
-static const sonore::PluginDescriptor kDesc = {
-    "com.sonorie.example.reverb",
-    "Sonore Reverb",
-    "Sonorie",
+static const gsdf::PluginDescriptor kDesc = {
+    "dev.gsdf.example.reverb",
+    "GSDF Reverb",
+    "GSDF",
     "1.0.0",
     "Convolution reverb: a real impulse response, with honest latency and tail.",
-    "https://sonorie.com",
+    "https://github.com/Daftsins/gsdf",
     false, // effect
     kParamTable,
-    SONORE_NUM_PARAMS,
+    GSDF_NUM_PARAMS,
     nullptr,
     0,
     "reverb",
 };
 
-#include <sonore/formats.h> // CLAP, and every format this target is built as
+#include <gsdf/formats.h> // CLAP, and every format this target is built as
 
-#endif // !SONORE_EXAMPLE_DSP_ONLY
+#endif // !GSDF_EXAMPLE_DSP_ONLY

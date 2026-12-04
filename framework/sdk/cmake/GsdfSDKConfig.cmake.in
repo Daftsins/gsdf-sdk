@@ -1,0 +1,62 @@
+# GsdfSDKConfig.cmake: what find_package(GsdfSDK) loads.
+#
+#   find_package(GsdfSDK 1.0 REQUIRED)
+#   gsdf_add_clap(MyPlugin SOURCES plugin.cpp)
+#   gsdf_add_vst3(MyPluginVST3 SOURCES plugin.cpp)
+#
+# The helpers are the same file the SDK's own build uses; the only thing this
+# file adds is WHERE things are (GSDF_SDK_DIR), the WebView2 fetch on
+# Windows, and the plain `gsdf_sdk` name the helpers link against.
+@PACKAGE_INIT@
+
+include("${CMAKE_CURRENT_LIST_DIR}/GsdfSDKTargets.cmake")
+
+# From the install prefix, not by counting directories up from this file: it
+# assumed the library directory was one level deep, and a multiarch layout
+# (lib/x86_64-linux-gnu) or a packager that moves this file found no helpers.
+set_and_check(GSDF_SDK_DIR "@PACKAGE_GSDF_DATA_DIR@")
+set(GSDF_SDK_DIR "${GSDF_SDK_DIR}" CACHE INTERNAL "GSDF SDK data root (installed)")
+
+# The helpers say `gsdf_sdk`; the export says `GsdfSDK::gsdf_sdk`.
+if(NOT TARGET gsdf_sdk)
+  add_library(gsdf_sdk ALIAS GsdfSDK::gsdf_sdk)
+endif()
+
+# MSVC's flags, by THIS project's compiler rather than the one that built the
+# install (see the SDK's CMakeLists): /utf-8 so UTF-8 literals survive, /bigobj
+# so a Debug object can hold every inline function. MSVC is set for clang-cl
+# too, which takes both; a GNU-style compiler gets neither.
+if(MSVC)
+  target_compile_options(GsdfSDK::gsdf_sdk INTERFACE /utf-8 /bigobj)
+endif()
+# And floating point rounded as written, by any clang or GCC: no fused
+# multiply-add the browser build could not reproduce (see the SDK's
+# CMakeLists). clang-cl is MSVC to CMake and takes the flag through /clang:.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  if(MSVC)
+    target_compile_options(GsdfSDK::gsdf_sdk INTERFACE /clang:-ffp-contract=off)
+  else()
+    target_compile_options(GsdfSDK::gsdf_sdk INTERFACE -ffp-contract=off)
+  endif()
+endif()
+
+# WebView2 is not in the export set on purpose (see the SDK's CMakeLists):
+# fetch it into this build, exactly as the SDK does into its own -- and, as
+# there, not with -DGSDF_GUI=OFF, which this file ignored, so an offline
+# configure failed on a download the consumer had switched off.
+#
+# The fetch once per build, the link once per find_package: the imported
+# target is made afresh in each directory that asks, and a second directory
+# found the fetched target already there, skipped both, and built its plugin
+# without the webview and without a word.
+if(WIN32 AND (NOT DEFINED GSDF_GUI OR GSDF_GUI))
+  if(NOT TARGET gsdf_webview2)
+    include("${GSDF_SDK_DIR}/cmake/FetchWebView2.cmake")
+  endif()
+  if(TARGET gsdf_webview2)
+    set_property(TARGET GsdfSDK::gsdf_sdk APPEND PROPERTY
+                 INTERFACE_LINK_LIBRARIES gsdf_webview2)
+  endif()
+endif()
+
+include("${GSDF_SDK_DIR}/cmake/GsdfSDKHelpers.cmake")

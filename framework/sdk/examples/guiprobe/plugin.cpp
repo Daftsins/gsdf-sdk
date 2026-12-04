@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Sonore SDK test fixture: a plugin whose interface TALKS the moment it loads.
+// GSDF SDK test fixture: a plugin whose interface TALKS the moment it loads.
 //
 // It exists to prove the whole GUI chain end to end, which no amount of
 // extension-contract checking can: page loaded -> bridge injected before page
@@ -8,21 +8,21 @@
 // the host test says so.
 //
 // The magic values are deliberately odd numbers no default could produce.
-#define SONORE_NUM_PARAMS 3
+#define GSDF_NUM_PARAMS 3
 
-#include <sonore/dsp.h>
+#include <gsdf/dsp.h>
 // The bag the host reads back, which is how a test sees what the plugin was
 // told about its surroundings.
-#include <sonore/state_bag.h>
+#include <gsdf/state_bag.h>
 #include <cstdlib>
 
-struct SonoreDsp {
-  sonore::Smooth gain;
+struct GsdfDsp {
+  gsdf::Smooth gain;
   // The fixture's second job: report what the host said about musical time, so
   // a test can prove the transport actually arrived. The CLAP beat position is
   // FIXED POINT, and getting that conversion wrong is silent: the plugin still
   // runs, it is just wrong about time forever.
-  sonore::TransportInfo transport;
+  gsdf::TransportInfo transport;
   /** The fixture's fourth job: prove the OFFLINE flag reaches a DSP that uses
    *  the simple process() signature.
    *
@@ -40,7 +40,7 @@ struct SonoreDsp {
   double preparedRate = 0.0;
   uint32_t preparedBlock = 0;
 
-  void prepare(const sonore::ProcessSpec& spec) {
+  void prepare(const gsdf::ProcessSpec& spec) {
     gain.setup((float) spec.sampleRate, 5.0f);
     gain.snap(1.0f);
     offline = spec.offline;
@@ -49,7 +49,7 @@ struct SonoreDsp {
   }
 
   /** Optional hook: the wrapper calls this before every block when present. */
-  void setTransport(const sonore::TransportInfo& t) { transport = t; }
+  void setTransport(const gsdf::TransportInfo& t) { transport = t; }
 
   /** The fixture's sixth job: prove the host INTRODUCED ITSELF.
    *
@@ -57,8 +57,8 @@ struct SonoreDsp {
    *  change identity mid-session. Written into the state bag so a test can
    *  read it back out of a saved blob -- which is the only channel a host has
    *  for seeing what a plugin was told, short of listening to the audio. */
-  void setHostInfo(const sonore::HostInfo& info) { host = info; }
-  sonore::HostInfo host;
+  void setHostInfo(const gsdf::HostInfo& info) { host = info; }
+  gsdf::HostInfo host;
 
   /**
    * A file the user picked. [main-thread] -- see WantsFile in the wrapper.
@@ -79,14 +79,14 @@ struct SonoreDsp {
 
   /** And which track it landed on, which unlike the host CHANGES: a user
    *  renames a track, or recolours it, without reloading anything. */
-  void setTrackInfo(const sonore::TrackInfo& info) { track = info; }
-  sonore::TrackInfo track;
+  void setTrackInfo(const gsdf::TrackInfo& info) { track = info; }
+  gsdf::TrackInfo track;
 
   /** The probe's only way of telling a test what it knows. Everything a
    *  wrapper hands it goes into the bag, so the saved bytes ARE the evidence
    *  -- a plugin's state is the one channel a host can inspect without
    *  listening to the audio. */
-  void saveState(sonore::StateBag& bag) const {
+  void saveState(gsdf::StateBag& bag) const {
     bag.setString("host", host.name);
     bag.setString("track", track.hasName ? track.name : std::string());
     bag.setString("trackColour", track.colourHex());
@@ -96,21 +96,21 @@ struct SonoreDsp {
     // Where the host said the last block began, in beats -- the musical clock
     // a tempo-synced LFO or an arpeggiator runs on.
     char beats[48];
-    sonore::numtext::format(beats, sizeof(beats), transport.hasBeats ? transport.positionBeats : -1.0,
+    gsdf::numtext::format(beats, sizeof(beats), transport.hasBeats ? transport.positionBeats : -1.0,
                             "%.3f");
     bag.setString("transport", std::string("beat ") + beats);
     // Only for the test that asks. A count of loads is the one thing here a
     // save/load/save round trip cannot reproduce, and clap-validator's
     // state-reproducibility-binary checks exactly that: with the count always
     // saved, the probe failed it ("loads 0" saved, "loads 1" after).
-    if (std::getenv("SONORE_PROBE_COUNT_LOADS"))
+    if (std::getenv("GSDF_PROBE_COUNT_LOADS"))
       bag.setString("loads", "loads " + std::to_string(loads));
   }
   /** How many times the wrapper restored state into this DSP. A host's one
    *  restore is one load, however many interfaces it delivers the bytes to.
-   *  Saved only under SONORE_PROBE_COUNT_LOADS, which vst3_host_test sets. */
+   *  Saved only under GSDF_PROBE_COUNT_LOADS, which vst3_host_test sets. */
   int loads = 0;
-  void loadState(const sonore::StateBag&) { ++loads; }
+  void loadState(const gsdf::StateBag&) { ++loads; }
 
   /** The fixture's third job. A DSP that delays its signal (a look-ahead
    *  limiter, a convolver) must report it or every parallel mix it sits in is
@@ -133,7 +133,7 @@ struct SonoreDsp {
    * long as the longest delay would quietly hand back 510 samples when asked
    * for 512 -- a two-sample lie in the one place that must not have one.
    */
-  sonore::DelayLine<1024> delayL;
+  gsdf::DelayLine<1024> delayL;
   /** Read from the parameter every block, so the reported latency CHANGES.
    *
    *  That is the harder half of the feature. Latency that is constant for the
@@ -167,7 +167,7 @@ struct SonoreDsp {
    *  the tail is announced from the audio thread itself. */
   int tailSamples() const { return extraLatency > 0.5f ? 9999 : 4321; }
 
-  void process(sonore::AudioBlock<float>& io, const float* p) {
+  void process(gsdf::AudioBlock<float>& io, const float* p) {
     float* L = io.getChannelPointer(0);
     float* R = io.getNumChannels() > 1 ? io.getChannelPointer(1) : L;
     for (size_t i = 0; i < io.getNumSamples(); ++i) {
@@ -205,11 +205,11 @@ struct SonoreDsp {
   }
 };
 
-#include <sonore/plugin.h>
+#include <gsdf/plugin.h>
 
 static const char* const kLatencyNames[] = {"Short", "Long"};
 
-static const sonore::ParamInfo kParamTable[SONORE_NUM_PARAMS] = {
+static const gsdf::ParamInfo kParamTable[GSDF_NUM_PARAMS] = {
     {"gain", "Gain", "x", 0.0f, 2.0f, 1.0f, 0},
     // HIDDEN, and honestly so: this exists for the page to drive on load so a
     // test can prove the bridge works end to end. It means nothing to anybody
@@ -234,16 +234,16 @@ static const sonore::ParamInfo kParamTable[SONORE_NUM_PARAMS] = {
     {"biglatency", "Big Latency", "", 0.0f, 1.0f, 0.0f, 2, nullptr, kLatencyNames, 2, false},
 };
 
-static const sonore::PluginDescriptor kDesc = {
-    "com.sonorie.test.guiprobe",
-    "Sonore GUI Probe",
-    "Sonorie",
+static const gsdf::PluginDescriptor kDesc = {
+    "dev.gsdf.test.guiprobe",
+    "GSDF GUI Probe",
+    "GSDF",
     "1.0.0",
     "Test fixture: its UI exercises the bridge on load.",
-    "https://sonorie.com",
+    "https://github.com/Daftsins/gsdf",
     false,
     kParamTable,
-    SONORE_NUM_PARAMS,
+    GSDF_NUM_PARAMS,
     nullptr, 0,           // no factory presets
     nullptr,              // no category
     nullptr,              // licence falls back to the vendor URL
@@ -252,7 +252,7 @@ static const sonore::PluginDescriptor kDesc = {
     nullptr, 0,           // no aux buses
     false,                // emits no MIDI
     false,                // not expressive
-    sonore::EditorKind::Auto,
+    gsdf::EditorKind::Auto,
     // The fixture's fifth job: prove a DECLARED editor size reaches the host.
     //
     // Every wrapper used to answer 320x200 to 8192x8192 for every plugin, so
@@ -264,25 +264,25 @@ static const sonore::PluginDescriptor kDesc = {
     {517, 341, 1200, 800},
 };
 
-// The interface. On `sonore:ready` it reports what the bridge handed it, then
+// The interface. On `gsdf:ready` it reports what the bridge handed it, then
 // drives a real parameter, so the assertion downstream is about the whole
 // chain, not about this markup.
-#define SONORE_UI_HTML                                                                    \
+#define GSDF_UI_HTML                                                                    \
   R"HTML(<!doctype html><html><head><meta charset="utf-8"></head>
 <body style="margin:0;background:#0d1014;color:#cfe;font:13px system-ui">
 <div id="log">waiting for the bridge...</div>
 <script>
-window.addEventListener('sonore:ready', function () {
-  var ok = !!(window.sonore && sonore.params && sonore.params.length === 3 &&
-              typeof sonore.set === 'function' && typeof sonore.get === 'function' &&
-              typeof sonore.onLevel === 'function' && typeof sonore.onVU === 'function' &&
-              typeof sonore.noteOn === 'function' &&
-              typeof sonore.contextMenu === 'function' &&
-              typeof sonore.isNoteDown === 'function' &&
-              typeof sonore.onState === 'function' &&
-              sonore.name === 'Sonore GUI Probe');
+window.addEventListener('gsdf:ready', function () {
+  var ok = !!(window.gsdf && gsdf.params && gsdf.params.length === 3 &&
+              typeof gsdf.set === 'function' && typeof gsdf.get === 'function' &&
+              typeof gsdf.onLevel === 'function' && typeof gsdf.onVU === 'function' &&
+              typeof gsdf.noteOn === 'function' &&
+              typeof gsdf.contextMenu === 'function' &&
+              typeof gsdf.isNoteDown === 'function' &&
+              typeof gsdf.onState === 'function' &&
+              gsdf.name === 'GSDF GUI Probe');
   document.getElementById('log').textContent =
-    'bridge ' + (ok ? 'ok' : 'BROKEN') + ' - ' + sonore.params.length + ' params';
+    'bridge ' + (ok ? 'ok' : 'BROKEN') + ' - ' + gsdf.params.length + ' params';
   if (!ok) return;
   // The keyboard the page is handed comes as four 32-bit words, and both
   // hazards live in this one line: bit 31 of a word is NEGATIVE under JS's
@@ -290,9 +290,9 @@ window.addEventListener('sonore:ready', function () {
   // the double it travelled in. Checking the top bit of a word and a key past
   // 64 catches both. A failure here stops the parameter below from moving,
   // which is what the host test is watching.
-  sonore.__notes(0, 1 << 31, 0, 1 << 4);
-  if (!(sonore.isNoteDown(63) && sonore.isNoteDown(100) &&
-        !sonore.isNoteDown(62) && !sonore.isNoteDown(127))) {
+  gsdf.__notes(0, 1 << 31, 0, 1 << 4);
+  if (!(gsdf.isNoteDown(63) && gsdf.isNoteDown(100) &&
+        !gsdf.isNoteDown(62) && !gsdf.isNoteDown(127))) {
     document.getElementById('log').textContent = 'bridge BROKEN - note mask';
     return;
   }
@@ -306,9 +306,9 @@ window.addEventListener('sonore:ready', function () {
   // an array subscript. Every such plugin shipped with its controls reading 0
   // -- correct in the preview, wrong in the DAW. Driving the probe by its id
   // means the index-only bridge cannot come back without this test failing.
-  sonore.begin('probe');
-  sonore.set('probe', 0.777);
-  sonore.end('probe');
+  gsdf.begin('probe');
+  gsdf.set('probe', 0.777);
+  gsdf.end('probe');
 
   // The plugin's own state, which parameters do not carry. The probe writes
   // the host's name into its bag, so seeing it HERE proves the whole channel:
@@ -323,22 +323,22 @@ window.addEventListener('sonore:ready', function () {
   // A host change made while the editor was HIDDEN must reach the page when
   // it is shown again. The host test moves Gain to 0.4321 behind a hidden
   // editor; seeing it arrive, the page answers on the probe parameter.
-  sonore.on(function (values, index, value) {
-    if (index === 0 && Math.abs(value - 0.4321) < 1e-4) sonore.set('probe', 0.5);
+  gsdf.on(function (values, index, value) {
+    if (index === 0 && Math.abs(value - 0.4321) < 1e-4) gsdf.set('probe', 0.5);
   });
-  sonore.onState(function (state) {
+  gsdf.onState(function (state) {
     if (!state || typeof state.host !== 'string') {
       document.getElementById('log').textContent = 'bridge BROKEN - no state';
       return;
     }
-    sonore.begin(0);
-    sonore.set(0, state.host.length > 0 ? 1.25 : 0.75);
-    sonore.end(0);
+    gsdf.begin(0);
+    gsdf.set(0, state.host.length > 0 ? 1.25 : 0.75);
+    gsdf.end(0);
   });
   // A right-click on parameter 2, at a position the host can recognise. The
   // host's own menu is what carries MIDI learn and "remove automation", so a
   // page that handles the click itself takes those away from the user.
-  sonore.contextMenu(2, 12, 34);
+  gsdf.contextMenu(2, 12, 34);
   // The spacebar, pressed while the editor has focus. The page does nothing
   // with it, so it must reach the HOST, where it is transport.
   document.body.dispatchEvent(new KeyboardEvent('keydown', {key: ' ', code: 'Space', bubbles: true}));
@@ -347,8 +347,8 @@ window.addEventListener('sonore:ready', function () {
   // goes: the user was typing a name when they closed the window. That is
   // this page's business, not the next one's -- the CLAP host test presses
   // the space again on the page rebuilt after a park, and it must arrive.
-  sonore.captureKeys(true);
+  gsdf.captureKeys(true);
 });
 </script></body></html>)HTML"
 
-#include <sonore/formats.h> // CLAP, and every format this target is built as
+#include <gsdf/formats.h> // CLAP, and every format this target is built as

@@ -1,3 +1,16 @@
+GSDF SDK
+Copyright 2026 Daftsins
+
+This product is derived from the Sonore SDK (credit below), taken at upstream
+commit 530e3662ef20753c968418b3aec98156ecae3549. Every file under sdk/,
+scripts/ and skills/ has been modified by Daftsins: renamed from "sonore" to
+"gsdf", Sonorie's marketplace licensing removed, and the changes listed in
+sdk/CHANGELOG.md. The GSDF SDK is not an official Sonore distribution and is
+not endorsed by Sonorie; "Sonore" and "Sonorie" are used here only to credit
+the origin of the work.
+
+----------------------------------------------------------------------------
+
 Sonore SDK
 Copyright 2026 Sonorie
 

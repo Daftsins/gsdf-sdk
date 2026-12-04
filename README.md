@@ -3,16 +3,17 @@
 Everything a GSDF plugin project builds on, shipped with GSDF so it never depends on an outside
 website or a company's plans.
 
-- `framework/` — a **modified copy of the [Sonore SDK](https://github.com/SonorieAI/sonore-sdk)**
-  by Sonorie, Apache-2.0 (see `framework/LICENSE`, `framework/NOTICE`,
-  `framework/THIRD_PARTY_NOTICES.md`). This is not an official Sonore distribution. It holds the
-  SDK files plugins need, its MCP server and its agent skill. The exact upstream commit and the
-  patches applied are in `framework/UPSTREAM`.
-- `patches/` — our changes, each a reviewable diff, re-applied on every sync:
-  - `0001-no-sonorie-marketplace-licensing.patch` — Sonorie's marketplace licensing can't be switched
-    on in a kit build (products use their own licensing).
-- `sync-sonore.sh <ref>` — maintainers: take an upstream version on purpose, re-apply the patches,
-  then `bash tests/test_kit.sh` must pass on macOS before it ships in a GSDF release.
+- `framework/` — **the GSDF SDK**, our own plugin framework: the SDK files plugins need
+  (`sdk/`), its lookup server (`scripts/mcp-server.mjs`) and its agent skill (`skills/gsdf-sdk`).
+  It is derived from the [Sonore SDK](https://github.com/SonorieAI/sonore-sdk) by Sonorie,
+  Apache-2.0 (`framework/LICENSE`, `framework/NOTICE`, `framework/THIRD_PARTY_NOTICES.md`), and
+  is not an official Sonore distribution. `framework/ORIGIN` records the upstream commit it was
+  taken at; its version is in `sdk/include/gsdf/version.h` and its changes in `sdk/CHANGELOG.md`.
+- **Changing the SDK** (maintainers): edit `framework/` directly, starting from a check that
+  fails (`tests/sdk/*_test.cpp`, run by `bash tests/test_sdk.sh`), bump the version and add a
+  CHANGELOG entry; `bash tests/test_kit.sh` must pass on macOS before it ships in a GSDF release.
+  There is no upstream syncing: a Sonorie change we want is brought over by hand and named in the
+  CHANGELOG.
 
 Users never run anything here directly: `gsdf kit` does it (`status`, `new`, `link`, `tools`,
 `validate`, `install`). Validators are downloaded at install into `tools/` (pinned versions in

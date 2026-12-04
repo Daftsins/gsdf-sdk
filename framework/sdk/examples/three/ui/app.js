@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Sonore Orbit's face: two knobs turned in 3D, drawn with three.js.
+// GSDF Orbit's face: two knobs turned in 3D, drawn with three.js.
 //
 // Three things a 3D plugin face has to get right, each done here:
 //  - It draws only when something changed, at most 30 frames a second, and
@@ -14,8 +14,8 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 const stage = document.getElementById("stage");
 const labelLayer = document.getElementById("labels");
 
-// A module runs before 'sonore:ready' fires, so it can wait for it.
-addEventListener("sonore:ready", () => {
+// A module runs before 'gsdf:ready' fires, so it can wait for it.
+addEventListener("gsdf:ready", () => {
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({ canvas: stage, antialias: true });
@@ -70,7 +70,7 @@ function scene3d(renderer) {
   const metal = new THREE.MeshPhysicalMaterial({ color: 0xc9ced4, metalness: 1, roughness: 0.28, clearcoat: 0.3 });
   const ink = new THREE.MeshStandardMaterial({ color: 0x111316, roughness: 0.6 });
 
-  const knobs = sonore.params.map((p, i) => {
+  const knobs = gsdf.params.map((p, i) => {
     const group = new THREE.Group();
     group.position.set(i === 0 ? -2.4 : 2.4, -0.2, 0);
     const turn = new THREE.Group();
@@ -100,9 +100,9 @@ function scene3d(renderer) {
   const redraw = () => (wanted = true);
 
   function place(k) {
-    const value = sonore.get(k.i);
-    k.turn.rotation.z = THREE.MathUtils.degToRad(135 - 270 * sonore.toNormalised(k.i, value));
-    const text = `${k.p.label.toUpperCase()}<b>${sonore.format(k.i, value)}</b>`;
+    const value = gsdf.get(k.i);
+    k.turn.rotation.z = THREE.MathUtils.degToRad(135 - 270 * gsdf.toNormalised(k.i, value));
+    const text = `${k.p.label.toUpperCase()}<b>${gsdf.format(k.i, value)}</b>`;
     if (text !== k.shown) k.label.innerHTML = k.shown = text;
   }
 
@@ -140,8 +140,8 @@ function scene3d(renderer) {
   resize();
 
   // Every change, from this page or the host's automation, and the meter.
-  sonore.on(redraw);
-  sonore.onLevel((rms) => { level = Math.min(1, rms * 4); });
+  gsdf.on(redraw);
+  gsdf.onLevel((rms) => { level = Math.min(1, rms * 4); });
   document.addEventListener("visibilitychange", redraw);
 
   // ── Turning a knob ───────────────────────────────────────────────────────
@@ -160,7 +160,7 @@ function scene3d(renderer) {
     if (!k) return;
     stage.setPointerCapture(e.pointerId);
     // The gesture opens on the first movement: a click records nothing.
-    drag = { k, y: e.clientY, from: sonore.toNormalised(k.i, sonore.get(k.i)), open: false };
+    drag = { k, y: e.clientY, from: gsdf.toNormalised(k.i, gsdf.get(k.i)), open: false };
   });
   stage.addEventListener("pointermove", (e) => {
     if (!drag) {
@@ -169,15 +169,15 @@ function scene3d(renderer) {
     }
     if (!drag.open) {
       drag.open = true;
-      sonore.begin(drag.k.i);
+      gsdf.begin(drag.k.i);
     }
     const travel = e.shiftKey ? 1000 : 200; // pixels for the whole range; Shift for fine
     const n = Math.min(1, Math.max(0, drag.from + (drag.y - e.clientY) / travel));
-    sonore.set(drag.k.i, sonore.fromNormalised(drag.k.i, n));
+    gsdf.set(drag.k.i, gsdf.fromNormalised(drag.k.i, n));
     redraw();
   });
   const release = () => {
-    if (drag?.open) sonore.end(drag.k.i);
+    if (drag?.open) gsdf.end(drag.k.i);
     drag = null;
   };
   stage.addEventListener("pointerup", release);
@@ -185,19 +185,19 @@ function scene3d(renderer) {
   stage.addEventListener("dblclick", (e) => {
     const k = pick(e);
     if (!k) return;
-    sonore.begin(k.i);
-    sonore.set(k.i, k.p.default);
-    sonore.end(k.i);
+    gsdf.begin(k.i);
+    gsdf.set(k.i, k.p.default);
+    gsdf.end(k.i);
     redraw();
   });
   stage.addEventListener("wheel", (e) => {
     const k = pick(e);
     if (!k) return;
     e.preventDefault();
-    const n = Math.min(1, Math.max(0, sonore.toNormalised(k.i, sonore.get(k.i)) + (e.deltaY < 0 ? 0.02 : -0.02)));
-    sonore.begin(k.i);
-    sonore.set(k.i, sonore.fromNormalised(k.i, n));
-    sonore.end(k.i);
+    const n = Math.min(1, Math.max(0, gsdf.toNormalised(k.i, gsdf.get(k.i)) + (e.deltaY < 0 ? 0.02 : -0.02)));
+    gsdf.begin(k.i);
+    gsdf.set(k.i, gsdf.fromNormalised(k.i, n));
+    gsdf.end(k.i);
     redraw();
   }, { passive: false });
 }
@@ -207,20 +207,20 @@ function fallback() {
   stage.style.display = "none";
   const box = document.getElementById("fallback");
   box.style.display = "block";
-  sonore.params.forEach((p, i) => {
+  gsdf.params.forEach((p, i) => {
     const row = document.createElement("label");
     const input = Object.assign(document.createElement("input"), { type: "range", min: 0, max: 1, step: 0.001 });
     const text = document.createElement("span");
     const show = (v) => {
-      input.value = sonore.toNormalised(i, v);
-      text.textContent = sonore.format(i, v);
+      input.value = gsdf.toNormalised(i, v);
+      text.textContent = gsdf.format(i, v);
     };
-    input.addEventListener("pointerdown", () => sonore.begin(i));
-    input.addEventListener("input", () => sonore.set(i, sonore.fromNormalised(i, Number(input.value))));
-    input.addEventListener("change", () => sonore.end(i));
+    input.addEventListener("pointerdown", () => gsdf.begin(i));
+    input.addEventListener("input", () => gsdf.set(i, gsdf.fromNormalised(i, Number(input.value))));
+    input.addEventListener("change", () => gsdf.end(i));
     row.append(p.label, input, text);
     box.appendChild(row);
-    show(sonore.get(i));
-    sonore.on((values, index, value) => { if (index === i) show(value); });
+    show(gsdf.get(i));
+    gsdf.on((values, index, value) => { if (index === i) show(value); });
   });
 }

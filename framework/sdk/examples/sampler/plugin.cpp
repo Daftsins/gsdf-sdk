@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Sonore SDK example: a sampler, and the integration proof for half the
+// GSDF SDK example: a sampler, and the integration proof for half the
 // toolkit.
 //
 // Every other example exercises one thing. This one is here because the unit
@@ -10,14 +10,14 @@
 // than in a customer's session.
 //
 // A file reaches it through the wrapper's loadFile(purpose, path) hook, which
-// is what a page's `sonore.chooseFile('sample')` delivers to, and through a
+// is what a page's `gsdf.chooseFile('sample')` delivers to, and through a
 // saved session. This example has no page of its own -- it gets the native
 // editor -- so it plays its demo sample unless a session names a file.
 //
 // It ships with a procedurally generated sample so it makes sound with no file
 // at all: an instrument whose demo requires the user to find a WAV first is an
 // instrument nobody evaluates.
-#define SONORE_NUM_PARAMS 4
+#define GSDF_NUM_PARAMS 4
 
 #include <atomic>
 #include <memory>
@@ -25,27 +25,27 @@
 #include <string>
 #include <vector>
 
-#include <sonore/audiofile.h>
-#include <sonore/dsp.h>
-#include <sonore/sampler.h>
-#include <sonore/state_bag.h>
-#include <sonore/waveform.h>
+#include <gsdf/audiofile.h>
+#include <gsdf/dsp.h>
+#include <gsdf/sampler.h>
+#include <gsdf/state_bag.h>
+#include <gsdf/waveform.h>
 
 namespace {
 
 /** One voice: a sample reader with an envelope over it. The voice owns no
  *  envelope of its own by design, so this is where the two are joined. */
 struct Voice {
-  sonore::SampleVoice player;
-  sonore::ADSR env;
+  gsdf::SampleVoice player;
+  gsdf::ADSR env;
 
   void setSampleRate(float sr) {
     player.setSampleRate((double) sr);
     env.setSampleRate(sr);
   }
-  void setSample(const sonore::SampleData* data) { player.setSample(data); }
+  void setSample(const gsdf::SampleData* data) { player.setSample(data); }
   void setEnvelope(float attack, float release) {
-    sonore::ADSR::Parameters p;
+    gsdf::ADSR::Parameters p;
     p.attack = attack;
     p.decay = 0.05f;
     p.sustain = 1.0f; // a sampler sustains at full: the recording has its own shape
@@ -114,7 +114,7 @@ private:
 
 } // namespace
 
-struct SonoreDsp {
+struct GsdfDsp {
   /** A sample and the memory behind it, owned as ONE object, so that handing
    *  the audio thread a different one is a single pointer swap.
    *
@@ -128,8 +128,8 @@ struct SonoreDsp {
     /** The built-in demo's samples, in place of `storage`: the same 1.2 s
      *  in every instance, made once and shared read-only (buildDemoBank). */
     std::shared_ptr<const std::vector<float>> shared;
-    sonore::SampleData data;
-    sonore::WaveformPeaks peaks;
+    gsdf::SampleData data;
+    gsdf::WaveformPeaks peaks;
     std::string path; // empty means the built-in demo sample
     Bank* next = nullptr; // link in the retired stack
 
@@ -145,8 +145,8 @@ struct SonoreDsp {
     }
   };
 
-  sonore::VoiceManager<Voice, 8> voices;
-  sonore::Smooth levelSm;
+  gsdf::VoiceManager<Voice, 8> voices;
+  gsdf::Smooth levelSm;
   bool levelArrived = false; // the smoother has been put on the control
   float lastAttack = -1.0f, lastRelease = -1.0f, lastTune = -1000.0f;
   double hostRate = 48000.0;
@@ -171,19 +171,19 @@ struct SonoreDsp {
    *  so save, reload, save produced two different blobs and the plugin looked
    *  non-deterministic. State that changes because of WHEN it was asked for
    *  is state a host cannot trust. */
-  SonoreDsp() {
+  GsdfDsp() {
     latest = buildDemoBank();
     playing = latest;
     for (int i = 0; i < voices.kNumVoices; ++i) voices.voice(i).setSample(&playing->data);
   }
-  ~SonoreDsp() {
+  ~GsdfDsp() {
     collectRetired();
     delete pending.exchange(nullptr);
     delete playing;
   }
   // Three raw owners is one too many to let the compiler copy.
-  SonoreDsp(const SonoreDsp&) = delete;
-  SonoreDsp& operator=(const SonoreDsp&) = delete;
+  GsdfDsp(const GsdfDsp&) = delete;
+  GsdfDsp& operator=(const GsdfDsp&) = delete;
 
   /** What a host needs to draw a voice meter and to decide how many MPE
    *  member channels are worth allocating. Answering nothing makes a host
@@ -197,7 +197,7 @@ struct SonoreDsp {
     return n;
   }
 
-  void prepare(const sonore::ProcessSpec& spec) {
+  void prepare(const gsdf::ProcessSpec& spec) {
     hostRate = spec.sampleRate;
     const float sr = (float) spec.sampleRate;
     // Every voice silenced, as in the synth: the wrapper prepares a DSP with
@@ -336,8 +336,8 @@ struct SonoreDsp {
    *  rate is remembered. Resampling here would throw away quality for no
    *  reason. */
   bool loadSample(const char* path, int rootNote) {
-    sonore::WavData file;
-    if (!path || !path[0] || !sonore::readAudioFile(path, &file) || file.samples.empty())
+    gsdf::WavData file;
+    if (!path || !path[0] || !gsdf::readAudioFile(path, &file) || file.samples.empty())
       return false;
     Bank* b = new Bank;
     b->storage = std::move(file.samples);
@@ -356,11 +356,11 @@ struct SonoreDsp {
   /** Beyond the parameters: which file, and what note it sounds. Both are
    *  [main-thread] by the wrapper's contract, and read the main thread's own
    *  view -- never `playing`, which belongs to the other thread. */
-  void saveState(sonore::StateBag& bag) const {
+  void saveState(gsdf::StateBag& bag) const {
     bag.setString("samplePath", latest->path);
     bag.setInt("rootNote", latest->data.rootNote);
   }
-  void loadState(const sonore::StateBag& bag) {
+  void loadState(const gsdf::StateBag& bag) {
     const std::string path = bag.getString("samplePath", "");
     // An unknown recording is assumed to sound middle C.
     if (!path.empty() && loadSample(path.c_str(), (int) bag.getInt("rootNote", kFileRootNote)))
@@ -372,10 +372,10 @@ struct SonoreDsp {
     if (!latest->path.empty()) publish(buildDemoBank());
   }
 
-  void process(sonore::ProcessContext& ctx, const float* p) {
+  void process(gsdf::ProcessContext& ctx, const float* p) {
     takePending(); // a file loaded since the last block lands here, safely
-    sonore::AudioBlock<float>& io = ctx.main;
-    sonore::MidiBuffer& midi = ctx.midi;
+    gsdf::AudioBlock<float>& io = ctx.main;
+    gsdf::MidiBuffer& midi = ctx.midi;
     const size_t n = io.getNumSamples();
     const size_t channels = io.getNumChannels();
     float* L = io.getChannelPointer(0);
@@ -396,14 +396,14 @@ struct SonoreDsp {
     // Per-note expression: this finger's bend retunes THIS voice, on top of
     // whatever the Tune control is doing. Declaring supportsMpe without
     // reading these would be a promise the plugin cannot keep.
-    const sonore::NoteExpressionBuffer::Entry* expr =
+    const gsdf::NoteExpressionBuffer::Entry* expr =
         ctx.expression ? ctx.expression->begin() : nullptr;
-    const sonore::NoteExpressionBuffer::Entry* exprEnd =
+    const gsdf::NoteExpressionBuffer::Entry* exprEnd =
         ctx.expression ? ctx.expression->end() : nullptr;
 
     // Once per block: the control is constant across it, and the smoother
     // does the ramp, so the dB-to-gain power need not run per sample.
-    const float levelTarget = sonore::dbToGain(p[3]);
+    const float levelTarget = gsdf::dbToGain(p[3]);
     // The first block after prepare() lands on the control, as in the synth:
     // it was snapped to unity there, and a bounce that began on a note
     // glided down to the Level control through its first 50 ms.
@@ -413,10 +413,10 @@ struct SonoreDsp {
     }
     for (size_t i = 0; i < n; ++i) {
       while (event != end && (size_t) event->samplePosition <= i) {
-        const sonore::MidiMessage& m = event->getMessage();
+        const gsdf::MidiMessage& m = event->getMessage();
         // The pedals first: a damper held while the hands lift is the
         // difference between a playable instrument and one that stops dead.
-        if (sonore::applyPedals(voices, m)) {
+        if (gsdf::applyPedals(voices, m)) {
           ++event;
           continue;
         }
@@ -433,7 +433,7 @@ struct SonoreDsp {
       // one) and the note-on then reset the tune, so the note started in the
       // wrong place. The synth example has always done it in this order.
       while (expr != exprEnd && (size_t) expr->samplePosition <= i) {
-        if (expr->expression == sonore::kExprTuning) {
+        if (expr->expression == gsdf::kExprTuning) {
           const int v = voices.voiceForNote(expr->key, expr->channel);
           if (v >= 0) voices.voice(v).setBend(expr->value);
         }
@@ -456,25 +456,25 @@ struct SonoreDsp {
   }
 };
 
-#include <sonore/plugin.h>
+#include <gsdf/plugin.h>
 
-static const sonore::ParamInfo kParamTable[SONORE_NUM_PARAMS] = {
+static const gsdf::ParamInfo kParamTable[GSDF_NUM_PARAMS] = {
     {"attack", "Attack", "s", 0.001f, 2.0f, 0.005f, 0, "Envelope"},
     {"release", "Release", "s", 0.01f, 4.0f, 0.4f, 0, "Envelope"},
     {"tune", "Tune", "st", -24.0f, 24.0f, 0.0f, 0, "Pitch"},
     {"level", "Level", "dB", -40.0f, 12.0f, 0.0f, 0, "Output"},
 };
 
-static const sonore::PluginDescriptor kDesc = {
-    "com.sonorie.example.sampler",
-    "Sonore Sampler",
-    "Sonorie",
+static const gsdf::PluginDescriptor kDesc = {
+    "dev.gsdf.example.sampler",
+    "GSDF Sampler",
+    "GSDF",
     "1.0.0",
     "Sample playback with an envelope, remembering its file across sessions.",
-    "https://sonorie.com",
+    "https://github.com/Daftsins/gsdf",
     true, // instrument
     kParamTable,
-    SONORE_NUM_PARAMS,
+    GSDF_NUM_PARAMS,
     nullptr, // no factory presets
     0,
     "instrument",
@@ -490,8 +490,8 @@ static const sonore::PluginDescriptor kDesc = {
 // A test may want the DSP WITHOUT the wrappers -- tests/sampler_stress_test.cpp
 // drives this struct from two threads to prove the sample handover -- and it
 // says so with this macro. A real build never defines it.
-#if !defined(SONORE_EXAMPLE_DSP_ONLY)
+#if !defined(GSDF_EXAMPLE_DSP_ONLY)
 
-#include <sonore/formats.h> // CLAP, and every format this target is built as
+#include <gsdf/formats.h> // CLAP, and every format this target is built as
 
-#endif // !SONORE_EXAMPLE_DSP_ONLY
+#endif // !GSDF_EXAMPLE_DSP_ONLY

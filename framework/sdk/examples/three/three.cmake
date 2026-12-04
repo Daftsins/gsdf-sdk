@@ -1,11 +1,11 @@
-# Sonore SDK example: the folder examples/three serves, composed at configure.
+# GSDF SDK example: the folder examples/three serves, composed at configure.
 #
 # The page and its module come from examples/three/ui; three.js comes from npm,
 # PINNED and checked against the SHA-512 npm publishes for it, so the library
 # is not carried in this repository and a tampered download is refused. The
 # same route the WebView2 SDK takes (cmake/FetchWebView2.cmake).
 #
-# Sets SONORE_THREE_UI to the composed folder, or leaves it empty -- and the
+# Sets GSDF_THREE_UI to the composed folder, or leaves it empty -- and the
 # example skipped, with a warning -- when the download cannot be had. A build
 # with no network still builds everything else.
 
@@ -13,7 +13,7 @@ set(_three_version 0.186.1)
 set(_three_sha512
     6e515ea9be3dc110921941a3ee0b697e74861f2da5c0393de11854992d5cfe14dbcbbd24bc285b5a9909e0f9b5dfdd0bab3cef4e6ce05ca1cf11a7c9c026fc8c)
 set(_three_dir "${CMAKE_BINARY_DIR}/_deps/three-${_three_version}")
-set(SONORE_THREE_UI "")
+set(GSDF_THREE_UI "")
 
 if(NOT EXISTS "${_three_dir}/package/build/three.module.js")
   file(MAKE_DIRECTORY "${_three_dir}")
@@ -59,13 +59,13 @@ endif()
 
 # The folder: the example's own files, then three.js where the import map
 # names it. configure_file, so an edit to the page re-runs configure.
-set(SONORE_THREE_UI "${CMAKE_BINARY_DIR}/examples/three_ui")
+set(GSDF_THREE_UI "${CMAKE_BINARY_DIR}/examples/three_ui")
 file(GLOB _three_own CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/ui/*")
 foreach(_f IN LISTS _three_own)
   get_filename_component(_name "${_f}" NAME)
-  configure_file("${_f}" "${SONORE_THREE_UI}/${_name}" COPYONLY)
+  configure_file("${_f}" "${GSDF_THREE_UI}/${_name}" COPYONLY)
 endforeach()
-set(_v "${SONORE_THREE_UI}/vendor/three")
+set(_v "${GSDF_THREE_UI}/vendor/three")
 configure_file("${_three_dir}/package/build/three.module.js" "${_v}/three.module.js" COPYONLY)
 configure_file("${_three_dir}/package/build/three.core.js" "${_v}/three.core.js" COPYONLY)
 configure_file("${_three_dir}/package/examples/jsm/environments/RoomEnvironment.js"

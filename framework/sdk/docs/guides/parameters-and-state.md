@@ -5,7 +5,7 @@ what a saved session brings back.
 
 ## The parameter table
 
-A plugin's parameters are a `sonore::ParamInfo` table that the descriptor points
+A plugin's parameters are a `gsdf::ParamInfo` table that the descriptor points
 at. Its fields, in the order an aggregate initialiser fills them:
 
 | Field | |
@@ -16,22 +16,22 @@ at. Its fields, in the order an aggregate initialiser fills them:
 | `group` | a display group such as `"Filter"`; each format has a place for it |
 | `valueNames`, `numValueNames` | what each step is called, so automation reads "Highpass" rather than "2" |
 | `automatable`, `hidden`, `readOnly` | whether a host may record it, show it, or write it |
-| `skew` | how the range spreads over a knob's travel; `sonore::skewForCentre(min, max, centre)` computes it |
+| `skew` | how the range spreads over a knob's travel; `gsdf::skewForCentre(min, max, centre)` computes it |
 | `modulatable`, `modulatablePerNote` | whether a CLAP host may modulate it, for the whole plugin or note by note ([MIDI and MPE](midi-and-mpe.md)) |
 
 **The table is positional.** A parameter's index is its identity to every host
 and in every saved session. A shipped plugin only ever appends rows: reordering
 or removing one makes old sessions load values into the wrong controls.
 
-Values become text through `sonore::formatParamValue`, and typed text becomes a
-value again through `sonore::parseParamValue`. The wrappers and the native
-editor both use them, and a web page's `sonore.format` follows the same rule,
+Values become text through `gsdf::formatParamValue`, and typed text becomes a
+value again through `gsdf::parseParamValue`. The wrappers and the native
+editor both use them, and a web page's `gsdf.format` follows the same rule,
 so the host's readout, the knob and the page never disagree.
 
 ## Automation inside a block
 
 By default a host's parameter changes take effect once per block, each at the
-last value the block gave it, and the toolkit's smoothers (`sonore::Smooth`)
+last value the block gave it, and the toolkit's smoothers (`gsdf::Smooth`)
 make the step inaudible. A plugin whose controls must land on their frame, such
 as a filter sweep or a gate drawn against the grid, sets the descriptor's
 `automationGranularity` to a number of frames, 16 to 64:
@@ -54,8 +54,8 @@ things of the SDK's own (the preset the user is on, the editor's size) and
 whatever the DSP adds.
 
 A DSP with more to remember, such as which file it loaded or a curve the user
-drew, declares `saveState` and `loadState`. Both work on a `sonore::StateBag`,
-a list of keys and values. Include `<sonore/state_bag.h>` before the struct, and
+drew, declares `saveState` and `loadState`. Both work on a `gsdf::StateBag`,
+a list of keys and values. Include `<gsdf/state_bag.h>` before the struct, and
 make `saveState` `const`: the wrappers look for it on a const DSP.
 
 A host only knows a session changed when the host changed something itself. A
@@ -63,21 +63,21 @@ plugin that changes its own state where the wrapper cannot see it (a file
 opened from its native editor, a choice the DSP makes by itself) must say so,
 or the DAW closes without offering to save. It does that by declaring
 `consumeStateDirty()`, which returns true once per change. A file a web page
-picks with `sonore.chooseFile` already marks the session in CLAP and VST3; the
+picks with `gsdf.chooseFile` already marks the session in CLAP and VST3; the
 example declares the hook anyway, which costs nothing.
 
 ```cpp
 // test-run
-#define SONORE_NUM_PARAMS 3
-#include <sonore/dsp.h>
-#include <sonore/state_bag.h>
+#define GSDF_NUM_PARAMS 3
+#include <gsdf/dsp.h>
+#include <gsdf/state_bag.h>
 
 #include <atomic>
 #include <string>
 
-struct SonoreDsp {
-  sonore::SVF filter[2];
-  sonore::Smooth cutoffSm, outSm;
+struct GsdfDsp {
+  gsdf::SVF filter[2];
+  gsdf::Smooth cutoffSm, outSm;
   bool fresh = true;
 
   // Main-thread state: the file the user picked, remembered with the session.
@@ -85,7 +85,7 @@ struct SonoreDsp {
   std::string curvePath;
   std::atomic<bool> stateDirty{false};
 
-  void prepare(const sonore::ProcessSpec& spec) {
+  void prepare(const gsdf::ProcessSpec& spec) {
     for (auto& f : filter) {
       f.setSampleRate((float) spec.sampleRate);
       f.reset();
@@ -95,9 +95,9 @@ struct SonoreDsp {
     fresh = true;
   }
 
-  void process(sonore::AudioBlock<float>& io, const float* p) {
+  void process(gsdf::AudioBlock<float>& io, const float* p) {
     const int mode = (int) (p[1] + 0.5f); // a stepped parameter arrives on a step
-    const float out = sonore::dbToGain(p[2]);
+    const float out = gsdf::dbToGain(p[2]);
     if (fresh) {
       cutoffSm.snap(p[0]);
       outSm.snap(out);
@@ -115,7 +115,7 @@ struct SonoreDsp {
     }
   }
 
-  // [main thread] The file a web page asked for with sonore.chooseFile("curve");
+  // [main thread] The file a web page asked for with gsdf.chooseFile("curve");
   // an empty path is a cancel.
   void loadFile(const char* purpose, const char* path) {
     if (std::string(purpose) != "curve" || !*path) return;
@@ -127,37 +127,37 @@ struct SonoreDsp {
   // The bag is versioned by the plugin itself. A key that was never written
   // reads as the fallback, so a new key needs no migration at all; a key that
   // CHANGED meaning is read by the version that wrote it.
-  void saveState(sonore::StateBag& bag) const {
+  void saveState(gsdf::StateBag& bag) const {
     bag.setInt("stateVersion", 2);
     bag.setString("curvePath", curvePath);
   }
-  void loadState(const sonore::StateBag& bag) {
+  void loadState(const gsdf::StateBag& bag) {
     const int64_t version = bag.getInt("stateVersion", 1);
     // Version 1 called the same thing "file".
     curvePath = version >= 2 ? bag.getString("curvePath") : bag.getString("file");
   }
 };
 
-#include <sonore/plugin.h>
+#include <gsdf/plugin.h>
 
 static const char* const kModeNames[] = {"Lowpass", "Bandpass", "Highpass"};
 
-static const sonore::ParamInfo kParamTable[SONORE_NUM_PARAMS] = {
+static const gsdf::ParamInfo kParamTable[GSDF_NUM_PARAMS] = {
     // A skewed control in a group: 1 kHz sits at the middle of the knob.
     {"cutoff", "Cutoff", "Hz", 20.0f, 20000.0f, 1000.0f, 0, "Filter", nullptr, 0, true, false, false,
-     sonore::skewForCentre(20.0f, 20000.0f, 1000.0f)},
+     gsdf::skewForCentre(20.0f, 20000.0f, 1000.0f)},
     // A stepped control with named steps: 0, 1, 2 are Lowpass, Bandpass, Highpass.
     {"mode", "Mode", "", 0.0f, 2.0f, 0.0f, 3, "Filter", kModeNames, 3},
     {"output", "Output", "dB", -24.0f, 12.0f, 0.0f, 0, "Output"},
 };
 
-static const sonore::PluginDescriptor kDesc = {
+static const gsdf::PluginDescriptor kDesc = {
     "com.mycompany.statefilter", "State Filter", "My Company", "1.0.0",
     "A filter that remembers a file.", "",
-    false, kParamTable, SONORE_NUM_PARAMS,
+    false, kParamTable, GSDF_NUM_PARAMS,
 };
 
-#include <sonore/formats.h>
+#include <gsdf/formats.h>
 ```
 
 ## Versioning state
@@ -174,7 +174,7 @@ What a later version of the plugin can rely on when it opens an older session:
 - **The SDK's own blob** is versioned too, and a blob written by a NEWER build
   is refused rather than half-read.
 
-`sonore::StateBag::has()` tells a key that was saved empty from one that was
+`gsdf::StateBag::has()` tells a key that was saved empty from one that was
 never saved.
 
 ## The other shape: AudioProcessorValueTreeState
@@ -182,7 +182,7 @@ never saved.
 Code ported from another framework often declares its parameters as an
 AudioProcessorValueTreeState (APVTS): a `ParameterLayout` of
 `AudioParameterFloat`, `AudioParameterChoice` and `AudioParameterBool`.
-`sonore::AudioProcessorValueTreeState` keeps that shape and turns it into the
+`gsdf::AudioProcessorValueTreeState` keeps that shape and turns it into the
 same `ParamInfo` table. `parameterInfos()` is what the descriptor points at, in
 layout order, so the DSP's `p[i]` is layout entry `i`. The showcase example
 (`sdk/examples/showcase/plugin.cpp`) is built this way, and its editor binds
@@ -190,7 +190,7 @@ widgets with the APVTS attachments.
 
 ```cpp
 // test-run
-#include <sonore/value_tree_state.h>
+#include <gsdf/value_tree_state.h>
 
 #include <cstdio>
 #include <cstring>
@@ -198,8 +198,8 @@ widgets with the APVTS attachments.
 #include <string>
 #include <vector>
 
-sonore::AudioProcessorValueTreeState::ParameterLayout createLayout() {
-  using namespace sonore;
+gsdf::AudioProcessorValueTreeState::ParameterLayout createLayout() {
+  using namespace gsdf;
   NormalisableRange<float> cutoff(20.0f, 20000.0f);
   cutoff.setSkewForCentre(1000.0f);
   return AudioProcessorValueTreeState::ParameterLayout(
@@ -212,8 +212,8 @@ sonore::AudioProcessorValueTreeState::ParameterLayout createLayout() {
 
 int main() {
   // No undo history here; an editor passes one (UndoHistory) to get undo.
-  const sonore::AudioProcessorValueTreeState table(nullptr, "Filter", createLayout());
-  const sonore::ParamInfo* infos = table.parameterInfos();
+  const gsdf::AudioProcessorValueTreeState table(nullptr, "Filter", createLayout());
+  const gsdf::ParamInfo* infos = table.parameterInfos();
   const bool ok = table.numParameters() == 3 && std::strcmp(infos[0].id, "cutoff") == 0 &&
                   infos[0].defaultValue == 1000.0f && infos[1].stepCount == 3;
   for (int i = 0; i < table.numParameters(); ++i)

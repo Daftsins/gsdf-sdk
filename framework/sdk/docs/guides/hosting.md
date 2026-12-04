@@ -1,7 +1,7 @@
 # Hosting plugins
 
 The other direction: an application of your own that loads other people's
-plugins, as a DAW does. `sonore/host.h` scans folders, describes what it finds,
+plugins, as a DAW does. `gsdf/host.h` scans folders, describes what it finds,
 loads a plugin and drives it with audio, MIDI, parameters and state.
 
 Which formats it can load:
@@ -9,19 +9,19 @@ Which formats it can load:
 | Format | |
 | --- | --- |
 | CLAP | always compiled in |
-| VST3, LV2 | compiled in where their C headers are on the include path: `sonore_enable_hosting(<target>)` in CMake arranges it |
+| VST3, LV2 | compiled in where their C headers are on the include path: `gsdf_enable_hosting(<target>)` in CMake arranges it |
 | LADSPA | always compiled in: audio and control ports, which is all the format has |
 | Audio Units (v2 and v3) | macOS, through `host_au.h`; tested in CI on macOS (`sdk/tests/mac_host_selftest.cpp`, and the hosting tests with the example AUs) |
 | VST2 | never |
 
-Without `sonore_enable_hosting` a host still builds and hosts CLAP, but finds no
+Without `gsdf_enable_hosting` a host still builds and hosts CLAP, but finds no
 VST3 or LV2 plugin at all. Call it for every program that hosts.
 
 ## Scan, load, run
 
 Scanning means running each plugin file's own code, which is slow and can crash
-the host. `sonore::host::scanDirectoryCached` keeps a
-`sonore::host::PluginCache` so that neither happens twice:
+the host. `gsdf::host::scanDirectoryCached` keeps a
+`gsdf::host::PluginCache` so that neither happens twice:
 
 - a file that has not changed is not opened again;
 - before a file is opened, its path is written to the cache file and flushed to
@@ -30,7 +30,7 @@ the host. `sonore::host::scanDirectoryCached` keeps a
 
 ```cpp
 // test-compile
-#include <sonore/plugin_cache.h>
+#include <gsdf/plugin_cache.h>
 
 #include <cstdio>
 #include <memory>
@@ -41,7 +41,7 @@ int main(int argc, char** argv) {
     std::printf("usage: scan <plugin folder>\n");
     return 0;
   }
-  using namespace sonore::host;
+  using namespace gsdf::host;
 
   // [main thread] Scan, remembering what was found and what crashed.
   PluginCache cache;
@@ -64,7 +64,7 @@ int main(int argc, char** argv) {
   // nothing: prepare() sized every buffer.
   std::vector<float> left(512, 0.0f), right(512, 0.0f);
   float* channels[2] = {left.data(), right.data()};
-  sonore::AudioBlock<float> block(channels, 2, 512);
+  gsdf::AudioBlock<float> block(channels, 2, 512);
   plugin->process(block);
 
   // A session: the plugin's own state, to hand back to loadState() later.
@@ -75,7 +75,7 @@ int main(int argc, char** argv) {
 }
 ```
 
-`sonore::host::HostedPlugin` is the same interface whatever the format:
+`gsdf::host::HostedPlugin` is the same interface whatever the format:
 
 - parameters: `numParameters`, `parameterValue`, `setParameterValue`,
   `parameterText`;
@@ -90,7 +90,7 @@ thread.
 
 ## More than one plugin
 
-`sonore::host::PluginGraph` (`graph.h`) runs hosted plugins as a graph:
+`gsdf::host::PluginGraph` (`graph.h`) runs hosted plugins as a graph:
 
 - `addNode()` takes a loaded plugin;
 - `connect()` routes audio, and `connectMidi()` routes the notes one plugin
@@ -103,8 +103,8 @@ thread.
 
 ```
 add_executable(MyHost main.cpp)
-target_link_libraries(MyHost PRIVATE sonore_sdk)   # SonoreSDK::sonore_sdk from find_package
-sonore_enable_hosting(MyHost)
+target_link_libraries(MyHost PRIVATE gsdf_sdk)   # GsdfSDK::gsdf_sdk from find_package
+gsdf_enable_hosting(MyHost)
 ```
 
 The SDK's own host tests are built on this header (`sdk/tests/host_test.cpp`,

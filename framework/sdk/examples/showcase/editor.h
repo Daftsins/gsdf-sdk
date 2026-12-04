@@ -4,7 +4,7 @@
 //
 // ── How it reaches the screen ───────────────────────────────────────────────
 //
-// SonoreDsp::createEditor() makes one of these whenever a host opens the
+// GsdfDsp::createEditor() makes one of these whenever a host opens the
 // editor; NativeEditor puts it in the host's window, ticks it, resizes it and
 // drops its ComboBox menus down, and destroys it when the host closes the
 // window. It is a Widget and nothing else, so the integration test makes one
@@ -40,16 +40,16 @@
 // did.
 #pragma once
 
-#include <sonore/gfx/alert.h>
-#include <sonore/gfx/code_editor.h>
-#include <sonore/gfx/colour_selector.h>
-#include <sonore/gfx/image.h>
-#include <sonore/gfx/lookandfeel_versions.h>
-#include <sonore/gfx/menu_bar.h>
-#include <sonore/gfx/preset_bar.h>
-#include <sonore/gfx/svg.h>
-#include <sonore/gfx/system_font.h>
-#include <sonore/gfx/value_tree_state_attachments.h>
+#include <gsdf/gfx/alert.h>
+#include <gsdf/gfx/code_editor.h>
+#include <gsdf/gfx/colour_selector.h>
+#include <gsdf/gfx/image.h>
+#include <gsdf/gfx/lookandfeel_versions.h>
+#include <gsdf/gfx/menu_bar.h>
+#include <gsdf/gfx/preset_bar.h>
+#include <gsdf/gfx/svg.h>
+#include <gsdf/gfx/system_font.h>
+#include <gsdf/gfx/value_tree_state_attachments.h>
 
 #include <algorithm>
 #include <cmath>
@@ -60,8 +60,8 @@
 
 namespace showcase {
 
-namespace gfx = sonore::gfx;
-using APVTS = sonore::AudioProcessorValueTreeState;
+namespace gfx = gsdf::gfx;
+using APVTS = gsdf::AudioProcessorValueTreeState;
 
 /** The logo: a badge, a curve and two lines of <text>. The text is not in the
  *  file as outlines -- the SDK lays it out in a system face (font_match.h),
@@ -73,7 +73,7 @@ static const char* const kLogoSvg = R"SVG(<svg xmlns="http://www.w3.org/2000/svg
   <text x="58" y="27" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="23"
         font-weight="700" letter-spacing="3" fill="currentColor">SHOWCASE</text>
   <text x="59" y="43" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="10"
-        letter-spacing="2" fill="#8d99a3">SONORE SDK - WAVESHAPER</text>
+        letter-spacing="2" fill="#8d99a3">GSDF SDK - WAVESHAPER</text>
 </svg>)SVG";
 
 static const char* const kSchemeNames[4] = {"Dark", "Midnight", "Grey", "Light"};
@@ -158,7 +158,7 @@ public:
   /** How much of the strip the menu names take before the preset bar. */
   static constexpr float kMenuNamesWidth = 250.0f;
 
-  ShowcaseEditor(SonoreDsp& dsp, const gfx::EditorHost& host)
+  ShowcaseEditor(GsdfDsp& dsp, const gfx::EditorHost& host)
       : dsp_(dsp), state_(dsp.parameters), presetBar_(host.presets) {
     if (auto face = gfx::systemTypeface()) setFont(gfx::Font(face, 13.0f));
     // Set once on the editor: every widget inside inherits it, so the scheme
@@ -416,7 +416,7 @@ public:
         menu.addItem(kCurveBase + i, kExampleCurves[i].name, true, dsp_.expression == kExampleCurves[i].text);
     } else if (index == 1) {
       // Built when the menu opens, so the items say what there is to undo now.
-      const sonore::UndoHistory* undo = state_.getUndoManager();
+      const gsdf::UndoHistory* undo = state_.getUndoManager();
       menu.addItem(kUndo, state_.canUndo() ? "Undo " + undo->undoLabel() : std::string("Undo"), state_.canUndo());
       menu.addItem(kRedo, state_.canRedo() ? "Redo " + undo->redoLabel() : std::string("Redo"), state_.canRedo());
     } else if (index == 2) {
@@ -424,7 +424,7 @@ public:
       menu.addSeparator();
       menu.addItem(kResetAccent, "Reset accent colour");
     } else {
-      menu.addItem(kAbout, "About Sonore Showcase...");
+      menu.addItem(kAbout, "About GSDF Showcase...");
     }
     return menu;
   }
@@ -443,9 +443,9 @@ public:
       accent_.setCurrentColour(gfx::Colour::fromARGB(dsp_.accent), false);
       applyLook();
     } else if (id == kAbout) {
-      about_.show("Sonore Showcase",
+      about_.show("GSDF Showcase",
                   "An oversampled waveshaper whose curve you can type.\n"
-                  "Native editor, parameters, menus and drawing: the Sonore SDK.",
+                  "Native editor, parameters, menus and drawing: the GSDF SDK.",
                   {"OK"}, [](int) {});
     }
   }
@@ -513,7 +513,7 @@ private:
   /** A factory preset, as ONE edit: every parameter's gesture is open while
    *  the values change, so the host records one automation edit and the
    *  APVTS one undo step, not six. */
-  void applyPreset(const sonore::Preset& preset) {
+  void applyPreset(const gsdf::Preset& preset) {
     const int n = (std::min)(preset.numValues, state_.numParameters());
     for (int i = 0; i < n; ++i) state_.beginGesture(i);
     for (int i = 0; i < n; ++i) state_.setParameterValue(i, preset.values[i]);
@@ -542,7 +542,7 @@ private:
     repaint(statusArea_);
   }
 
-  SonoreDsp& dsp_;
+  GsdfDsp& dsp_;
   APVTS& state_;
   std::atomic<float>* shapeValue_ = nullptr;
   gfx::LookAndFeel_V4 look_;

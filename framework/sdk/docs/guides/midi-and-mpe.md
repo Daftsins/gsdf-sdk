@@ -10,29 +10,29 @@ a note input, drops its audio input bus, and files it with the instruments in
 CLAP, VST3 and LV2 hosts.
 
 An Audio Unit is filed by its CMake call instead. A project generated with
-`-DTYPE=instrument` passes `AU_TYPE aumu` to `sonore_add_plugin`; a project
+`-DTYPE=instrument` passes `AU_TYPE aumu` to `gsdf_add_plugin`; a project
 written by hand must pass it too, or the AU registers as an effect.
 
 The DSP takes the notes in a third argument:
 
 ```
-void process(sonore::AudioBlock<float>& io, const float* p, sonore::MidiBuffer& midi);
+void process(gsdf::AudioBlock<float>& io, const float* p, gsdf::MidiBuffer& midi);
 ```
 
 To have everything at once (MIDI in and out, per-note expression, aux outputs,
-the sidechain), use the `sonore::ProcessContext` form instead:
-`void process(sonore::ProcessContext& ctx, const float* p)`.
+the sidechain), use the `gsdf::ProcessContext` form instead:
+`void process(gsdf::ProcessContext& ctx, const float* p)`.
 
-Each event in a `sonore::MidiBuffer` carries its frame within the block
+Each event in a `gsdf::MidiBuffer` carries its frame within the block
 (`samplePosition`). Apply it at that frame rather than at the block's start:
 that is what keeps an instrument tight.
 
-Channels are numbered two ways. `sonore::MidiMessage::getChannel()` answers 1
+Channels are numbered two ways. `gsdf::MidiMessage::getChannel()` answers 1
 to 16, as MIDI is written, while `noteOn(channel, ...)` and the other
 constructors take 0 to 15. So `noteOn(m.getChannel() - 1, ...)` is the round
 trip.
 
-`sonore::VoiceManager` does the bookkeeping for a polyphonic instrument:
+`gsdf::VoiceManager` does the bookkeeping for a polyphonic instrument:
 
 - which voice a note gets, up to a limit you can lower at run time
   (`setPolyphony()`, a "Voices" control);
@@ -60,7 +60,7 @@ manager finds them at compile time:
 | `void kill()` | silence now: All Sound Off (CC 120) stops the voice outright |
 | `void setParamMod(int param, float amount)`, `void setParamModWide(int param, float amount)` | a host's offset to a parameter for this note alone, and for every note (below) |
 
-`sonore::renderVoices(voices, ctx)` is a whole instrument block. It applies every
+`gsdf::renderVoices(voices, ctx)` is a whole instrument block. It applies every
 MIDI event and every note expression at its frame and renders the voices
 between them into `ctx.main`, stereo voices in stereo.
 
@@ -74,7 +74,7 @@ took 1.7 times as long. A voice whose work does run better over a block, such
 as a sample player or a SIMD wavetable read, takes the stretch itself through
 `renderBlock()`.
 
-The MIDI goes through `sonore::applyMidi()`, which also works on its own:
+The MIDI goes through `gsdf::applyMidi()`, which also works on its own:
 
 - notes, with their channel;
 - the pedals, and All Notes Off and All Sound Off;
@@ -97,14 +97,14 @@ with no new attack. Either way the manager remembers the keys held:
 - `setNotePriority()` picks which held key sounds: the last pressed (the
   default), the lowest (a bass line) or the highest (a lead).
 
-The glide itself is the voice's: `sonore::Portamento` moves a pitch in
+The glide itself is the voice's: `gsdf::Portamento` moves a pitch in
 semitones, over a fixed time or at a rate per octave. `jumpTo()` the note in
 `noteOn()`, `glideTo()` it in `legatoTo()`, and read `next()` every sample.
 
 ## A modulation matrix
 
-`sonore::ModRouting` holds a patch's routes: which source moves which
-destination, and how far. `sonore::ModMatrix` is one voice's side of it: the
+`gsdf::ModRouting` holds a patch's routes: which source moves which
+destination, and how far. `gsdf::ModMatrix` is one voice's side of it: the
 voice sets its sources, its LFO and envelope, its velocity, and reads back
 each destination's offset, the sum of every route into it. The plugin numbers
 the sources and destinations itself, so the matrix knows nothing of what they
@@ -112,16 +112,16 @@ mean:
 
 ```cpp
 // test-compile
-#include <sonore/dsp.h>
+#include <gsdf/dsp.h>
 
 // What the matrix can read, and what it can move: the plugin's own numbering.
 enum Source { kLfo, kVelocity, kNumSources };
 enum Destination { kCutoff, kPitch, kNumDestinations };
 
 struct Voice {
-  sonore::Lfo lfo;
-  sonore::ModMatrix<kNumSources, kNumDestinations> mod;
-  const sonore::ModRouting<4>* routing = nullptr; // the patch's, shared by every voice
+  gsdf::Lfo lfo;
+  gsdf::ModMatrix<kNumSources, kNumDestinations> mod;
+  const gsdf::ModRouting<4>* routing = nullptr; // the patch's, shared by every voice
   float cutoffOctaves = 0.0f, pitchSemitones = 0.0f;
 
   void noteOn(int, float velocity) {
@@ -139,7 +139,7 @@ struct Voice {
 };
 
 // Once per block, from the controls. set() leaves an unchanged route alone.
-inline void route(sonore::ModRouting<4>& routing, float vibrato) {
+inline void route(gsdf::ModRouting<4>& routing, float vibrato) {
   routing.set(0, kLfo, kPitch, 0.5f * vibrato);  // half a semitone at full depth
   routing.set(1, kVelocity, kCutoff, 2.0f);       // two octaves brighter at full velocity
 }
@@ -159,7 +159,7 @@ when one key is struck twice in a block.
 
 A CLAP host can also modulate a parameter: its own LFO or envelope adds an
 offset to the value, without moving the knob and without being saved. Two
-fields of `sonore::ParamInfo` allow it:
+fields of `gsdf::ParamInfo` allow it:
 
 - `modulatable`: the host may modulate the parameter for the whole plugin.
   The wrapper adds the offset to the values `process()` is handed, clamped to
@@ -172,7 +172,7 @@ fields of `sonore::ParamInfo` allow it:
   `void setParamModWide(int param, float amount)`.
 
 A note's own amount replaces the plugin-wide one for that note, as CLAP
-specifies, so the two are never counted twice. `sonore::NoteModulation` keeps
+specifies, so the two are never counted twice. `gsdf::NoteModulation` keeps
 that for a voice: it holds both, `offset()` is what to add to the parameter's
 value, in its own units, and `noteStarted()` -- called from `noteOn()` and
 `legatoTo()` -- hands a new note back to the plugin-wide offsets. An offset
@@ -183,7 +183,7 @@ them back when it returns to that key.
 A host keeps modulating a note until the plugin says the note has ended,
 release tail included. `renderVoices()` reports that in `ctx.endedNotes`, and
 the CLAP wrapper sends it to the host as NOTE_END. A DSP that renders its
-voices by hand calls `sonore::reportEndedNotes(voices, *ctx.endedNotes, frame)`
+voices by hand calls `gsdf::reportEndedNotes(voices, *ctx.endedNotes, frame)`
 once per block, when `ctx.endedNotes` is not null.
 
 A DSP with a Voices control also declares `int voiceCount() const` beside
@@ -218,15 +218,15 @@ channel until the DSP's answer changes.
 
 ```cpp
 // test-run
-#define SONORE_NUM_PARAMS 2
-#include <sonore/dsp.h>
+#define GSDF_NUM_PARAMS 2
+#include <gsdf/dsp.h>
 
 #include <cmath>
 
 struct Voice {
-  sonore::Oscillator osc;
-  sonore::ADSR env;
-  sonore::Portamento glide;
+  gsdf::Oscillator osc;
+  gsdf::ADSR env;
+  gsdf::Portamento glide;
   float velocity = 1.0f, bend = 0.0f, pressure = 0.0f;
 
   void setSampleRate(float sr) {
@@ -234,7 +234,7 @@ struct Voice {
     env.setSampleRate(sr);
     glide.setSampleRate(sr);
     glide.setTime(0.08f); // 80 ms from one legato note to the next
-    sonore::ADSR::Parameters a;
+    gsdf::ADSR::Parameters a;
     a.attack = 0.005f;
     a.decay = 0.2f;
     a.sustain = 0.7f;
@@ -264,13 +264,13 @@ struct Voice {
   void setPressure(float p) { pressure = p; }            // and its pressure, 0..1
 };
 
-using Voices = sonore::VoiceManager<Voice, 8>;
+using Voices = gsdf::VoiceManager<Voice, 8>;
 
-struct SonoreDsp {
+struct GsdfDsp {
   Voices voices;
-  sonore::Smooth levelSm;
+  gsdf::Smooth levelSm;
 
-  void prepare(const sonore::ProcessSpec& spec) {
+  void prepare(const gsdf::ProcessSpec& spec) {
     for (int i = 0; i < voices.kNumVoices; ++i) voices.voice(i).setSampleRate((float) spec.sampleRate);
     voices.setSampleRate(spec.sampleRate); // times the 2 ms steal fade
     voices.setMpe(true);                   // bend and pressure arrive per note
@@ -282,12 +282,12 @@ struct SonoreDsp {
   // that block's parameter values. A fixed two semitones here.
   float pitchBendRange(const float*) const { return 2.0f; }
 
-  void process(sonore::ProcessContext& ctx, const float* p) {
+  void process(gsdf::ProcessContext& ctx, const float* p) {
     voices.setMode(p[1] >= 0.5f ? Voices::Mode::Legato : Voices::Mode::Poly);
     // Notes, pedals and per-note expression, each at its own frame.
-    sonore::renderVoices(voices, ctx);
-    sonore::AudioBlock<float>& io = ctx.main;
-    const float level = sonore::dbToGain(p[0]);
+    gsdf::renderVoices(voices, ctx);
+    gsdf::AudioBlock<float>& io = ctx.main;
+    const float level = gsdf::dbToGain(p[0]);
     for (size_t i = 0; i < io.getNumSamples(); ++i) {
       const float g = levelSm.next(level);
       for (size_t c = 0; c < io.getNumChannels(); ++c) io.getChannelPointer(c)[i] *= g;
@@ -295,30 +295,30 @@ struct SonoreDsp {
   }
 };
 
-#include <sonore/plugin.h>
+#include <gsdf/plugin.h>
 
 static const char* const kModeNames[] = {"Poly", "Legato"};
 
-static const sonore::ParamInfo kParamTable[SONORE_NUM_PARAMS] = {
+static const gsdf::ParamInfo kParamTable[GSDF_NUM_PARAMS] = {
     {"level", "Level", "dB", -40.0f, 6.0f, -12.0f},
     {"mode", "Mode", "", 0.0f, 1.0f, 0.0f, 2, nullptr, kModeNames, 2},
 };
 
-static const sonore::PluginDescriptor kDesc = [] {
-  sonore::PluginDescriptor d;
+static const gsdf::PluginDescriptor kDesc = [] {
+  gsdf::PluginDescriptor d;
   d.id = "com.mycompany.mpesaw";
   d.name = "MPE Saw";
   d.vendor = "My Company";
   d.version = "1.0.0";
   d.isInstrument = true; // note input, no audio input, filed as an instrument
   d.params = kParamTable;
-  d.numParams = SONORE_NUM_PARAMS;
+  d.numParams = GSDF_NUM_PARAMS;
   d.category = "synth";
   d.supportsMpe = true; // fills ctx.expression; needs the ProcessContext form
   return d;
 }();
 
-#include <sonore/formats.h>
+#include <gsdf/formats.h>
 ```
 
 The descriptor here is built field by field in a lambda, as the showcase
@@ -332,12 +332,12 @@ sets `producesMidi` and takes the `ProcessContext` form. It adds events to
 `ctx.midiOut` with their frames, the same way they arrive on the input side:
 
 ```
-ctx.midiOut.addEvent(sonore::MidiMessage::noteOn(0, note, 100), (int) i);
+ctx.midiOut.addEvent(gsdf::MidiMessage::noteOn(0, note, 100), (int) i);
 ```
 
 Pass on what the plugin does not use itself, such as the sustain pedal, the mod
 wheel or a clock, or everything after it in the chain stops working.
-`sonore::forwardSysex(ctx.midi, ctx.midiOut)` does that for SysEx. The arp example
+`gsdf::forwardSysex(ctx.midi, ctx.midiOut)` does that for SysEx. The arp example
 (`sdk/examples/arp/plugin.cpp`) is the whole pattern.
 
 ## Beyond a plugin's notes

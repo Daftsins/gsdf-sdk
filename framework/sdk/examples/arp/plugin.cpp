@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Sonore SDK example: an arpeggiator, i.e. a plugin whose OUTPUT is MIDI.
+// GSDF SDK example: an arpeggiator, i.e. a plugin whose OUTPUT is MIDI.
 // It holds whatever notes are down and emits them one at a time; the audio
 // output stays silent, because the sound is made by whatever instrument the
 // host routes this into.
@@ -8,11 +8,11 @@
 // the ProcessContext form so it can write into ctx.midiOut. Everything else --
 // the note port, the event bus, the atom sequence, the AU callback -- is the
 // wrapper's problem, per format.
-#define SONORE_NUM_PARAMS 3
+#define GSDF_NUM_PARAMS 3
 
-#include <sonore/dsp.h>
+#include <gsdf/dsp.h>
 
-struct SonoreDsp {
+struct GsdfDsp {
   // Held notes, lowest first. 16 is past any hand.
   int held[16] = {};
   int numHeld = 0;
@@ -24,7 +24,7 @@ struct SonoreDsp {
   double sr = 48000.0;
   int soundingNote = -1;
 
-  void prepare(const sonore::ProcessSpec& spec) {
+  void prepare(const gsdf::ProcessSpec& spec) {
     sr = spec.sampleRate > 0.0 ? spec.sampleRate : 48000.0;
     numHeld = 0;
     step = 0;
@@ -50,7 +50,7 @@ struct SonoreDsp {
       }
   }
 
-  void process(sonore::ProcessContext& ctx, const float* p) {
+  void process(gsdf::ProcessContext& ctx, const float* p) {
     const size_t n = ctx.getNumSamples();
 
     // The audio side is silence: an arpeggiator makes no sound of its own.
@@ -71,11 +71,11 @@ struct SonoreDsp {
     // sample loop: it has no musical timing to preserve within a block, and a
     // MIDI-CI negotiation passing through an arpeggiator must come out the
     // other side intact.
-    sonore::forwardSysex(ctx.midi, ctx.midiOut);
+    gsdf::forwardSysex(ctx.midi, ctx.midiOut);
 
     for (size_t i = 0; i < n; ++i) {
       while (nextEvent < numEvents && (size_t) events[nextEvent].samplePosition <= i) {
-        const sonore::MidiMessage& m = events[nextEvent].message;
+        const gsdf::MidiMessage& m = events[nextEvent].message;
         if (m.isNoteOn()) {
           hold(m.getNoteNumber());
         } else if (m.isNoteOff()) {
@@ -96,7 +96,7 @@ struct SonoreDsp {
       if (numHeld == 0) {
         // Nothing held: make sure we are not leaving a note stuck on.
         if (soundingNote >= 0) {
-          ctx.midiOut.addEvent(sonore::MidiMessage::noteOff(0, soundingNote), (int) i);
+          ctx.midiOut.addEvent(gsdf::MidiMessage::noteOff(0, soundingNote), (int) i);
           soundingNote = -1;
         }
         phase = 1.0;
@@ -108,7 +108,7 @@ struct SonoreDsp {
 
       // End the sounding note once the gate closes, so the next step starts clean.
       if (soundingNote >= 0 && phase >= gate) {
-        ctx.midiOut.addEvent(sonore::MidiMessage::noteOff(0, soundingNote), (int) i);
+        ctx.midiOut.addEvent(gsdf::MidiMessage::noteOff(0, soundingNote), (int) i);
         soundingNote = -1;
       }
 
@@ -121,8 +121,8 @@ struct SonoreDsp {
         // A step that starts while the previous note still sounds must end it
         // first, or the host sees two note-ons and one note-off.
         if (soundingNote >= 0)
-          ctx.midiOut.addEvent(sonore::MidiMessage::noteOff(0, soundingNote), (int) i);
-        ctx.midiOut.addEvent(sonore::MidiMessage::noteOn(0, note, 100), (int) i);
+          ctx.midiOut.addEvent(gsdf::MidiMessage::noteOff(0, soundingNote), (int) i);
+        ctx.midiOut.addEvent(gsdf::MidiMessage::noteOn(0, note, 100), (int) i);
         soundingNote = note;
         step = (step + 1) % span;
       }
@@ -130,24 +130,24 @@ struct SonoreDsp {
   }
 };
 
-#include <sonore/plugin.h>
+#include <gsdf/plugin.h>
 
-static const sonore::ParamInfo kParamTable[SONORE_NUM_PARAMS] = {
+static const gsdf::ParamInfo kParamTable[GSDF_NUM_PARAMS] = {
     {"rate", "Rate", "Hz", 0.5f, 20.0f, 8.0f, 0},
     {"gate", "Gate", "", 0.05f, 0.95f, 0.5f, 0},
     {"octaves", "Octaves", "", 1.0f, 4.0f, 1.0f, 4},
 };
 
-static const sonore::PluginDescriptor kDesc = {
-    "com.sonorie.example.arp",
-    "Sonore Arp",
-    "Sonorie",
+static const gsdf::PluginDescriptor kDesc = {
+    "dev.gsdf.example.arp",
+    "GSDF Arp",
+    "GSDF",
     "1.0.0",
     "Arpeggiator: holds a chord and emits it one note at a time.",
-    "https://sonorie.com",
+    "https://github.com/Daftsins/gsdf",
     true, // MIDI in, no audio input: the host files it with the instruments
     kParamTable,
-    SONORE_NUM_PARAMS,
+    GSDF_NUM_PARAMS,
     nullptr, // no factory presets
     0,
     "utility", // a note effect, not a sound source
@@ -160,4 +160,4 @@ static const sonore::PluginDescriptor kDesc = {
     true, // …but it DOES emit MIDI
 };
 
-#include <sonore/formats.h> // CLAP, and every format this target is built as
+#include <gsdf/formats.h> // CLAP, and every format this target is built as

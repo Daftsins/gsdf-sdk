@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Sonore SDK example -- the showcase: a waveshaper with a face of its own.
+// GSDF SDK example -- the showcase: a waveshaper with a face of its own.
 //
 // What it is: drive into a transfer curve, 4x oversampled, then a tone
 // control, a dry/wet mix and an output trim. The curve is one of three
@@ -12,7 +12,7 @@
 //   plugin.cpp  the parameters as an AudioProcessorValueTreeState layout,
 //               which is also the table the descriptor hands every format;
 //               the DSP; factory presets; state beyond the parameters.
-//   curve.h     sonore::Expression, sampled into a lookup table and handed
+//   curve.h     gsdf::Expression, sampled into a lookup table and handed
 //               to the audio thread without a lock.
 //   editor.h    a NATIVE editor built from the SDK's widgets: APVTS
 //               attachments, a menu bar, a LookAndFeel_V4 scheme switch, a
@@ -26,15 +26,15 @@
 // while it is open, and the widgets, undo and the menus go through it.
 //
 // Where the editor appears: CLAP, VST3 and AU, inside the host's window. The
-// standalone build (SonoreShowcaseApp) still shows the webview's generated
+// standalone build (GsdfShowcaseApp) still shows the webview's generated
 // panel -- standalone.h keeps the webview for its device pickers -- and an LV2
 // UI is the webview too. tests/showcase_test.cpp runs all of this headless.
-#define SONORE_NUM_PARAMS 6
+#define GSDF_NUM_PARAMS 6
 
-#include <sonore/dsp.h>
-#include <sonore/state_bag.h>
-#include <sonore/value_tree_state.h>
-#include <sonore/gfx/plugin_editor.h>
+#include <gsdf/dsp.h>
+#include <gsdf/state_bag.h>
+#include <gsdf/value_tree_state.h>
+#include <gsdf/gfx/plugin_editor.h>
 
 #include <atomic>
 #include <memory>
@@ -46,7 +46,7 @@ namespace showcase {
 
 /** Positions in the layout below, which are the DSP's p[] indices. */
 enum Param { kDrive, kShape, kTone, kMix, kOutput, kAutoGain, kNumParams };
-static_assert(kNumParams == SONORE_NUM_PARAMS, "the layout and SONORE_NUM_PARAMS must agree");
+static_assert(kNumParams == GSDF_NUM_PARAMS, "the layout and GSDF_NUM_PARAMS must agree");
 
 /** The built-in shapes are expressions too: one path from text to table, so
  *  the expression compiler is exercised by every instance, typed into or not. */
@@ -54,8 +54,8 @@ static const char* const kBuiltInCurves[3] = {"tanh(x)", "clamp(x, -1, 1)", "sin
 static const char* const kExpressionShape = "Expression";
 static const char* const kDefaultExpression = "tanh(x + 0.3) - tanh(0.3)";
 
-inline sonore::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
-  using namespace sonore;
+inline gsdf::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
+  using namespace gsdf;
   using Attributes = RangedAudioParameter::Attributes;
   NormalisableRange<float> tone(400.0f, 20000.0f);
   tone.setSkewForCentre(3000.0f); // so the knob's middle is where tone controls live
@@ -75,8 +75,8 @@ inline sonore::AudioProcessorValueTreeState::ParameterLayout createParameterLayo
 /** The table the descriptor points at: one APVTS from the same layout, alive
  *  as long as the module. The DSP's own APVTS cannot be it -- the descriptor
  *  exists before any instance does. */
-inline const sonore::AudioProcessorValueTreeState& parameterTable() {
-  static const sonore::AudioProcessorValueTreeState table(nullptr, "Showcase", createParameterLayout());
+inline const gsdf::AudioProcessorValueTreeState& parameterTable() {
+  static const gsdf::AudioProcessorValueTreeState table(nullptr, "Showcase", createParameterLayout());
   return table;
 }
 
@@ -110,12 +110,12 @@ struct Curves {
 
 } // namespace showcase
 
-struct SonoreDsp {
+struct GsdfDsp {
   // ── The message thread's half ───────────────────────────────────────────
-  sonore::UndoHistory undo;
-  sonore::AudioProcessorValueTreeState parameters{&undo, "Showcase", showcase::createParameterLayout()};
+  gsdf::UndoHistory undo;
+  gsdf::AudioProcessorValueTreeState parameters{&undo, "Showcase", showcase::createParameterLayout()};
 
-  SonoreDsp() {
+  GsdfDsp() {
     showcase::CurveTable table;
     std::string error;
     showcase::compileCurve(showcase::kDefaultExpression, table, error);
@@ -154,12 +154,12 @@ struct SonoreDsp {
   /** Bumped by loadState, so an open editor sees a session it did not make. */
   int stateSerial = 0;
 
-  void saveState(sonore::StateBag& bag) const {
+  void saveState(gsdf::StateBag& bag) const {
     bag.setString("expression", expression);
     bag.setInt("scheme", scheme);
     bag.setInt("accent", (int64_t) accent);
   }
-  void loadState(const sonore::StateBag& bag) {
+  void loadState(const gsdf::StateBag& bag) {
     if (!setExpression(bag.getString("expression", showcase::kDefaultExpression)))
       setExpression(showcase::kDefaultExpression);
     scheme = (int) bag.getInt("scheme", 0);
@@ -168,28 +168,28 @@ struct SonoreDsp {
   }
 
   /** [message thread] The native editor; defined after editor.h. */
-  std::unique_ptr<sonore::gfx::AudioProcessorEditor> createEditor(const sonore::gfx::EditorHost& host);
+  std::unique_ptr<gsdf::gfx::AudioProcessorEditor> createEditor(const gsdf::gfx::EditorHost& host);
 
   // ── The audio thread's half ─────────────────────────────────────────────
   std::unique_ptr<showcase::Curves> curves;
-  sonore::Smooth driveSm, outSm, autoSm;
+  gsdf::Smooth driveSm, outSm, autoSm;
   /** False until the first block after prepare(), which starts the smoothers
    *  AT the controls' values: gliding there from a guess would be a 20 ms
    *  swell on every transport start. */
   bool primed = false;
-  sonore::Biquad toneL, toneR;
-  sonore::DcBlocker dcL, dcR; // a typed curve need not pass through zero
-  sonore::Oversampler4x osL, osR;
+  gsdf::Biquad toneL, toneR;
+  gsdf::DcBlocker dcL, dcR; // a typed curve need not pass through zero
+  gsdf::Oversampler4x osL, osR;
   // The oversampler delays the wet path; a mix in between would comb without
   // the dry being delayed to match.
-  sonore::CompensatedDryWetMixer<2, 64> mixer;
+  gsdf::CompensatedDryWetMixer<2, 64> mixer;
   float lastTone = -1.0f;
   float sampleRate = 48000.0f;
   /** The loudest DRIVEN sample since the editor last looked: where on the
    *  curve the signal is sitting. Written here, read and cleared by the UI. */
   std::atomic<float> drivenPeak{0.0f};
 
-  void prepare(const sonore::ProcessSpec& spec) {
+  void prepare(const gsdf::ProcessSpec& spec) {
     sampleRate = (float) spec.sampleRate;
     driveSm.setup(sampleRate, 20.0f);
     outSm.setup(sampleRate, 20.0f);
@@ -206,17 +206,17 @@ struct SonoreDsp {
     osL.reset();
     osR.reset();
     mixer.setSampleRate(sampleRate);
-    mixer.setWetLatency(sonore::Oversampler4x::latencySamples());
+    mixer.setWetLatency(gsdf::Oversampler4x::latencySamples());
     lastTone = -1.0f;
   }
 
   /** Reported, or every parallel mix the host builds around it is smeared. */
-  int latencySamples() const { return sonore::Oversampler4x::latencySamples(); }
+  int latencySamples() const { return gsdf::Oversampler4x::latencySamples(); }
   /** The DC blocker's settle time: the longest thing in the chain. */
-  int tailSamples() const { return sonore::DcBlocker::tailSamples(sampleRate); }
+  int tailSamples() const { return gsdf::DcBlocker::tailSamples(sampleRate); }
 
   /** [audio thread] */
-  void process(sonore::AudioBlock<float>& io, const float* p) {
+  void process(gsdf::AudioBlock<float>& io, const float* p) {
     using namespace showcase;
     const size_t n = io.getNumSamples();
     float* L = io.getChannelPointer(0);
@@ -236,12 +236,12 @@ struct SonoreDsp {
       lastTone = p[kTone];
     }
     mixer.setMix(p[kMix] * 0.01f);
-    const float driveTarget = sonore::dbToGain(p[kDrive]);
+    const float driveTarget = gsdf::dbToGain(p[kDrive]);
     // A rough loudness match: half the drive taken back off. Rough on
     // purpose -- a curve the user types can have any gain at all, and a
     // matched level that was right for tanh would be wrong for theirs.
-    const float autoTarget = p[kAutoGain] >= 0.5f ? sonore::dbToGain(-0.5f * p[kDrive]) : 1.0f;
-    const float outTarget = sonore::dbToGain(p[kOutput]);
+    const float autoTarget = p[kAutoGain] >= 0.5f ? gsdf::dbToGain(-0.5f * p[kDrive]) : 1.0f;
+    const float outTarget = gsdf::dbToGain(p[kOutput]);
     if (!primed) {
       driveSm.snap(driveTarget);
       autoSm.snap(autoTarget);
@@ -272,7 +272,7 @@ struct SonoreDsp {
   }
 };
 
-#include <sonore/presets.h>
+#include <gsdf/presets.h>
 
 namespace showcase {
 
@@ -280,14 +280,14 @@ namespace showcase {
 // auto gain. The host lists them (kDesc, below); the editor's Presets menu
 // applies the same ones through the APVTS, as an edit the host hears and undo
 // can take back -- which is why they come before the editor.
-static const float kPresetWarm[SONORE_NUM_PARAMS] = {6.0f, 0.0f, 9000.0f, 60.0f, 0.0f, 1.0f};
-static const float kPresetCrunch[SONORE_NUM_PARAMS] = {20.0f, 1.0f, 7000.0f, 100.0f, -2.0f, 1.0f};
-static const float kPresetFolded[SONORE_NUM_PARAMS] = {15.0f, 2.0f, 12000.0f, 80.0f, -3.0f, 1.0f};
+static const float kPresetWarm[GSDF_NUM_PARAMS] = {6.0f, 0.0f, 9000.0f, 60.0f, 0.0f, 1.0f};
+static const float kPresetCrunch[GSDF_NUM_PARAMS] = {20.0f, 1.0f, 7000.0f, 100.0f, -2.0f, 1.0f};
+static const float kPresetFolded[GSDF_NUM_PARAMS] = {15.0f, 2.0f, 12000.0f, 80.0f, -3.0f, 1.0f};
 
-static const sonore::Preset kPresets[] = {
-    {"Warm Glue", kPresetWarm, SONORE_NUM_PARAMS},
-    {"Crunch", kPresetCrunch, SONORE_NUM_PARAMS},
-    {"Folded", kPresetFolded, SONORE_NUM_PARAMS},
+static const gsdf::Preset kPresets[] = {
+    {"Warm Glue", kPresetWarm, GSDF_NUM_PARAMS},
+    {"Crunch", kPresetCrunch, GSDF_NUM_PARAMS},
+    {"Folded", kPresetFolded, GSDF_NUM_PARAMS},
 };
 static const int kNumPresets = (int) (sizeof(kPresets) / sizeof(kPresets[0]));
 
@@ -295,21 +295,21 @@ static const int kNumPresets = (int) (sizeof(kPresets) / sizeof(kPresets[0]));
 
 #include "editor.h"
 
-inline std::unique_ptr<sonore::gfx::AudioProcessorEditor> SonoreDsp::createEditor(
-    const sonore::gfx::EditorHost& host) {
-  return std::unique_ptr<sonore::gfx::AudioProcessorEditor>(new showcase::ShowcaseEditor(*this, host));
+inline std::unique_ptr<gsdf::gfx::AudioProcessorEditor> GsdfDsp::createEditor(
+    const gsdf::gfx::EditorHost& host) {
+  return std::unique_ptr<gsdf::gfx::AudioProcessorEditor>(new showcase::ShowcaseEditor(*this, host));
 }
 
-#include <sonore/plugin.h>
+#include <gsdf/plugin.h>
 
-static const sonore::PluginDescriptor kDesc = [] {
-  sonore::PluginDescriptor d;
-  d.id = "com.sonorie.example.showcase";
-  d.name = "Sonore Showcase";
-  d.vendor = "Sonorie";
+static const gsdf::PluginDescriptor kDesc = [] {
+  gsdf::PluginDescriptor d;
+  d.id = "dev.gsdf.example.showcase";
+  d.name = "GSDF Showcase";
+  d.vendor = "GSDF";
   d.version = "1.0.0";
   d.description = "Oversampled waveshaper whose curve you can type, with a native editor.";
-  d.url = "https://sonorie.com";
+  d.url = "https://github.com/Daftsins/gsdf";
   d.params = showcase::parameterTable().parameterInfos();
   d.numParams = showcase::parameterTable().numParameters();
   d.presets = showcase::kPresets;
@@ -324,7 +324,7 @@ static const sonore::PluginDescriptor kDesc = [] {
   return d;
 }();
 
-#define SONORE_UI_WIDTH 780
-#define SONORE_UI_HEIGHT 500
+#define GSDF_UI_WIDTH 780
+#define GSDF_UI_HEIGHT 500
 
-#include <sonore/formats.h> // CLAP, and every format this target is built as
+#include <gsdf/formats.h> // CLAP, and every format this target is built as

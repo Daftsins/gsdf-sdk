@@ -5,7 +5,7 @@
   An app extension runs sandboxed, and an Audio Unit extension's process is
   refused without the sandbox entitlement. Nothing else is asked for: the
   editor's page is loaded from memory and the extension opens no file of its
-  own. sonore_add_auv3 signs the extension with this file.
+  own. gsdf_add_auv3 signs the extension with this file.
 -->
 <plist version="1.0">
 <dict>

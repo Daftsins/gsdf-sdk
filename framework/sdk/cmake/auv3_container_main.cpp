@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The application an AUv3 extension ships inside, on macOS (sonore_add_auv3).
+// The application an AUv3 extension ships inside, on macOS (gsdf_add_auv3).
 //
 // The extension is the product; this app is its envelope. Opening it once
 // registers the extension with the system, and then every Audio Unit host
@@ -13,8 +13,8 @@
 
 #include <cstring>
 
-#ifndef SONORE_AUV3_CONTAINER_TITLE
-#define SONORE_AUV3_CONTAINER_TITLE "Audio Unit"
+#ifndef GSDF_AUV3_CONTAINER_TITLE
+#define GSDF_AUV3_CONTAINER_TITLE "Audio Unit"
 #endif
 
 namespace {
@@ -39,7 +39,7 @@ int main(int argc, char** argv) {
   send<void>(app, "setActivationPolicy:", (long) 0); // regular: a Dock icon while the alert shows
   send<void>(app, "activateIgnoringOtherApps:", (signed char) 1);
   id alert = send<id>(send<id>(cls("NSAlert"), "alloc"), "init");
-  send<void>(alert, "setMessageText:", text(SONORE_AUV3_CONTAINER_TITLE " is installed"));
+  send<void>(alert, "setMessageText:", text(GSDF_AUV3_CONTAINER_TITLE " is installed"));
   send<void>(alert, "setInformativeText:",
              text("Its Audio Unit is now available to Logic Pro, GarageBand and every other host on "
                   "this Mac. Keep this app in Applications: the plugin lives inside it."));

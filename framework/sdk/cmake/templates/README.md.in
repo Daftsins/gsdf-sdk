@@ -2,9 +2,9 @@
 
 @DESCRIPTION@
 
-An @KIND@ built on the Sonore SDK: `src/plugin.cpp` becomes a CLAP, a VST3,
+An @KIND@ built on the GSDF SDK: `src/plugin.cpp` becomes a CLAP, a VST3,
 an LV2, an Audio Unit (on macOS), a standalone app, and an AAX for Pro Tools
-when the build is given Avid's AAX SDK (`-DSONORE_AAX_SDK_ROOT=<the unpacked
+when the build is given Avid's AAX SDK (`-DGSDF_AAX_SDK_ROOT=<the unpacked
 SDK>`; Avid gives it to registered developers at developer.avid.com/aax).
 
 ## Build

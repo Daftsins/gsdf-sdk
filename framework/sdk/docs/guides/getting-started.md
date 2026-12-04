@@ -12,17 +12,17 @@ up a coding agent to write the next one with you.
 - **CMake** 3.21 or newer.
 - **A C++17 compiler**: Visual Studio 2022 or newer on Windows, Xcode or its
   command line tools on macOS, GCC on Linux.
-- **The SDK.** Clone it, and run every command below from its root folder:
+- **The SDK.** It comes with GSDF (`gsdf kit path` prints its `sdk/` folder).
+  Run every command below from the folder above it:
 
 ```
-git clone https://github.com/SonorieAI/sonore-sdk
-cd sonore-sdk
+cd "$(gsdf kit path)/.."
 ```
 
 ## 1. Generate a project
 
 ```
-cmake -DNAME="My Filter" -DVENDOR="My Company" -P sdk/cmake/sonore_new_plugin.cmake
+cmake -DNAME="My Filter" -DVENDOR="My Company" -P sdk/cmake/gsdf_new_plugin.cmake
 ```
 
 This creates a folder, `MyFilter/`, holding the whole plugin in
@@ -67,28 +67,28 @@ the third runs the two checks the project comes with:
 
 A plugin is one file in four parts:
 
-1. `SonoreDsp`, a struct that processes the audio. `prepare()` runs before
+1. `GsdfDsp`, a struct that processes the audio. `prepare()` runs before
    audio starts, and `process()` runs for every block of samples.
 2. The parameter table, `kParamTable`: one row per control.
 3. The descriptor, `kDesc`: the plugin's id, name, vendor and version.
-4. `#include <sonore/formats.h>` at the end, which makes the file every plugin
+4. `#include <gsdf/formats.h>` at the end, which makes the file every plugin
    format at once.
 
 This is the effect the generator writes, with its values filled in:
 
 ```cpp
 // test-run
-#define SONORE_NUM_PARAMS 2
-#include <sonore/dsp.h>
+#define GSDF_NUM_PARAMS 2
+#include <gsdf/dsp.h>
 
-struct SonoreDsp {
-  sonore::SVF filter[2]; // one per channel: a filter is its state
-  sonore::Smooth cutoffSm, gainSm;
+struct GsdfDsp {
+  gsdf::SVF filter[2]; // one per channel: a filter is its state
+  gsdf::Smooth cutoffSm, gainSm;
   bool fresh = true;
 
   // Called before audio starts and whenever the rate or block size changes.
   // It may also run on the audio thread, so it allocates nothing.
-  void prepare(const sonore::ProcessSpec& spec) {
+  void prepare(const gsdf::ProcessSpec& spec) {
     for (auto& f : filter) {
       f.setSampleRate((float) spec.sampleRate);
       f.reset();
@@ -99,8 +99,8 @@ struct SonoreDsp {
   }
 
   // The audio thread: no allocation, no locks, no files.
-  void process(sonore::AudioBlock<float>& io, const float* p) {
-    const float gain = sonore::dbToGain(p[1]);
+  void process(gsdf::AudioBlock<float>& io, const float* p) {
+    const float gain = gsdf::dbToGain(p[1]);
     if (fresh) { // the first block starts AT the settings, not gliding in
       cutoffSm.snap(p[0]);
       gainSm.snap(gain);
@@ -121,35 +121,35 @@ struct SonoreDsp {
   }
 };
 
-#include <sonore/plugin.h>
+#include <gsdf/plugin.h>
 
 // POSITIONAL: a parameter's index is its identity in every saved session.
 // Once this ships, only ever append rows.
-static const sonore::ParamInfo kParamTable[SONORE_NUM_PARAMS] = {
+static const gsdf::ParamInfo kParamTable[GSDF_NUM_PARAMS] = {
     // id, name, unit, min, max, default -- then the knob's skew, which puts
     // 1 kHz at the middle of its travel instead of five per cent along.
     {"cutoff", "Cutoff", "Hz", 20.0f, 20000.0f, 1000.0f, 0, nullptr, nullptr, 0, true, false, false,
-     sonore::skewForCentre(20.0f, 20000.0f, 1000.0f)},
+     gsdf::skewForCentre(20.0f, 20000.0f, 1000.0f)},
     {"gain", "Gain", "dB", -24.0f, 24.0f, 0.0f},
 };
 
-static const sonore::PluginDescriptor kDesc = {
+static const gsdf::PluginDescriptor kDesc = {
     "com.mycompany.myfilter", "My Filter", "My Company", "0.1.0",
     "An effect.",
     "",
     false, // an effect
-    kParamTable, SONORE_NUM_PARAMS,
+    kParamTable, GSDF_NUM_PARAMS,
     nullptr, 0, // no factory presets
     "filter",   // the category hosts file it under
 };
 
-#include <sonore/formats.h> // CLAP, and every format this target is built as
+#include <gsdf/formats.h> // CLAP, and every format this target is built as
 ```
 
 A few rules hold for every plugin:
 
-- The names are fixed: the DSP is `SonoreDsp`, the descriptor `kDesc`, and
-  `SONORE_NUM_PARAMS` is the number of rows in the parameter table.
+- The names are fixed: the DSP is `GsdfDsp`, the descriptor `kDesc`, and
+  `GSDF_NUM_PARAMS` is the number of rows in the parameter table.
 - `p[i]` in `process()` is parameter `i`'s plain value, in its own units (hertz,
   decibels), held still for the whole block.
 - A parameter's position in the table is its identity in saved sessions. Once
@@ -157,7 +157,7 @@ A few rules hold for every plugin:
 - `process()` runs on the audio thread: no allocation, no locks, no files.
 - The same file becomes every format. `formats.h` always includes the CLAP
   wrapper, and the VST3, AU, LV2, AAX or standalone wrapper when the CMake target
-  asks for it (`sonore_add_plugin` and `sonore_add_standalone` in the generated
+  asks for it (`gsdf_add_plugin` and `gsdf_add_standalone` in the generated
   `CMakeLists.txt`).
 
 ## 4. Into a DAW
@@ -191,61 +191,26 @@ speaks MCP:
   up before writing it, start from a generated project, and do not call a
   plugin done until its checks pass.
 - **The MCP server** gives the agent tools to look the API up instead of
-  guessing: `sonore_search` (does this name exist, and where),
-  `sonore_declaration` (its real declaration and comment), `sonore_header`,
-  `sonore_headers`, `sonore_example` (a complete working plugin) and
-  `sonore_rules`. It runs from your SDK checkout, only ever reads it, and has
+  guessing: `gsdf_search` (does this name exist, and where),
+  `gsdf_declaration` (its real declaration and comment), `gsdf_header`,
+  `gsdf_headers`, `gsdf_example` (a complete working plugin) and
+  `gsdf_rules`. It runs from your SDK checkout, only ever reads it, and has
   no dependencies.
 
-Both need Node.js: the server runs on it, and the skill installs with `npx`.
-The commands below expect the SDK in `$HOME/sonore-sdk`, which reads the same in
-bash, zsh and PowerShell. To use the clone from the top of this guide instead,
-change that path.
+Both need Node.js, which the server runs on. GSDF sets them up for Claude
+Code: `gsdf kit link`, run in a project, adds the server and the skill.
 
-```
-git clone https://github.com/SonorieAI/sonore-sdk "$HOME/sonore-sdk"
-```
-
-### Claude Code
-
-```
-npx skills add SonorieAI/sonore-sdk --skill sonore-sdk -a claude-code -g
-claude mcp add --scope user sonore-sdk -- node "$HOME/sonore-sdk/scripts/mcp-server.mjs"
-```
-
-Both are installed for your user, so every project gets them. `claude mcp list`
-shows whether the server is connected.
-
-### Codex
-
-The Codex CLI, its IDE extension and the ChatGPT desktop app share this setup:
-
-```
-npx skills add SonorieAI/sonore-sdk --skill sonore-sdk -a codex -g
-codex mcp add sonore-sdk -- node "$HOME/sonore-sdk/scripts/mcp-server.mjs"
-```
-
-`codex mcp list` shows the server.
-
-### Cursor, Antigravity and other agents
-
-Install the skill with `-a cursor` or `-a antigravity`:
-
-```
-npx skills add SonorieAI/sonore-sdk --skill sonore-sdk -a cursor -g
-```
-
-Then add the server to `~/.cursor/mcp.json` (Cursor) or
-`~/.gemini/config/mcp_config.json` (Antigravity), merged with anything already
-there, and restart the editor. Write the full path to your clone: JSON does not
-expand `$HOME`. Any other MCP client takes the same entry:
+Another agent takes the same server: add this to its MCP configuration, with the
+full path that `gsdf kit path` prints in place of `/path/to/sdk` (JSON does not
+expand `$HOME`), and copy the kit's `skills/gsdf-sdk` folder into the agent's
+skills folder.
 
 ```json
 {
   "mcpServers": {
-    "sonore-sdk": {
+    "gsdf-sdk": {
       "command": "node",
-      "args": ["/path/to/sonore-sdk/scripts/mcp-server.mjs"]
+      "args": ["/path/to/sdk/../scripts/mcp-server.mjs"]
     }
   }
 }
@@ -259,15 +224,9 @@ Open `MyFilter/` in the agent and ask for something real:
 > build the plugin and run ctest.
 
 With the skill and the server in place, the agent should look names up before
-it writes them (you will see it call `sonore_search` or `sonore_declaration`),
+it writes them (you will see it call `gsdf_search` or `gsdf_declaration`),
 and build and run the checks before it calls the plugin done. If it does
-neither, check that `sonore-sdk` is in its list of MCP servers.
-
-## Or describe it to Sonorie
-
-Rather start from a description than from code? [Sonorie](https://sonorie.com)
-turns one into a plugin: describe an effect or a synth and hear it a minute
-later. Every plugin Sonorie generates is built on Sonore.
+neither, check that `gsdf-sdk` is in its list of MCP servers.
 
 ## Where next
 

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// Sonore SDK example -- the player: an APPLICATION, not a plugin.
+// GSDF SDK example -- the player: an APPLICATION, not a plugin.
 //
 // Nothing here is hosted. The program owns its process, its window, its
 // settings file and its audio device, the way a librarian, an editor or a
 // test tool does -- which is the other half of the SDK:
 //
-//   Application + SONORE_START_APPLICATION   main(), the message loop, one
+//   Application + GSDF_START_APPLICATION   main(), the message loop, one
 //                                            instance (a second launch hands
 //                                            its file to the first)
 //   DocumentWindow + MenuBarModel            the window and its menus
@@ -21,37 +21,37 @@
 //   FileDialog (the reference's FileChooser) the open dialog
 //   NativeMessageBox                         errors, in the platform's box
 //
-//   SonorePlayer [file]                      the application
-//   SonorePlayer --verify <file> [--snapshot out.bmp]
+//   GsdfPlayer [file]                      the application
+//   GsdfPlayer --verify <file> [--snapshot out.bmp]
 //                                            headless: no window, no device.
 //                                            The same engine is played through
 //                                            a null device and every sample
 //                                            checked; the window's content is
 //                                            drawn into a Bitmap and looked
 //                                            at. The exit code is the verdict.
-#include <sonore/application.h>
-#include <sonore/application_properties.h>
-#include <sonore/audio_source.h>
-#include <sonore/audiofile.h>
-#include <sonore/file_dialog.h>
-#include <sonore/files.h>
-#include <sonore/recent_files.h>
-#include <sonore/system_audio_format.h>
-#include <sonore/thumbnail.h>
-#include <sonore/thumbnail_cache.h>
-#include <sonore/gfx/audio_display.h>
-#include <sonore/gfx/document_window.h>
-#include <sonore/gfx/lookandfeel_versions.h>
-#include <sonore/gfx/message_box.h>
-#include <sonore/gfx/system_font.h>
-#include <sonore/gfx/widgets.h>
+#include <gsdf/application.h>
+#include <gsdf/application_properties.h>
+#include <gsdf/audio_source.h>
+#include <gsdf/audiofile.h>
+#include <gsdf/file_dialog.h>
+#include <gsdf/files.h>
+#include <gsdf/recent_files.h>
+#include <gsdf/system_audio_format.h>
+#include <gsdf/thumbnail.h>
+#include <gsdf/thumbnail_cache.h>
+#include <gsdf/gfx/audio_display.h>
+#include <gsdf/gfx/document_window.h>
+#include <gsdf/gfx/lookandfeel_versions.h>
+#include <gsdf/gfx/message_box.h>
+#include <gsdf/gfx/system_font.h>
+#include <gsdf/gfx/widgets.h>
 
 #if defined(_WIN32)
-#include <sonore/audio_wasapi.h>
+#include <gsdf/audio_wasapi.h>
 #elif defined(__APPLE__)
-#include <sonore/audio_coreaudio.h>
+#include <gsdf/audio_coreaudio.h>
 #else
-#include <sonore/audio_linux.h>
+#include <gsdf/audio_linux.h>
 #endif
 
 #include <cmath>
@@ -63,14 +63,14 @@
 
 namespace player {
 
-namespace gfx = sonore::gfx;
+namespace gfx = gsdf::gfx;
 
 #if defined(_WIN32)
-using OutputDevice = sonore::standalone::WasapiOutput;
+using OutputDevice = gsdf::standalone::WasapiOutput;
 #elif defined(__APPLE__)
-using OutputDevice = sonore::standalone::CoreAudioOutput;
+using OutputDevice = gsdf::standalone::CoreAudioOutput;
 #else
-using OutputDevice = sonore::standalone::LinuxOutput;
+using OutputDevice = gsdf::standalone::LinuxOutput;
 #endif
 
 /** The block size the player is prepared for. A device may hand it more at
@@ -107,9 +107,9 @@ struct NullDevice {
 /** A decoded file and everything made from it. */
 struct OpenFile {
   std::string path;
-  sonore::WavData data;
-  std::unique_ptr<sonore::MemoryAudioSource> source;
-  sonore::AudioThumbnail thumbnail;
+  gsdf::WavData data;
+  std::unique_ptr<gsdf::MemoryAudioSource> source;
+  gsdf::AudioThumbnail thumbnail;
 };
 
 /**
@@ -154,17 +154,17 @@ public:
   bool open(const std::string& path, std::string& error) {
     std::unique_ptr<OpenFile> next(new OpenFile());
     next->path = path;
-    if (!sonore::readAudioFile(path.c_str(), &next->data) || next->data.numChannels == 0 ||
+    if (!gsdf::readAudioFile(path.c_str(), &next->data) || next->data.numChannels == 0 ||
         next->data.numFrames() == 0) {
       error = "This file could not be decoded: it is not WAV, AIFF, FLAC, MP3 or Ogg, and the "
               "system has no decoder for it either.";
       return false;
     }
-    next->source.reset(new sonore::MemoryAudioSource(next->data, looping_));
+    next->source.reset(new gsdf::MemoryAudioSource(next->data, looping_));
 
     // The picture: from the cache when this exact file (path, size, date)
     // was drawn before, else built from the samples and remembered.
-    const uint64_t key = sonore::AudioThumbnailCache::hashFile(path.c_str());
+    const uint64_t key = gsdf::AudioThumbnailCache::hashFile(path.c_str());
     if (!thumbnails_.loadThumb(next->thumbnail, key)) {
       // Straight from the decoded samples, interleaved as they came: pulling
       // them apart into a vector per channel first was most of the cost.
@@ -187,15 +187,15 @@ public:
   }
   bool isLooping() const { return looping_; }
 
-  sonore::AudioTransportSource& transport() { return transport_; }
-  sonore::AudioSourcePlayer& player() { return player_; }
+  gsdf::AudioTransportSource& transport() { return transport_; }
+  gsdf::AudioSourcePlayer& player() { return player_; }
   const OpenFile* file() const { return file_.get(); }
-  sonore::AudioThumbnailCache& thumbnails() { return thumbnails_; }
+  gsdf::AudioThumbnailCache& thumbnails() { return thumbnails_; }
 
 private:
-  sonore::AudioTransportSource transport_;
-  sonore::AudioSourcePlayer player_;
-  sonore::AudioThumbnailCache thumbnails_;
+  gsdf::AudioTransportSource transport_;
+  gsdf::AudioSourcePlayer player_;
+  gsdf::AudioThumbnailCache thumbnails_;
   std::unique_ptr<OpenFile> file_;
   double deviceRate_ = 0.0;
   bool looping_ = false;
@@ -214,9 +214,9 @@ inline std::string formatTime(double seconds) {
  * MenuBarModel). Owns no audio -- it drives an Engine it is handed -- and no
  * window, so --verify draws it into a Bitmap exactly as the window would.
  */
-class PlayerView : public gfx::Widget, public gfx::MenuBarModel, private sonore::ChangeListener {
+class PlayerView : public gfx::Widget, public gfx::MenuBarModel, private gsdf::ChangeListener {
 public:
-  PlayerView(Engine& engine, sonore::PropertiesFile* settings) : engine_(engine), settings_(settings) {
+  PlayerView(Engine& engine, gsdf::PropertiesFile* settings) : engine_(engine), settings_(settings) {
     if (settings_) {
       recent_.restoreFromString(settings_->getValue("recentFiles"));
       engine_.setLooping(settings_->getBoolValue("loop", false));
@@ -270,15 +270,15 @@ public:
     if (!engine_.open(path, error)) {
       if (showErrors)
         gfx::NativeMessageBox::showMessageBoxAsync(gfx::MessageBoxIconType::WarningIcon,
-                                                   "Could not open " + sonore::fileName(path), error, this);
+                                                   "Could not open " + gsdf::fileName(path), error, this);
       recent_.removeFile(path);
       saveRecent();
       return false;
     }
     recent_.addFile(path);
-    sonore::RecentlyOpenedFilesList::registerRecentFileNatively(path);
+    gsdf::RecentlyOpenedFilesList::registerRecentFileNatively(path);
     saveRecent();
-    if (settings_) settings_->setValue("lastFolder", sonore::parentPath(path));
+    if (settings_) settings_->setValue("lastFolder", gsdf::parentPath(path));
     showFile();
     return true;
   }
@@ -342,7 +342,7 @@ public:
       menu.addSeparator();
       menu.addItem(kLoop, "Loop", true, engine_.isLooping());
     } else {
-      menu.addItem(kAbout, "About Sonore Player");
+      menu.addItem(kAbout, "About GSDF Player");
     }
     return menu;
   }
@@ -352,38 +352,38 @@ public:
     else if (id == kOpen) browse();
     else if (id == kClearRecent) {
       recent_.clear();
-      sonore::RecentlyOpenedFilesList::clearRecentFilesNatively();
+      gsdf::RecentlyOpenedFilesList::clearRecentFilesNatively();
       saveRecent();
-    } else if (id == kQuit) sonore::Application::quit();
+    } else if (id == kQuit) gsdf::Application::quit();
     else if (id == kPlayPause) togglePlay();
     else if (id == kStop) stop();
     else if (id == kRewind) engine_.transport().setPosition(0.0);
     else if (id == kLoop) setLooping(!engine_.isLooping());
     else if (id == kAbout)
-      gfx::NativeMessageBox::showMessageBoxAsync(gfx::MessageBoxIconType::InfoIcon, "Sonore Player",
-                                                 "A small audio player, built on the Sonore SDK.", this);
+      gfx::NativeMessageBox::showMessageBoxAsync(gfx::MessageBoxIconType::InfoIcon, "GSDF Player",
+                                                 "A small audio player, built on the GSDF SDK.", this);
   }
 
   // For --verify, which looks at what a user would see.
   gfx::Slider& positionSlider() { return position_; }
   gfx::WaveformView& waveform() { return waveform_; }
-  const sonore::RecentlyOpenedFilesList& recentFiles() const { return recent_; }
+  const gsdf::RecentlyOpenedFilesList& recentFiles() const { return recent_; }
 
 private:
   void browse() {
     const std::string folder = settings_ ? settings_->getValue("lastFolder") : std::string();
-    const std::vector<sonore::FileFilter> filters = {
+    const std::vector<gsdf::FileFilter> filters = {
         {"Audio files", "*.wav;*.aiff;*.aif;*.flac;*.mp3;*.ogg;*.m4a;*.aac;*.wma"}, {"All files", "*.*"}};
     void* window = nullptr;
     if (gfx::TopLevelWindow* top = gfx::TopLevelWindow::findTopLevelWindowFor(this))
       window = top->getWindowHandle();
-    const std::string chosen = sonore::FileDialog::openFile("Open audio file", filters, folder, window);
+    const std::string chosen = gsdf::FileDialog::openFile("Open audio file", filters, folder, window);
     if (!chosen.empty()) openFile(chosen);
   }
 
   void togglePlay() {
     if (!engine_.file()) return browse();
-    sonore::AudioTransportSource& t = engine_.transport();
+    gsdf::AudioTransportSource& t = engine_.transport();
     if (t.isPlaying()) t.stop();
     else {
       // From the top once the end was reached, as every player does.
@@ -416,19 +416,19 @@ private:
 
   void showFile() {
     const OpenFile* f = engine_.file();
-    fileLabel_.setText(f ? sonore::fileName(f->path) : std::string("No file -- File > Open..."));
+    fileLabel_.setText(f ? gsdf::fileName(f->path) : std::string("No file -- File > Open..."));
     waveform_.setThumbnail(f ? &f->thumbnail : nullptr);
     play_.setLabel(engine_.transport().isPlaying() ? "Pause" : "Play");
   }
 
   /** The transport started, stopped or reached the end: on the UI tick. */
-  void changeListenerCallback(sonore::ChangeBroadcaster*) override {
+  void changeListenerCallback(gsdf::ChangeBroadcaster*) override {
     play_.setLabel(engine_.transport().isPlaying() ? "Pause" : "Play");
   }
 
   Engine& engine_;
-  sonore::PropertiesFile* settings_;
-  sonore::RecentlyOpenedFilesList recent_;
+  gsdf::PropertiesFile* settings_;
+  gsdf::RecentlyOpenedFilesList recent_;
   gfx::Button open_{"Open..."}, play_{"Play"}, stop_{"Stop"}, loop_{"Loop"};
   gfx::Label fileLabel_, timeLabel_, volumeLabel_;
   gfx::WaveformView waveform_;
@@ -440,7 +440,7 @@ private:
 class MainWindow : public gfx::DocumentWindow {
 public:
   MainWindow(PlayerView& view, bool onDesktop)
-      : DocumentWindow("Sonore Player", scheme().getUIColour(Scheme::windowBackground), allButtons, onDesktop),
+      : DocumentWindow("GSDF Player", scheme().getUIColour(Scheme::windowBackground), allButtons, onDesktop),
         view_(view) {
     setLookAndFeel(&look_);
     if (auto face = gfx::systemTypeface()) setFont(gfx::Font(face, 14.0f));
@@ -454,7 +454,7 @@ public:
     clearContentComponent();
   }
 
-  void closeButtonPressed() override { sonore::Application::quit(); }
+  void closeButtonPressed() override { gsdf::Application::quit(); }
   void windowTick(double elapsedMs) override { view_.tick(elapsedMs); }
 
 private:
@@ -475,9 +475,9 @@ void check(bool ok, const char* what) {
 
 std::string tempFolder() {
 #if defined(_WIN32)
-  std::string t = sonore::pathio::environment("TEMP");
+  std::string t = gsdf::pathio::environment("TEMP");
 #else
-  std::string t = sonore::pathio::environment("TMPDIR");
+  std::string t = gsdf::pathio::environment("TMPDIR");
   if (t.empty()) t = "/tmp";
 #endif
   return t;
@@ -495,7 +495,7 @@ void pullBlocks(NullDevice& device, int blocks, std::vector<float>& out) {
 
 /** The largest difference between what came out and `gain` times the file,
  *  output frame i being file frame (first + i) wrapped by `wrap` if > 0. */
-float worstAgainstFile(const std::vector<float>& out, const sonore::WavData& file, size_t skip, size_t first,
+float worstAgainstFile(const std::vector<float>& out, const gsdf::WavData& file, size_t skip, size_t first,
                        float gain, size_t wrap = 0) {
   const size_t channels = file.numChannels;
   float worst = 0.0f;
@@ -513,9 +513,9 @@ float worstAgainstFile(const std::vector<float>& out, const sonore::WavData& fil
 
 int verify(const std::string& path, const std::string& snapshot) {
   std::printf("player --verify %s\n", path.c_str());
-  sonore::enableSystemAudioFormats();
-  sonore::WavData file;
-  check(sonore::readAudioFile(path.c_str(), &file) && file.numFrames() > (size_t) kBlock * 8,
+  gsdf::enableSystemAudioFormats();
+  gsdf::WavData file;
+  check(gsdf::readAudioFile(path.c_str(), &file) && file.numFrames() > (size_t) kBlock * 8,
         "the file decodes, and is long enough to play");
   if (g_failures) return 1;
   const double seconds = (double) file.numFrames() / file.sampleRate;
@@ -529,7 +529,7 @@ int verify(const std::string& path, const std::string& snapshot) {
     std::string error;
     check(engine.start(device, error), "the engine starts on the null device");
     check(engine.open(path, error), "and opens the file");
-    sonore::AudioTransportSource& t = engine.transport();
+    gsdf::AudioTransportSource& t = engine.transport();
     std::snprintf(msg, sizeof(msg), "the transport reports the file's length (%.3f s)", t.getLengthInSeconds());
     check(std::fabs(t.getLengthInSeconds() - seconds) < 1e-6, msg);
 
@@ -543,8 +543,8 @@ int verify(const std::string& path, const std::string& snapshot) {
     pullBlocks(device, 6, out);
     // The first kFadeSamples are the fade-in that keeps a start from clicking.
     std::snprintf(msg, sizeof(msg), "playing, it is the file sample for sample after the fade-in (worst %.2g)",
-                  worstAgainstFile(out, file, sonore::AudioTransportSource::kFadeSamples, 0, 1.0f));
-    check(worstAgainstFile(out, file, sonore::AudioTransportSource::kFadeSamples, 0, 1.0f) < 1e-6f, msg);
+                  worstAgainstFile(out, file, gsdf::AudioTransportSource::kFadeSamples, 0, 1.0f));
+    check(worstAgainstFile(out, file, gsdf::AudioTransportSource::kFadeSamples, 0, 1.0f) < 1e-6f, msg);
 
     engine.player().setGain(0.5f);
     pullBlocks(device, 2, out);
@@ -561,7 +561,7 @@ int verify(const std::string& path, const std::string& snapshot) {
     t.setPosition((double) from / file.sampleRate);
     t.start();
     pullBlocks(device, 3, out);
-    check(worstAgainstFile(out, file, sonore::AudioTransportSource::kFadeSamples, from, 1.0f) < 1e-6f,
+    check(worstAgainstFile(out, file, gsdf::AudioTransportSource::kFadeSamples, from, 1.0f) < 1e-6f,
           "a seek moves playback to the exact frame");
 
     // Looping: past the end, the start again, seamlessly.
@@ -572,7 +572,7 @@ int verify(const std::string& path, const std::string& snapshot) {
     t.setPosition((double) nearEnd / file.sampleRate);
     t.start();
     pullBlocks(device, 6, out);
-    check(worstAgainstFile(out, file, sonore::AudioTransportSource::kFadeSamples, nearEnd, 1.0f,
+    check(worstAgainstFile(out, file, gsdf::AudioTransportSource::kFadeSamples, nearEnd, 1.0f,
                            file.numFrames()) < 1e-6f,
           "looping wraps from the last frame to the first without a gap");
 
@@ -580,7 +580,7 @@ int verify(const std::string& path, const std::string& snapshot) {
     engine.setLooping(false);
     t.setPosition((double) (file.numFrames() - (size_t) kBlock) / file.sampleRate);
     bool told = false;
-    sonore::LambdaChangeListener listener([&told]() { told = true; });
+    gsdf::LambdaChangeListener listener([&told]() { told = true; });
     t.dispatchPendingChanges(); // the start and stop above were heard; only the end is news
     t.addChangeListener(&listener);
     pullBlocks(device, 4, out);
@@ -590,23 +590,23 @@ int verify(const std::string& path, const std::string& snapshot) {
           "the end of the file stops the transport, and a listener hears it");
 
     // The waveform, and its cache.
-    const sonore::AudioThumbnail& thumb = engine.file()->thumbnail;
+    const gsdf::AudioThumbnail& thumb = engine.file()->thumbnail;
     float peak = 0.0f;
     for (float v : file.samples) peak = (std::max)(peak, std::fabs(v));
     check(thumb.numBuckets() > 0 && std::fabs(thumb.peak() - peak) < 1e-6f,
           "the thumbnail's peak is the file's peak");
-    sonore::AudioThumbnail cached;
-    check(engine.thumbnails().loadThumb(cached, sonore::AudioThumbnailCache::hashFile(path.c_str())) &&
+    gsdf::AudioThumbnail cached;
+    check(engine.thumbnails().loadThumb(cached, gsdf::AudioThumbnailCache::hashFile(path.c_str())) &&
               cached == thumb,
           "and the cache hands the same one back for the same file");
 
     // ── The window's content, drawn without a window ──
-    std::string settingsPath = sonore::joinPath(tempFolder(), "sonore-player-verify.settings");
-    sonore::pathio::remove(settingsPath.c_str());
-    sonore::PropertiesFile::Options options;
-    options.applicationName = "SonorePlayerVerify";
+    std::string settingsPath = gsdf::joinPath(tempFolder(), "gsdf-player-verify.settings");
+    gsdf::pathio::remove(settingsPath.c_str());
+    gsdf::PropertiesFile::Options options;
+    options.applicationName = "GsdfPlayerVerify";
     options.millisecondsBeforeSaving = 0; // save on every change, for the reload below
-    sonore::PropertiesFile settings(settingsPath, options);
+    gsdf::PropertiesFile settings(settingsPath, options);
     {
       PlayerView view(engine, &settings);
       check(view.openFile(path, false), "the view opens the file through the engine");
@@ -637,7 +637,7 @@ int verify(const std::string& path, const std::string& snapshot) {
       check(lit > 2000, msg);
       if (!snapshot.empty()) {
         // A BMP, because it is twenty lines and needs no encoder.
-        FILE* f = sonore::pathio::open(snapshot.c_str(), "wb");
+        FILE* f = gsdf::pathio::open(snapshot.c_str(), "wb");
         if (f) {
           const int w = picture.width(), h = picture.height();
           unsigned char header[54] = {'B', 'M'};
@@ -666,12 +666,12 @@ int verify(const std::string& path, const std::string& snapshot) {
     // Remembered: a new run reads back what this one left.
     settings.setValue("volume", 0.42);
     settings.saveIfNeeded();
-    sonore::PropertiesFile reread(settingsPath, options);
+    gsdf::PropertiesFile reread(settingsPath, options);
     check(std::fabs(reread.getDoubleValue("volume", 0.0) - 0.42) < 1e-9 &&
-              reread.getValue("lastFolder") == sonore::parentPath(path) &&
+              reread.getValue("lastFolder") == gsdf::parentPath(path) &&
               reread.getValue("recentFiles") == path,
           "the volume, the last folder and the recent files survive a restart");
-    sonore::pathio::remove(settingsPath.c_str());
+    gsdf::pathio::remove(settingsPath.c_str());
   }
 
   // ── Played at another rate: the transport resamples ──
@@ -715,14 +715,14 @@ int verify(const std::string& path, const std::string& snapshot) {
  *  else, because a verifying run must neither open a window nor hand its
  *  command line to a player that is already open. */
 inline bool verifying() {
-  for (const std::string& a : sonore::Application::getCommandLineParameterArray())
+  for (const std::string& a : gsdf::Application::getCommandLineParameterArray())
     if (a == "--verify") return true;
   return false;
 }
 
-class PlayerApp : public sonore::Application {
+class PlayerApp : public gsdf::Application {
 public:
-  const std::string getApplicationName() override { return "Sonore Player"; }
+  const std::string getApplicationName() override { return "GSDF Player"; }
   const std::string getApplicationVersion() override { return "1.0.0"; }
   bool moreThanOneInstanceAllowed() override { return verifying(); }
 
@@ -741,10 +741,10 @@ public:
 
     // Opt in to the OS's decoders: an application decides that, a plugin
     // that must open identically everywhere would not.
-    sonore::enableSystemAudioFormats();
-    sonore::PropertiesFile::Options options;
-    options.applicationName = "SonorePlayer";
-    options.folderName = "Sonorie";
+    gsdf::enableSystemAudioFormats();
+    gsdf::PropertiesFile::Options options;
+    options.applicationName = "GsdfPlayer";
+    options.folderName = "GSDF";
     properties_.setStorageParameters(options);
 
     view_.reset(new PlayerView(engine_, properties_.getUserSettings()));
@@ -780,7 +780,7 @@ public:
 private:
   // Declared in the order they must die in reverse: the device stops before
   // the engine it pulls from goes, the window before the view it shows.
-  sonore::ApplicationProperties properties_;
+  gsdf::ApplicationProperties properties_;
   Engine engine_;
   OutputDevice device_;
   std::unique_ptr<PlayerView> view_;
@@ -789,4 +789,4 @@ private:
 
 } // namespace player
 
-SONORE_START_APPLICATION(player::PlayerApp)
+GSDF_START_APPLICATION(player::PlayerApp)

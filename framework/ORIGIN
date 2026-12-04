@@ -1,0 +1,7 @@
+GSDF SDK — derived from the Sonore SDK by Sonorie (Apache-2.0)
+upstream: https://github.com/SonorieAI/sonore-sdk.git
+commit: 530e3662ef20753c968418b3aec98156ecae3549
+taken: 2026-12-03
+Owned outright since 2026-12-04: no automatic syncing. A Sonorie change is brought over by
+hand as a reviewed change and named in sdk/CHANGELOG.md. The SDK's version is in
+sdk/include/gsdf/version.h.
