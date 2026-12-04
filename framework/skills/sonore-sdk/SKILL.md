@@ -20,7 +20,7 @@ is a checkout: the folder with `llms.txt` at its root, the headers in
 `sdk/include/sonore/` and the MCP server in `scripts/mcp-server.mjs`. Through
 `find_package(SonoreSDK)` it is an install, which has the headers (in
 `<prefix>/include/sonore/`) and the CMake helpers but neither of the others;
-for those, clone https://github.com/SonorieAI/sonore-sdk.
+for those, use GSDF's pinned copy of the SDK (the folder above `gsdf kit path`).
 
 ## Workflow
 

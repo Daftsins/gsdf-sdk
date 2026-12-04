@@ -22,7 +22,8 @@ for p in "$KIT"/patches/*.patch; do
   git -C "$DST.new" apply --whitespace=nowarn "$p" || { echo "patch no longer applies: $(basename "$p") — rework it against $SHA"; exit 1; }
   echo "applied $(basename "$p")"
 done
+python3 "$KIT/localize-links.py" "$DST.new" "$SHA"      # help points at the pinned copy, never the live repo
 PATCHES=""; for p in "$KIT"/patches/*.patch; do [ -e "$p" ] && PATCHES="$PATCHES $(basename "$p")"; done
-printf 'upstream: %s\ncommit: %s\nsynced: %s\npatches:%s\n' "$UP" "$SHA" "$(date -u +%Y-%m-%d)" "$PATCHES" > "$DST.new/UPSTREAM"
+printf 'upstream: %s\ncommit: %s\nsynced: %s\npatches:%s\nlinks: localized to this copy (localize-links.py)\n' "$UP" "$SHA" "$(date -u +%Y-%m-%d)" "$PATCHES" > "$DST.new/UPSTREAM"
 rm -rf "$DST"; mv "$DST.new" "$DST"
 echo "kit framework = upstream $SHA. Now: bash tests/test_kit.sh, then commit."
