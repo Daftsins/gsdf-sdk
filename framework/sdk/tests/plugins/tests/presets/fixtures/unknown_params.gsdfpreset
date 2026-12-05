@@ -1,0 +1,11 @@
+{
+  "gsdfPreset": 1,
+  "oldestReader": 1,
+  "name": "Unknown Params",
+  "plugin": "com.daftsins.gsdfcoretest",
+  "futureThing": 1,
+  "params": {
+    "gain": 3,
+    "tone": 3
+  }
+}

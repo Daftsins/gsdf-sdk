@@ -1505,6 +1505,9 @@ private:
 
 namespace ipcdetail {
 
+/** The first line of every advertisement; its length is taken from here, not counted. */
+inline constexpr const char* kAdvertisementHeader = "GSDF-NSD 1\n";
+
 /** An advertisement as it travels:
  *
  *    GSDF-NSD 1
@@ -1525,7 +1528,7 @@ inline std::string encodeAdvertisement(const std::string& type, const std::strin
     if (s.size() > 256) s.resize(256);
     return s;
   };
-  return "GSDF-NSD 1\ntype=" + clean(type) + "\nid=" + clean(instanceID) + "\nport=" + std::to_string(port) +
+  return std::string(kAdvertisementHeader) + "type=" + clean(type) + "\nid=" + clean(instanceID) + "\nport=" + std::to_string(port) +
          "\nname=" + clean(description) + "\n";
 }
 
@@ -1537,12 +1540,13 @@ struct Advertisement {
 /** Untrusted bytes from the network to an advertisement. False for anything
  *  that is not exactly one: the header, the type, an id, a port in range. */
 inline bool parseAdvertisement(const uint8_t* data, size_t size, Advertisement& out) {
-  if (!data || size < 13 || size > 1400) return false;
+  const size_t headerSize = std::char_traits<char>::length(kAdvertisementHeader);
+  if (!data || size < headerSize || size > 1400) return false;
   const std::string text((const char*) data, size);
-  if (text.compare(0, 13, "GSDF-NSD 1\n") != 0) return false;
+  if (text.compare(0, headerSize, kAdvertisementHeader) != 0) return false;
   Advertisement a;
   bool haveType = false, haveId = false, havePort = false;
-  size_t start = 13;
+  size_t start = headerSize;
   while (start < text.size()) {
     size_t end = text.find('\n', start);
     if (end == std::string::npos) end = text.size();

@@ -28,6 +28,7 @@ Copy this into your answer and tick it off as you go:
 
 ```
 - [ ] Read the rules: gsdf-sdk:gsdf_rules, or "The shape of a plugin" below
+- [ ] Checked whether the SDK already does each piece, and used it ("Use what the SDK already does")
 - [ ] Looked up every SDK name before using it
 - [ ] Release build succeeds
 - [ ] ctest passes
@@ -36,6 +37,24 @@ Copy this into your answer and tick it off as you go:
 
 When a build, a test or a validator fails, fix what it names and run that step
 again before moving on.
+
+## Use what the SDK already does
+
+Before building any piece (a filter, a meter, a preset store, a guard, a
+file format), ask whether the SDK already has it. Search by concept, not by
+the name you expect:
+
+- `gsdf-sdk:gsdf_headers` with a `filter` of plain words (`meter`,
+  `preset`, `oversampling`) lists the headers whose name or purpose matches.
+- `gsdf-sdk:gsdf_search` with plain words finds classes, functions and
+  headers; try two or three wordings before deciding it is missing.
+- Without the server, search `llms-full.txt` and the headers the same way.
+
+Use what exists, wrapped if it must be, rather than writing it again. Build
+only what the SDK lacks. A missing piece any plugin could use belongs in the
+SDK, not in one project. Write down, per piece, what you used
+(`<gsdf/header.h>`, class or function) or what you searched for and found
+missing.
 
 ## Look a name up before you write it
 
@@ -52,10 +71,11 @@ method you have not seen in this SDK:
   a complete working plugin of a given kind, and `gsdf-sdk:gsdf_rules`
   the rules below.
 - **Without it**, read `llms-full.txt` at the SDK root for the classes and
-  structs: every one in every header (285 headers, 842
-  types), so a class that is not in it does not exist. Functions, methods and
-  aliases of anything but a listed class are not listed there; search the
-  headers for those before deciding one is missing.
+  structs: every one in every header (291 headers, 857
+  types), so a class that is not in it does not exist. Free functions that have
+  a comment are listed under their header; methods, uncommented functions and
+  aliases of anything but a listed class are not, so search the headers for
+  those before deciding one is missing.
 
 ## Start from a generated project
 
@@ -127,6 +147,8 @@ static const gsdf::PluginDescriptor kDesc = {
 - **Pick the process signature you need; the wrapper detects it at compile time.** `process(AudioBlock<float>&, const float* p)` is an effect. Add a third `gsdf::MidiBuffer&` and the plugin becomes an INSTRUMENT: note ports, no audio input bus. Add a second `AudioBlock<float>&` before `p` for a sidechain input. Take `gsdf::ProcessContext&` instead when you need aux outputs, MIDI output or per-note expression. Writing the signature is how you ask; there is no flag to set.
 - **Declare latency or the host cannot align you.** Anything that delays its signal (look-ahead limiter, convolver, oversampler) must define `int latencySamples() const`. A plugin that delays and reports zero silently smears every parallel path it sits in. It is detected the same way as the process signature.
 - **prepare() is where you learn the sample rate, and the only place to allocate.** `process()` runs on the audio thread: no allocation, no locks, no file or network access, no `new`, no `std::string`. Size every buffer in `prepare()`. The rate is not fixed: a plugin that assumes 44100 or 48000 is a plugin that breaks at 96k.
+- **A finite block can be muted at a level you name.** The output guard turns a block with NaN or infinity into silence on its own. A DSP that also defines `float outputLimit() const` has a finite block muted when a sample passes that limit (counted in `limitTrips`, tested by `samplesWithin`); with no hook, nothing changes.
+- **Ask for readable presets and your own folder with one static function.** `static gsdf::PresetOptions presetOptions(const char* vendor, const char* plugin)` (static, because a host's preset discovery runs with no instance). Set `userFolder` to replace the default preset folder (empty keeps it) and `readable = true` to write presets as JSON text by parameter id instead of the binary container. A missing id takes its default, an unknown id is ignored and an out-of-range value is clamped; binary presets are still read. Subfolders of the preset folder show as groups in the store and the preset bar. Without the function a plugin behaves as it always did.
 - **Rebuild filter coefficients only when a control moved.** Recomputing a biquad or a ladder every block costs more than the filter does. Keep the last value and compare, as the examples do.
 - **Big objects are members, never locals.** `FdnReverb<>` is about 1.1 MB, `StereoDelay<>` about 1.5 MB, `Convolver<256,32>` about 140 KB. Emscripten's default stack is 64 KB, so one of these as a local variable crashes the browser build while the native one looks fine.
 - **Parameters are plain values, in the order of the table.** `p[0]` is the first row of `kParamTable`. Not normalised: if the row says -24 to 12 dB, `p[0]` is decibels. The wrappers convert to and from each format's own convention.

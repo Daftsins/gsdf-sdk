@@ -704,4 +704,310 @@ private:
   }
 };
 
+// ---- Commented JSON -------------------------------------------------------
+// JSON plus `//` and `/* */` comments, with the line of every value and a plain-words error that
+// names its line, for hand-written text files (patches, configs). JsonValue::parse stays strict:
+// it takes no comments and its position is private, so it cannot say which line is wrong. This
+// reader builds the same JsonValue tree and parses numbers through numtext::parse, so number syntax
+// and locale handling match the rest of the SDK. Host-side only (it allocates): never on the audio thread.
+
+struct CommentedJson {
+  bool ok = false;
+  int errorLine = 0;  ///< 1-based; 0 when ok
+  std::string error;  ///< "line N: <plain words>"; empty when ok
+  JsonValue root;
+  /// JSON-pointer path ("/modules/drive/type", "/wires/3", with ~0 and ~1 escapes) -> the line its value starts on.
+  std::map<std::string, int> lineOf;
+};
+
+namespace commented_json_detail {
+
+class CommentedJsonReader {
+public:
+  CommentedJsonReader(const std::string& text, CommentedJson& out) : t_(text), out_(out) {}
+
+  void run() {
+    JsonValue v = value("", 0);
+    if (failed_) return;
+    skip();
+    if (failed_) return;
+    if (at_ < t_.size()) {
+      fail(line_, "there is more text after the end; the text holds one value");
+      return;
+    }
+    out_.root = std::move(v);
+    out_.ok = true;
+  }
+
+private:
+  const std::string& t_;
+  CommentedJson& out_;
+  size_t at_ = 0;
+  int line_ = 1;
+  bool failed_ = false;
+
+  void fail(int line, const std::string& words) {
+    if (failed_) return;
+    failed_ = true;
+    out_.errorLine = line;
+    out_.error = "line " + std::to_string(line) + ": " + words;
+  }
+
+  bool atEnd() const { return at_ >= t_.size(); }
+
+  void advance() {
+    if (t_[at_] == '\n') ++line_;
+    ++at_;
+  }
+
+  // Whitespace and comments, wherever whitespace may be.
+  void skip() {
+    while (!atEnd() && !failed_) {
+      const char c = t_[at_];
+      if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+        advance();
+      } else if (c == '/' && at_ + 1 < t_.size() && t_[at_ + 1] == '/') {
+        while (!atEnd() && t_[at_] != '\n') ++at_;
+      } else if (c == '/' && at_ + 1 < t_.size() && t_[at_ + 1] == '*') {
+        const int start = line_;
+        at_ += 2;
+        bool closed = false;
+        while (!atEnd()) {
+          if (t_[at_] == '*' && at_ + 1 < t_.size() && t_[at_ + 1] == '/') {
+            at_ += 2;
+            closed = true;
+            break;
+          }
+          advance();
+        }
+        if (!closed) fail(start, "this /* comment is never closed; end it with */");
+      } else {
+        break;
+      }
+    }
+  }
+
+  static std::string escapePointer(const std::string& key) {
+    std::string r;
+    for (char c : key) {
+      if (c == '~') r += "~0";
+      else if (c == '/') r += "~1";
+      else r += c;
+    }
+    return r;
+  }
+
+  JsonValue value(const std::string& path, int depth) {
+    skip();
+    if (failed_) return {};
+    if (atEnd()) {
+      fail(line_, "the file ends where a value was expected");
+      return {};
+    }
+    out_.lineOf[path] = line_;
+    if (depth > JsonValue::kMaxDepth) {
+      fail(line_, "these brackets are nested more than " +
+                      std::to_string(JsonValue::kMaxDepth) + " deep; flatten the text");
+      return {};
+    }
+    const char c = t_[at_];
+    if (c == '{') return object(path, depth);
+    if (c == '[') return array(path, depth);
+    if (c == '"') return JsonValue(string());
+    if (t_.compare(at_, 4, "true") == 0) { at_ += 4; return JsonValue(true); }
+    if (t_.compare(at_, 5, "false") == 0) { at_ += 5; return JsonValue(false); }
+    if (t_.compare(at_, 4, "null") == 0) { at_ += 4; return JsonValue(); }
+    return number();
+  }
+
+  JsonValue number() {
+    const size_t from = at_;
+    const int line = line_;
+    // Same scan as the SDK's JsonValue parser, so the same spellings are numbers.
+    if (at_ < t_.size() && (t_[at_] == '-' || t_[at_] == '+')) ++at_;
+    while (at_ < t_.size() && ((t_[at_] >= '0' && t_[at_] <= '9') || t_[at_] == '.' ||
+                               t_[at_] == 'e' || t_[at_] == 'E' || t_[at_] == '+' || t_[at_] == '-'))
+      ++at_;
+    if (at_ == from) {
+      fail(line, std::string("expected a value here (a number, text in quotes, true, false, [ or {), found \"") +
+                     t_[from] + "\"");
+      return {};
+    }
+    double v = 0.0;
+    if (numtext::parse(t_.data() + from, at_ - from, &v) != at_ - from || !std::isfinite(v)) {
+      fail(line, "\"" + t_.substr(from, at_ - from) +
+                     "\" is not a number this text can use (it must be a plain, finite number)");
+      return {};
+    }
+    return JsonValue(v);
+  }
+
+  static void appendUtf8(std::string& out, unsigned code) {
+    if (code < 0x80) out += (char)code;
+    else if (code < 0x800) { out += (char)(0xc0 | (code >> 6)); out += (char)(0x80 | (code & 0x3f)); }
+    else if (code < 0x10000) {
+      out += (char)(0xe0 | (code >> 12));
+      out += (char)(0x80 | ((code >> 6) & 0x3f));
+      out += (char)(0x80 | (code & 0x3f));
+    } else {
+      out += (char)(0xf0 | (code >> 18));
+      out += (char)(0x80 | ((code >> 12) & 0x3f));
+      out += (char)(0x80 | ((code >> 6) & 0x3f));
+      out += (char)(0x80 | (code & 0x3f));
+    }
+  }
+
+  bool hex4(size_t pos, unsigned* code) const {
+    if (pos + 4 > t_.size()) return false;
+    unsigned v = 0;
+    for (size_t i = pos; i < pos + 4; ++i) {
+      const char c = t_[i];
+      unsigned d;
+      if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
+      else if (c >= 'a' && c <= 'f') d = (unsigned)(c - 'a' + 10);
+      else if (c >= 'A' && c <= 'F') d = (unsigned)(c - 'A' + 10);
+      else return false;
+      v = v * 16 + d;
+    }
+    *code = v;
+    return true;
+  }
+
+  std::string string() {
+    const int start = line_;
+    std::string out;
+    ++at_;  // opening quote
+    while (!atEnd()) {
+      const char c = t_[at_];
+      if (c == '"') { ++at_; return out; }
+      if (c == '\n') break;  // a string stays on its line
+      if (c != '\\') { out += c; ++at_; continue; }
+      ++at_;
+      if (atEnd()) break;
+      const char e = t_[at_++];
+      switch (e) {
+        case '"': out += '"'; break;
+        case '\\': out += '\\'; break;
+        case '/': out += '/'; break;
+        case 'b': out += '\b'; break;
+        case 'f': out += '\f'; break;
+        case 'n': out += '\n'; break;
+        case 'r': out += '\r'; break;
+        case 't': out += '\t'; break;
+        case 'u': {
+          unsigned code = 0;
+          if (!hex4(at_, &code)) { fail(line_, "a \\u in this text is not followed by four hex digits"); return out; }
+          at_ += 4;
+          unsigned low = 0;
+          if (code >= 0xd800 && code <= 0xdbff && at_ + 6 <= t_.size() && t_[at_] == '\\' &&
+              t_[at_ + 1] == 'u' && hex4(at_ + 2, &low) && low >= 0xdc00 && low <= 0xdfff) {
+            code = 0x10000u + ((code - 0xd800u) << 10) + (low - 0xdc00u);
+            at_ += 6;
+          } else if (code >= 0xd800 && code <= 0xdfff) {
+            code = 0xFFFD;  // half a surrogate pair: the replacement character, as the SDK does
+          }
+          appendUtf8(out, code);
+          break;
+        }
+        default:
+          fail(line_, std::string("a backslash in this text is followed by \"") + e +
+                          "\", which is not a known escape (use \\\" \\\\ \\n \\t or \\uXXXX)");
+          return out;
+      }
+    }
+    fail(start, "this text in quotes is never closed; put the closing \" on the same line");
+    return out;
+  }
+
+  JsonValue object(const std::string& path, int depth) {
+    JsonValue out = JsonValue::object();
+    ++at_;  // {
+    skip();
+    if (failed_) return {};
+    if (!atEnd() && t_[at_] == '}') { ++at_; return out; }
+    for (;;) {
+      skip();
+      if (failed_) return {};
+      if (atEnd() || t_[at_] != '"') {
+        fail(line_, "expected a name in quotes here (every entry in { } is \"name\": value)");
+        return {};
+      }
+      const int keyLine = line_;
+      const std::string key = string();
+      if (failed_) return {};
+      if (out.has(key)) {
+        fail(keyLine, "duplicate key \"" + key + "\"; a name may appear only once in one { }, "
+                          "so remove or rename one of them");
+        return {};
+      }
+      skip();
+      if (failed_) return {};
+      if (atEnd() || t_[at_] != ':') {
+        fail(line_, "expected a : after \"" + key + "\"");
+        return {};
+      }
+      ++at_;
+      JsonValue v = value(path + "/" + escapePointer(key), depth + 1);
+      if (failed_) return {};
+      out.set(key, std::move(v));
+      skip();
+      if (failed_) return {};
+      if (atEnd()) { fail(line_, "the file ends inside a { } that is never closed"); return {}; }
+      if (t_[at_] == ',') {
+        ++at_;
+        skip();
+        if (failed_) return {};
+        if (!atEnd() && t_[at_] == '}') {
+          fail(line_, "there is a comma before the closing }; remove the last comma");
+          return {};
+        }
+        continue;
+      }
+      if (t_[at_] == '}') { ++at_; return out; }
+      fail(line_, "expected a , or } here; entries in { } are separated by commas");
+      return {};
+    }
+  }
+
+  JsonValue array(const std::string& path, int depth) {
+    JsonValue out = JsonValue::array();
+    ++at_;  // [
+    skip();
+    if (failed_) return {};
+    if (!atEnd() && t_[at_] == ']') { ++at_; return out; }
+    for (size_t index = 0;; ++index) {
+      JsonValue v = value(path + "/" + std::to_string(index), depth + 1);
+      if (failed_) return {};
+      out.append(std::move(v));
+      skip();
+      if (failed_) return {};
+      if (atEnd()) { fail(line_, "the file ends inside a [ ] that is never closed"); return {}; }
+      if (t_[at_] == ',') {
+        ++at_;
+        skip();
+        if (failed_) return {};
+        if (!atEnd() && t_[at_] == ']') {
+          fail(line_, "there is a comma before the closing ]; remove the last comma");
+          return {};
+        }
+        continue;
+      }
+      if (t_[at_] == ']') { ++at_; return out; }
+      fail(line_, "expected a , or ] here; items in [ ] are separated by commas");
+      return {};
+    }
+  }
+};
+
+}  // namespace commented_json_detail
+
+/** Parse JSON with comments. Lines are 1-based and a CRLF counts as one line. Duplicate keys,
+ *  trailing commas, non-finite numbers and nesting past JsonValue::kMaxDepth are refused with the
+ *  line they are on. */
+inline CommentedJson parseCommentedJson(const std::string& text) {
+  CommentedJson out;
+  commented_json_detail::CommentedJsonReader(text, out).run();
+  return out;
+}
+
 } // namespace gsdf

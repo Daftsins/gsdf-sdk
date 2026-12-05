@@ -387,6 +387,13 @@ public:
 
   // ── The menu ────────────────────────────────────────────────────────────
 
+  /** A group path as a header reads: "Drums/Kicks" is "Drums / Kicks". */
+  static std::string groupHeading(const std::string& group) {
+    std::string out;
+    for (char c : group) out += c == '/' ? std::string(" / ") : std::string(1, c);
+    return out;
+  }
+
   /** Every item, built now: what is enabled and ticked is decided by the
    *  state at the moment somebody looks. */
   PopupMenu buildMenu() const {
@@ -409,8 +416,21 @@ public:
     menu.addSectionHeader("User");
     const int factory = manager_->numFactory();
     if (manager_->numUser() == 0) menu.addItem(kUserBase - 1, "(none saved yet)", false);
-    for (int u = 0; u < manager_->numUser() && u < 100000; ++u)
-      menu.addItem(kUserBase + u, manager_->itemAt(factory + u).name, true, current == factory + u);
+    // The folder's own presets first, then each subfolder under a header that
+    // reads its path ("Drums / Kicks"). The store sorts by group, so a group's
+    // presets are together; the id stays the entry's index, so load, rename,
+    // delete and duplicate act on the right file whatever is drawn above it.
+    const auto& entries = manager_->store().entries();
+    std::string lastGroup;
+    for (int u = 0; u < manager_->numUser() && u < 100000; ++u) {
+      const PresetManager::Item item = manager_->itemAt(factory + u);
+      const std::string& group = item.userIndex >= 0 && (size_t) item.userIndex < entries.size()
+                                     ? entries[(size_t) item.userIndex].group
+                                     : lastGroup;
+      if (group != lastGroup && !group.empty()) menu.addSectionHeader(groupHeading(group));
+      lastGroup = group;
+      menu.addItem(kUserBase + u, item.name, true, current == factory + u);
+    }
     menu.addSeparator();
     menu.addItem(kImport, "Import...");
     menu.addItem(kExport, "Export...");

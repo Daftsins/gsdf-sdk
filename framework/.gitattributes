@@ -1,0 +1,20 @@
+* text=auto eol=lf
+*.png binary
+*.flac binary
+*.wav binary
+*.aiff binary
+*.mp3 binary
+*.ogg binary
+*.exe binary
+*.ttf binary
+*.bmp binary
+*.zip binary
+*.bin binary
+*.hdr binary
+*.exr binary
+*.glb binary
+*.ktx2 binary
+*.webp binary
+*.jpg binary
+*.woff2 binary
+*.wasm binary

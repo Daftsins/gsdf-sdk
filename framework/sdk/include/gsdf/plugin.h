@@ -761,6 +761,38 @@ inline const char* descriptorProblem(const PluginDescriptor& d, int* badParam = 
   return nullptr;
 }
 
+/** Whether a parameter table still honours a lock of shipped rows, or null; otherwise one of
+ *  "removed", "reordered", "re-ranged", "changed curve (skew)", "changed step count",
+ *  "changed default", "changed automatable". `locked` is the table as released, `params` the table
+ *  now. `badRow` is the index in `locked` of the row in question, -1 when none.
+ *
+ *  Shipped parameters are positional, so once released a row may not be removed, reordered,
+ *  re-ranged, re-curved, re-stepped, given a new default or made (non-)automatable; rows are only
+ *  ever appended (rows past the lock's end are allowed). Every field checked gives a saved value or
+ *  an automation lane its meaning: VST3 and AU store automation normalised (0..1 through the skew
+ *  curve and the steps), so changing the curve or the step count moves every saved lane, and the
+ *  default is what a session gets for a row it never saved. Ids compare with strcmp, floats with !=. */
+inline const char* paramLockProblem(const ParamInfo* locked, int numLocked, const ParamInfo* params, int numParams,
+                                    int* badRow = nullptr) {
+  if (badRow) *badRow = -1;
+  for (int i = 0; i < numLocked; ++i) {
+    if (badRow) *badRow = i;
+    if (i < numParams && std::strcmp(params[i].id, locked[i].id) == 0) {
+      if (params[i].minValue != locked[i].minValue || params[i].maxValue != locked[i].maxValue) return "re-ranged";
+      if (params[i].skew != locked[i].skew) return "changed curve (skew)";
+      if (params[i].stepCount != locked[i].stepCount) return "changed step count";
+      if (params[i].defaultValue != locked[i].defaultValue) return "changed default";
+      if (params[i].automatable != locked[i].automatable) return "changed automatable";
+      continue;
+    }
+    for (int j = 0; j < numParams; ++j)
+      if (std::strcmp(params[j].id, locked[i].id) == 0) return "reordered";
+    return "removed";
+  }
+  if (badRow) *badRow = -1;
+  return nullptr;
+}
+
 /** Render a value the way a host should display it ("2.30 kHz", "-6.0 dB").
  *  Writes at most `capacity` bytes including the terminator. ASCII only:
  *  sellers build with stock MSVC, which mangles UTF-8 literals without /utf-8. */

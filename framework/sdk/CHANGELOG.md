@@ -3,6 +3,188 @@
 The GSDF SDK's own versions. What came before 2.0.0 is the Sonore SDK's history,
 kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 
+## 2.3.0 — 2026-12-05
+
+New features, nothing removed. The DSP the GSDF test plugins play is now part of the SDK, each piece moved
+bit-identical from the test plugins' former module and proven by the reference recordings kept in
+`tests/plugins/` (every sample within the recorded tolerance at three rates, three levels and three block sizes).
+
+- `gsdf::SidechainDucker` (`<gsdf/ducker.h>`): a sidechain ducker as a class, the louder its key the further
+  its signal is pushed down; moved from the test plugins' former module, bit-identical (reference recordings below).
+- `gsdf::OversampledTanhSaturator` (`<gsdf/tanh_saturator.h>`): tanh drive between oversamplers, 2x live and 8x
+  offline at one fixed latency of 28 samples; moved from the test plugins' former module, bit-identical
+  (reference recordings below).
+- `gsdf::SawLadderSynth` (`<gsdf/instruments.h>`): a polyphonic saw synth with a ladder filter and an envelope
+  per voice, up to 16 voices; moved from the test plugins' former module, bit-identical (reference recordings below).
+- `gsdf::PolySampler` (`<gsdf/instruments.h>`): a polyphonic sampler with a built-in tone that loads a file
+  without touching the audio thread; moved from the test plugins' former module, bit-identical (reference
+  recordings below).
+- `gsdf::GainT::setFaderDecibels` (`<gsdf/shaping.h>`): a fader whose bottom is true silence, so at the
+  floor the gain is 0 and not 0.001; above the floor it equals `setGainDecibels`; moved from the test plugins'
+  former module, bit-identical (reference recordings below).
+- `gsdf::musicPresetFolder` (`<gsdf/user_presets.h>`): `<Music>/<Vendor>/<Plugin>/Presets`, the folder a musician looks in
+  (`$GSDF_PRESET_ROOT`, else `$HOME/Music`, else `%USERPROFILE%\Music`); empty with no home.
+- `gsdf::musicFolderPresets` (`<gsdf/user_presets.h>`): the one call a plugin's `presetOptions` hook returns to keep
+  its presets as readable text files in that folder.
+- `gsdf::LicenseSlot` (`<gsdf/license_slot.h>`): what a licence implementation provides: a background `check()` and an
+  optional real-time-safe audio hook. Optional header; a plugin that never includes it is unchanged.
+- `gsdf::FreeLicense` (`<gsdf/license_slot.h>`): the free default, always licensed, no I/O.
+- `gsdf::registerLicenseSlot` (`<gsdf/license_slot.h>`): a private implementation takes the slot by registering itself
+  from a static initialiser; the first registration wins.
+- `gsdf::licenseSlot` (`<gsdf/license_slot.h>`): the registered slot, else one process-wide `FreeLicense`.
+- `gsdf::LicenseCache` (`<gsdf/license_slot.h>`): the answer read once per process on a background thread; `status()` is one
+  acquire load and `applyAudioHook` allocates and locks nothing.
+
+## 2.2.1 — 2026-12-05
+
+The SDK is generated and checked against itself: the skill and llms files come from the headers, the lookup is held to the CHANGELOG, and the fork's tests, scripts and headers now agree with it.
+
+- `install.sh` no longer copies build output into the installed kit (`sdk/build*`, `sdk/tools`, `node_modules`, `.DS_Store`);
+  it copied the suite's full build.
+- The lookup (`scripts/mcp-server.mjs`) is checked against the CHANGELOG: `--check` takes every C++ name in
+  the bullets since 2.1.0 and fails when `gsdf_declaration` cannot find it (`GSDF_CHANGELOG` points the
+  check at another file, for seeing it fail on a planted name). Found by it, fixed in the lookup: it said
+  "Nothing public" for `UserPresetStore` (a `'{'` character literal in `user_presets.h` threw its brace
+  count off, so the class looked internal), for `ClapTestHost` (`namespace gsdf::testing {` was not read
+  as a namespace), and for `OutputGuard` (declared in `detail`; it is now answered, marked internal).
+- The skill and the llms files are generated again: `scripts/llms-txt.mjs` writes `skills/gsdf-sdk/SKILL.md`,
+  `llms.txt` and `llms-full.txt` ("Use what the SDK already does", the checklist line, the free-function
+  lists and the rules that had been added by hand are in its template), each says it is generated, and
+  `npm run verify:llms` fails when any differs from the headers. `tests/test_scripts.sh` runs the Unicode
+  generators on UCD 15.0.0 and compares the three tables' hashes.
+- The check that no upstream name is left in the SDK (`tests/test_core.py`) now reads what git would ship
+  (tracked files and new ones git does not ignore) instead of every file on disk, so build output in the
+  ignored `sdk/build/` no longer fails it; a planted name in a tracked file still does.
+- Tests adapted to the fork (licensing was removed in 2.0.0):
+  - `tests/core_crypto_test.cpp`: removed the `<gsdf/license.h>` include, the "exponentModulo agrees
+    with license.h's independent BigInt" cross-check and the "signature verified by license.h"
+    checks, because licensing is gone from the SDK (2.0.0); every other check is unchanged.
+- Fixed: **service discovery heard nothing.** `parseAdvertisement` checked the header with the length
+  of Sonore's `SONORE-NSD 1\n` (13) written as a number; the rename made the header `GSDF-NSD 1\n`
+  (11), so every advertisement was refused. The length now comes from the header itself
+  (`ipcdetail::kAdvertisementHeader`). Found by `system` ("an advertiser is found", "control characters").
+- Fixed: **a generated plugin could not find its SDK.** `cmake/templates/CMakeLists.txt.in` asked for
+  `find_package(GsdfSDK 1.0)`, and the version file accepts the same major only, so a project from
+  `gsdf_new_plugin` was refused by the 2.x SDK it came from. The generator now writes the SDK's own major
+  (read from its `version.h`); the install notes in `README.md`, `CMakeLists.txt` and
+  `GsdfSDKConfig.cmake.in` say 2.0. Found by `install_consume`.
+- Tests adapted to the fork:
+  - `tests/install_consume.cmake`: asks for `<major>.0` of the SDK's own version (new `-DSDK_VERSION`,
+    from `CMakeLists.txt`) instead of the 1.0 it asked of Sonore's 1.x SDK, because 2.0.0 is a new major.
+  - `tests/lv2_host_test.cpp`: the `uiControl` input buffer is zero-initialised. It was connected from the
+    first `run()` uninitialised, and the plugin walked stale stack bytes as an atom sequence whenever they
+    happened to read as `atom:Sequence` (a bus error in `lv2_showcase` and `lv2_sidechain` under `ctest -j`,
+    in `gsdf::lv2::run`). A host owes an input port a valid atom; the test now does. No expected value changed.
+  - `tests/plugin_state_test.cpp` ("sorted by name, case-blind, blacklisted last", "categories from each
+    format's words", "the format column"): the expected row order now has "GSDF Test Gain" and "GSDF Test
+    Stereo" before "Mid Delay", with the category and format columns to match. A consequence of the 2.0.0
+    rename: the test plugins were "Sonore Test …", which sorted after "Mid Delay". The sort is unchanged.
+- The suite runs with `CI=1` (GSDF's `tests/test_sdk.sh`), as Sonore's CI did, so the relative-cost bounds
+  in `sdk_tests.cpp` are printed but not judged. Measured on this Mac (arm64): the shared phaser takes
+  0.78-0.79 of the per-channel version's time against a bound of 0.75 (`sdk_tests.cpp:5821`); no bound changed.
+- Known on a Mac with the application firewall on (this machine), nothing changed: `sdk_tests`' "...and
+  hears the network when the plugin asks to" (`osc::Receiver` opened for the network, a datagram sent to
+  the machine's own LAN address, 200 polls 1 ms apart) fails on its first try under `ctest -j` in about
+  half the runs and passes on ctest's retry and alone. The firewall vets that datagram in user space
+  (`socketfilterfw`); with every core busy it arrived after 0.2-2.3 s in a scratch bench (alone: 4-13 ms).
+  No other test shares the socket (ports are picked by the system), so no `RESOURCE_LOCK`; the wait is
+  the test's own and stays.
+- The AU leg of the suite: `hosting`, `instances` and `fuzz_hosted` load every AU the build made, and
+  macOS loads an AU through its registry, not by file. GSDF's `tests/test_sdk.sh` now installs the built
+  `.component`s as the SDK's CI does (`sdk.yml`, "Install and register the AUs"), waits for `auval -l` to
+  list them, and removes exactly those it installed afterwards.
+- The SDK's own tests, scripts, package.json and CI are back from the fork commit (renamed); the
+  licensing tests stay out with licensing: `license_test.cpp`, `licence_overlay_test.cpp`.
+- Fixed: the vendored minimp3 and stb_vorbis tested the old `SONORE_CODEC_CPP_LINKAGE` name, so
+  `audiofile_codecs.h` never switched off their C linkage; they now test `GSDF_CODEC_CPP_LINKAGE`.
+- Scripts adapted to GSDF (`scripts/`; GSDF's `tests/test_scripts.sh` runs every `package.json` entry):
+  - `reaper-host-test.mjs`: when REAPER (or the built `render_tool.exe`) is not found it prints
+    `not run: REAPER not found` and exits **77**, the code automake and CTest (`SKIP_RETURN_CODE`) read as
+    "not run". Sonore's exited 0 with "SKIP", which every caller read as a pass. No script calls it; the
+    check itself still drives the Windows build only.
+  - `sdk-verify.mjs`: the clap-validator and pluginval leg ran on Windows only. It now finds the tools in
+    `sdk/tools/` first, then in `plugin-kit/tools/bin/` (where `gsdf kit tools` puts the platform's
+    build), and finds the plugin files where the platform's build puts them (`build/` on macOS and Linux,
+    `build/Release/` on Windows). The format matrix counts macOS's `.vst3` and `.component`. A missing
+    validator still SKIPS loudly.
+  - `fetch-doxygen.mjs`: a macOS branch. It downloads the official `Doxygen-1.9.8.dmg` from the release
+    the Windows zip comes from, refuses it unless its SHA-256 matches (measured 2026-12-05, written beside
+    the constant), mounts it read-only, copies `Doxygen.app`'s `doxygen` to `sdk/tools/doxygen/` and
+    detaches. That binary is x86_64 and runs under Rosetta on Apple silicon. `docs.mjs` messages follow.
+  - `docs.mjs`: `AREAS` no longer lists the removed `license.h` and `license_runtime.h`; `handover.h` is in
+    "System, devices and network" and `testing/clap_test_host.h`, `testing/rtguard.h`,
+    `testing/scratch_dir.h` in "Applications" (they carry the testing guide).
+  - `sdk-verify.mjs`: the ctest leg runs with `CI=1` (as CI does; `sdk_tests` then prints its relative-cost
+    bounds without judging them) and, on macOS, installs the build's `.component` bundles that are not
+    already installed, waits until `auval -l` lists them, and removes exactly those after ctest. Without
+    that `hosting`, `instances` and `fuzz_hosted` could not load an AU ("could not load GsdfArpAU").
+  - `tests/au_shim/CoreAudio/CoreAudio.h`: also declares `kAudioObjectPropertyElementMain` when
+    `MAC_OS_VERSION_12_0` is defined, which is when `audio_coreaudio.h` stops defining it from `...Master`.
+    On a Mac the system's availability macros are present, so `apple_syntax.cpp` failed to parse.
+  - `header-rules.mjs`, `namespace-rules.mjs`, `unclaimed.mjs`: the SDK folder came from
+    `new URL("..", import.meta.url).pathname`, which keeps a space percent-encoded (`PLUGIN%20DEV`), so the
+    scripts could not open a file in a folder whose path has a space. They use node's `url.fileURLToPath`, as the
+    other scripts already did.
+  - `feature-map.mjs`, `unclaimed.mjs`: rows for the 2.1.0/2.2.0 public types the maps did not know
+    (`IntegerDelayLine`, `QualityPair`, `Handover`, `PresetOptions` with `PresetSound` and
+    `PresetStateCodec`); `HasPresetOptions`, `HasOutputLimit` (detectors) and `ParsedState` (plain data)
+    are listed as not capabilities, with the reason.
+- Fixed: **the API reference was empty in a folder whose path has a space.** `docs/Doxyfile` gave Doxygen
+  its input paths unquoted, so Doxygen split `.../PLUGIN DEV/...` into two sources that do not exist,
+  processed no file and the check passed names against nothing. The paths are quoted.
+
+## 2.2.0 — 2026-12-04
+
+General pieces that plugins had each carried a copy of, and a stricter audio-thread check. Nothing is
+removed, and a plugin that changes nothing builds and sounds exactly as on 2.1.0.
+
+- **A commented-JSON reader that knows its lines (`parseCommentedJson`).** `gsdf::CommentedJson`
+  reads JSON with comments and reports a fault with its line and word. `JsonValue::parse` is unchanged
+  and still strict.
+- **`paramLockProblem`.** Compares a parameter table with a locked one and says in words what moved
+  (removed, reordered, re-ranged, changed), with the row.
+- **`IntegerDelayLine`.** A whole-sample delay in `dsp.h`, with `tap` and a per-block `process`.
+- **`QualityPair<Live, Offline>`.** Two processors of equal latency switched with a fade, in
+  `resample.h`. `<gsdf/resample.h>` now compiles on its own (it pulls in `dsp.h`).
+- **An output-level limit.** A DSP that defines `float outputLimit() const` has a finite block muted
+  when a sample passes it. New `OutputGuard::limitTrips` and `samplesWithin`; NaN and infinity keep
+  counting in `trips`. Without the hook nothing changes.
+- **`renderVoices(voices, block, midi[, expression])`.** The block form of the voice renderer; both
+  forms share one loop.
+- **`Handover<T>`.** Lock-free hand-over of a built object from a loader thread to the audio thread
+  (`<gsdf/handover.h>`).
+- **An in-process CLAP test host.** `gsdf::testing::ClapTestHost` in `<gsdf/testing/clap_test_host.h>`,
+  with `gsdf_use_test_host(target)` in CMake.
+- **An audio-thread guard on macOS.** `gsdf_add_rt_test` counts malloc, free, lock and file calls as
+  well as `operator new`, prints the counts and the first calling frames on a violation, and takes
+  `--rates` and `--blocks` for the grid. `gsdf_use_rtguard(target)` is for your own tests. Other
+  systems still count `operator new` only. Because the audit is stricter, a plugin that allocates or
+  locks on the audio thread, and passed before, can now fail it; the fix is in the plugin.
+- **`makeScratchDir(prefix)`.** A new, empty temp folder for a test, claimed so that two copies of
+  the same test started in the same second (`ctest -j`, native beside x86_64) never share one
+  (`<gsdf/testing/scratch_dir.h>`).
+
+## 2.1.0 — 2026-12-04
+
+Readable presets, in a folder the plugin chooses. Nothing is removed, and a plugin that
+changes nothing behaves exactly as in 2.0.0 (same folder, binary files, same blobs).
+
+- **Readable text presets, opt-in through `presetOptions`.** A DSP that declares
+  `static gsdf::PresetOptions presetOptions(const char* vendor, const char* plugin)` with
+  `readable = true` saves presets as JSON text by parameter id, through a state codec the
+  wrapper supplies. Loading a text preset applies it with one rule shared with factory
+  presets: a missing id takes its default, an unknown id is ignored, an out-of-range value
+  is clamped. Binary presets are still read, side by side with text ones.
+- **A plugin-chosen preset folder.** `PresetOptions::userFolder` replaces the default, for
+  the store and for the CLAP preset-discovery provider, so a host indexes what the plugin
+  writes. A `presetOptions` of any other shape is a compile error, not a silent default.
+- **Subfolders are groups** in `UserPresetStore` (`Entry::group`, relative `fileName`,
+  `save(..., group)`) and in the preset bar, which lists each group under a header
+  ("Drums / Kicks").
+- **One blob reader.** Session load and the preset codec's split read the state blob through
+  `readStateBlob`; two parsers of one format had drifted before. Refusals and the
+  nothing-applied-before-the-whole-blob-parsed ordering are unchanged.
+
 ## 2.0.0 — 2026-12-04
 
 The first GSDF SDK: the Sonore SDK at upstream commit `530e3662ef20`, made our own.

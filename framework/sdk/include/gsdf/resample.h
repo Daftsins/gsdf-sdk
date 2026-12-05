@@ -18,9 +18,18 @@
 // The kernels are COMPUTED, not hand-typed. A windowed-sinc table pasted into
 // source is a set of magic numbers nobody can check; computing it from the
 // formula is both verifiable and lets the length be a parameter.
-#pragma once
+// Included by dsp.h at its tail (the half-bands use its constants, QualityPair its IntegerDelayLine), and
+// first from here too: the first include of this file pulls in dsp.h, whose tail includes it again and
+// that pass defines everything. So `<gsdf/resample.h>` alone and `<gsdf/dsp.h>` alone both work.
+#ifndef GSDF_DSP_H_INCLUDED
+#include "dsp.h"
+#else
+#ifndef GSDF_RESAMPLE_H
+#define GSDF_RESAMPLE_H
 #include <cmath>
 #include <cstddef>
+#include <algorithm>
+#include <vector>
 #include "audio.h"
 #include "simd.h"
 
@@ -820,7 +829,9 @@ using OversamplerIir32x = OversamplerIir<5>;
  * Changing the factor changes the LATENCY, so it belongs where the host can
  * be told -- prepare(), or a parameter change followed by the format's
  * latency re-notification -- and it clears the filters, which is a click on
- * a running signal. setFactor() does not allocate.
+ * a running signal. setFactor() does not allocate. For a live/offline switch
+ * that keeps the latency and does not click, see QualityPair, at the end of
+ * this header.
  */
 template <int MaxStages, typename Filter>
 class DynamicOversamplerT {
@@ -1041,3 +1052,181 @@ private:
 };
 
 } // namespace gsdf
+
+// QualityPair pads with IntegerDelayLine (dsp.h): defined by the time this pass runs, see the top.
+namespace gsdf {
+
+/// Live / offline quality pair: two processors of one effect (a cheap one for playing, a heavy one
+/// for a bounce) that report the SAME latency, so a host never re-plans delay compensation
+/// mid-bounce (see clap_wrapper.h `renderSet`, the REAPER comment).
+///
+/// A processor type (Live, Offline) provides:
+///   static constexpr int latencySamples();
+///   void prepare(int channels);
+///   void reset();
+///   void processChannel(float* io, const float* ctl, int n, int ch);   // in place; ctl: optional
+///                                                                      // per-sample control, shared by
+///                                                                      // all channels (may be null)
+/// The pair reports max(Live, Offline) and pads the shorter one with an IntegerDelayLine (dsp.h) of the difference.
+///
+/// Switching (setOffline, audio thread, between blocks): the incoming processor is reset and warmed
+/// with the last W = 2*L_in + 1 + pad_in input samples (and control samples) from a history ring.
+/// A linear-phase FIR cascade with delay L spans 2L+1 base-rate samples, so after W samples its
+/// state, and its pad line's, equals that of one that ran all along. Then the output crossfades
+/// linearly from outgoing to incoming over round(0.010 * rate) samples (the SDK's own level ramp,
+/// GainT in shaping.h, the test plugins' `ramp_ms` threshold). Both run only during the fade.
+/// A switch requested during a fade is held until the fade ends, then applied: never a jump.
+template <class Live, class Offline>
+class QualityPair {
+ public:
+  /// Same in both qualities.
+  static constexpr int latencySamples() {
+    return Live::latencySamples() > Offline::latencySamples() ? Live::latencySamples()
+                                                              : Offline::latencySamples();
+  }
+
+  /// Allocates. Starts in spec.offline's quality.
+  void prepare(const ProcessSpec& spec) {
+    nch_ = (int) spec.numChannels;
+    maxBlock_ = (int) spec.maximumBlockSize;
+    // round(0.010 * rate): the ramp length, source above.
+    fadeLen_ = std::max(1, (int) std::lround(0.010 * spec.sampleRate));
+    live_.prepare(nch_);
+    off_.prepare(nch_);
+    padLive_.prepare(nch_, std::max(1, kPadLive));
+    padOff_.prepare(nch_, std::max(1, kPadOff));
+    hist_ = std::max(kWarmLive, kWarmOff);
+    histIn_.assign((size_t) nch_ * (size_t) hist_, 0.0f);
+    histCtl_.assign((size_t) hist_, 0.0f);
+    warmBuf_.assign((size_t) nch_ * (size_t) hist_, 0.0f);
+    warmCtl_.assign((size_t) hist_, 0.0f);
+    altBuf_.assign((size_t) nch_ * (size_t) maxBlock_, 0.0f);
+    ptrs_.assign((size_t) nch_, nullptr);
+    offline_ = spec.offline;
+    wanted_ = offline_;
+    reset();
+  }
+
+  /// Clears every state and cancels a fade.
+  void reset() {
+    live_.reset();
+    off_.reset();
+    padLive_.reset();
+    padOff_.reset();
+    std::fill(histIn_.begin(), histIn_.end(), 0.0f);
+    std::fill(histCtl_.begin(), histCtl_.end(), 0.0f);
+    head_ = 0;
+    fading_ = false;
+    fadePos_ = 0;
+    wanted_ = offline_;
+  }
+
+  bool offline() const { return offline_; }
+
+  /// Audio thread, between blocks. Held until a running fade ends.
+  void setOffline(bool offline) { wanted_ = offline; }
+
+  /// io: at most maxBlock samples, at most the prepared channels. ctl: n per-sample control values
+  /// or null.
+  void process(AudioBlock<float>& io, const float* ctl = nullptr) {
+    const int n = (int) io.getNumSamples();
+    const int nch = std::min((int) io.getNumChannels(), nch_);
+    if (n <= 0 || nch <= 0) return;
+
+    if (!fading_ && wanted_ != offline_) startSwitch(wanted_);
+
+    // History first: setOffline only runs between blocks, so the ring then holds everything up to
+    // and including the block just processed.
+    for (int c = 0; c < nch; ++c) {
+      const float* x = io.getChannelPointer((size_t) c);
+      float* h = &histIn_[(size_t) c * (size_t) hist_];
+      int hd = head_;
+      for (int i = 0; i < n; ++i) {
+        h[hd] = x[i];
+        if (++hd == hist_) hd = 0;
+      }
+    }
+    for (int i = 0; i < n; ++i) {
+      histCtl_[(size_t) head_] = ctl ? ctl[i] : 0.0f;
+      if (++head_ == hist_) head_ = 0;
+    }
+
+    if (!fading_) {
+      runPath(offline_, io, ctl, n);
+      return;
+    }
+
+    // Fading: outgoing on a copy of the input, incoming in place, then blend.
+    for (int c = 0; c < nch; ++c) {
+      float* a = &altBuf_[(size_t) c * (size_t) maxBlock_];
+      std::copy_n(io.getChannelPointer((size_t) c), n, a);
+      ptrs_[(size_t) c] = a;
+    }
+    AudioBlock<float> alt(ptrs_.data(), (size_t) nch, (size_t) n);
+    runPath(!offline_, alt, ctl, n);
+    runPath(offline_, io, ctl, n);
+    for (int c = 0; c < nch; ++c) {
+      float* y = io.getChannelPointer((size_t) c);
+      const float* a = alt.getChannelPointer((size_t) c);
+      for (int i = 0; i < n; ++i) {
+        const int k = fadePos_ + i;
+        if (k >= fadeLen_) break;
+        const float w = (float) (k + 1) / (float) fadeLen_;  // 1/F ... 1: no jump at the flip
+        y[i] = (1.0f - w) * a[i] + w * y[i];
+      }
+    }
+    fadePos_ += n;
+    if (fadePos_ >= fadeLen_) fading_ = false;
+  }
+
+ private:
+  static constexpr int kPadLive = latencySamples() - Live::latencySamples();
+  static constexpr int kPadOff = latencySamples() - Offline::latencySamples();
+  static constexpr int kWarmLive = 2 * Live::latencySamples() + 1 + kPadLive;
+  static constexpr int kWarmOff = 2 * Offline::latencySamples() + 1 + kPadOff;
+
+  void runPath(bool off, AudioBlock<float>& blk, const float* ctl, int n) {
+    const int nch = std::min((int) blk.getNumChannels(), nch_);
+    for (int c = 0; c < nch; ++c) {
+      float* x = blk.getChannelPointer((size_t) c);
+      if (off) off_.processChannel(x, ctl, n, c);
+      else live_.processChannel(x, ctl, n, c);
+    }
+    if (off) padOff_.process(blk, kPadOff);
+    else padLive_.process(blk, kPadLive);
+  }
+
+  void startSwitch(bool toOffline) {
+    // Reset and warm the incoming path on the last W input samples, output discarded.
+    if (toOffline) { off_.reset(); padOff_.reset(); }
+    else { live_.reset(); padLive_.reset(); }
+    const int w = toOffline ? kWarmOff : kWarmLive;
+    int start = head_ - w;
+    if (start < 0) start += hist_;
+    for (int c = 0; c < nch_; ++c) {
+      const float* h = &histIn_[(size_t) c * (size_t) hist_];
+      float* o = &warmBuf_[(size_t) c * (size_t) hist_];
+      for (int i = 0; i < w; ++i) o[i] = h[(start + i) % hist_];
+      ptrs_[(size_t) c] = o;
+    }
+    for (int i = 0; i < w; ++i) warmCtl_[(size_t) i] = histCtl_[(size_t) ((start + i) % hist_)];
+    AudioBlock<float> blk(ptrs_.data(), (size_t) nch_, (size_t) w);
+    runPath(toOffline, blk, warmCtl_.data(), w);
+    offline_ = toOffline;
+    fading_ = true;
+    fadePos_ = 0;
+  }
+
+  Live live_;
+  Offline off_;
+  IntegerDelayLine padLive_, padOff_;
+  std::vector<float> histIn_, histCtl_, warmBuf_, warmCtl_, altBuf_;
+  std::vector<float*> ptrs_;
+  int nch_ = 0, maxBlock_ = 0, fadeLen_ = 1, hist_ = 1, head_ = 0, fadePos_ = 0;
+  bool offline_ = false, wanted_ = false, fading_ = false;
+};
+
+} // namespace gsdf
+
+#endif // GSDF_RESAMPLE_H
+#endif // GSDF_DSP_H_INCLUDED

@@ -159,6 +159,41 @@ inline bool samplesFinite(const double* data, size_t n) {
   return !bad && tail == 0;
 }
 
+/** [audio-thread] True when every sample in [data, data + n) is finite AND no
+ *  larger than `limit` in magnitude (limit >= 0).
+ *
+ *  The same bit test as samplesFinite, so no fast-math flag rewrites it: for
+ *  IEEE 754 binary32 the bits of |x| order like |x|, +Inf is 0x7f800000 and
+ *  every NaN lies above it. A sample is out when its magnitude bits exceed
+ *  the limit's, which is also true of Inf and NaN. */
+inline bool samplesWithin(const float* data, size_t n, float limit) {
+  uint32_t limitBits;
+  std::memcpy(&limitBits, &limit, sizeof(limitBits));
+  limitBits &= 0x7fffffffu; // magnitude mask: clears the sign bit
+  uint32_t beyond = 0;
+  for (size_t i = 0; i < n; ++i) {
+    uint32_t bits;
+    std::memcpy(&bits, data + i, sizeof(bits));
+    beyond |= (uint32_t) ((bits & 0x7fffffffu) > limitBits);
+  }
+  return beyond == 0;
+}
+
+/** The same for doubles (binary64: magnitude mask 0x7fff..., same ordering). */
+inline bool samplesWithin(const double* data, size_t n, float limit) {
+  const double lim = (double) limit; // exact: float widens to double
+  uint64_t limitBits;
+  std::memcpy(&limitBits, &lim, sizeof(limitBits));
+  limitBits &= 0x7fffffffffffffffull;
+  uint64_t beyond = 0;
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t bits;
+    std::memcpy(&bits, data + i, sizeof(bits));
+    beyond |= (uint64_t) ((bits & 0x7fffffffffffffffull) > limitBits);
+  }
+  return beyond == 0;
+}
+
 /**
  * One plugin instance's guard: the check over every port a block hands back,
  * and what is owed to the main thread after a trip.
@@ -174,13 +209,19 @@ struct OutputGuard {
   /** The report has been made. Set by whichever main-thread hook gets there
    *  first, and never cleared: once per instance is the promise. */
   std::atomic<bool> reported{false};
+  /** Blocks silenced for being finite but beyond the plugin's declared
+   *  outputLimit(). Counted apart from `trips`, so the NaN report and its
+   *  once-only rule are what they were. */
+  std::atomic<uint32_t> limitTrips{0};
 
   OutputGuard() = default;
   OutputGuard(const OutputGuard& o)
       : trips(o.trips.load(std::memory_order_relaxed)),
-        reported(o.reported.load(std::memory_order_relaxed)) {}
+        reported(o.reported.load(std::memory_order_relaxed)),
+        limitTrips(o.limitTrips.load(std::memory_order_relaxed)) {}
   OutputGuard& operator=(const OutputGuard& o) {
     trips.store(o.trips.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    limitTrips.store(o.limitTrips.load(std::memory_order_relaxed), std::memory_order_relaxed);
     reported.store(o.reported.load(std::memory_order_relaxed), std::memory_order_relaxed);
     return *this;
   }
@@ -193,10 +234,15 @@ struct OutputGuard {
    * caller's cue to ask for the main thread (request_callback in CLAP); the
    * trips after it are counted and say nothing more. Allocates nothing, takes
    * no lock, and leaves a clean block's samples exactly as they were.
+   *
+   * `limit` (linear peak, 0 = off) is the plugin's outputLimit(): when no
+   * sample is NaN or infinite but one is finite and beyond it, every port is
+   * silenced too and `limitTrips` counts it. That is not a `trips` event, so
+   * the return is false and nothing is reported to the host.
    */
   template <typename Sample>
   bool check(Sample* const* main, uint32_t numMain, const AudioBlock<Sample>* aux,
-             uint32_t numAux, size_t frames) {
+             uint32_t numAux, size_t frames, float limit = 0.0f) {
     bool finite = true;
     for (uint32_t c = 0; c < numMain && finite; ++c)
       if (main[c]) finite = samplesFinite(main[c], frames);
@@ -204,15 +250,35 @@ struct OutputGuard {
       for (size_t c = 0; c < aux[b].getNumChannels() && finite; ++c)
         if (const Sample* p = aux[b].getChannelPointer(c))
           finite = samplesFinite(p, aux[b].getNumSamples());
-    if (finite) return false;
+    bool within = true;
+    if (finite && limit > 0.0f) {
+      for (uint32_t c = 0; c < numMain && within; ++c)
+        if (main[c]) within = samplesWithin(main[c], frames, limit);
+      for (uint32_t b = 0; b < numAux && within; ++b)
+        for (size_t c = 0; c < aux[b].getNumChannels() && within; ++c)
+          if (const Sample* p = aux[b].getChannelPointer(c))
+            within = samplesWithin(p, aux[b].getNumSamples(), limit);
+    }
+    if (finite && within) return false;
 
+    silence(main, numMain, aux, numAux, frames);
+    if (finite) {
+      limitTrips.fetch_add(1, std::memory_order_relaxed);
+      return false;
+    }
+    return trips.fetch_add(1, std::memory_order_acq_rel) == 0;
+  }
+
+  /** [audio-thread] Zero every port. */
+  template <typename Sample>
+  static void silence(Sample* const* main, uint32_t numMain, const AudioBlock<Sample>* aux,
+                      uint32_t numAux, size_t frames) {
     for (uint32_t c = 0; c < numMain; ++c)
       if (main[c]) std::memset(main[c], 0, sizeof(Sample) * frames);
     for (uint32_t b = 0; b < numAux; ++b)
       for (size_t c = 0; c < aux[b].getNumChannels(); ++c)
         if (Sample* p = aux[b].getChannelPointer(c))
           std::memset(p, 0, sizeof(Sample) * aux[b].getNumSamples());
-    return trips.fetch_add(1, std::memory_order_acq_rel) == 0;
   }
 
   /** [main-thread] The report, the first time it is asked for after a trip:

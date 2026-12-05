@@ -1,0 +1,9 @@
+{
+  "gsdfPreset": 1,
+  "oldestReader": 1,
+  "name": "Missing Params",
+  "plugin": "com.daftsins.gsdfcoretest",
+  "params": {
+    "gain": -12
+  }
+}

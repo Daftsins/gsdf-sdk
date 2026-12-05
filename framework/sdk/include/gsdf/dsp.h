@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <type_traits>
 #include <utility>
+#include <vector>
 #include "special.h" // fastmath, which the oscillator uses per sample
 #include "audio.h"
 #include "interpolation.h"
@@ -1423,6 +1424,82 @@ private:
 using Compressor = CompressorT<float>;
 
 // ── Delay + space ────────────────────────────────────────────────────────────
+
+/**
+ * A delay line sized at run time: one ring per channel, whole samples only.
+ *
+ * Why it exists beside DelayLine<MaxSamples>: that one's size is a template
+ * argument, so a length known only at load -- a latency a host is told about
+ * and then compensated for, a pad that equalises two paths, a second of delay
+ * at whatever rate the session runs -- cannot use it. This one allocates in
+ * prepare() from the actual rate and reads and writes whole samples exactly.
+ *
+ * Usage per sample: read with tap(), then write(), then advance() once for
+ * all channels. tap(ch, d): d = 1 is the last sample written, d = capacity
+ * the oldest still held. Read before writing the current sample: tap(ch, d)
+ * then gives the input d samples ago.
+ */
+class IntegerDelayLine {
+public:
+  /** Allocates; call from prepare() only. `capacitySamples` is the caller's
+   *  derivation (at least 1). */
+  void prepare(int channels, int capacitySamples) {
+    channels_ = channels;
+    capacity_ = capacitySamples > 1 ? capacitySamples : 1;
+    ring_.assign((size_t) channels_ * (size_t) capacity_, 0.0f);
+    pos_ = 0;
+  }
+
+  /** Zeroes the history. No allocation. */
+  void reset() {
+    for (float& v : ring_) v = 0.0f;
+    pos_ = 0;
+  }
+
+  int capacity() const { return capacity_; }
+  int channels() const { return channels_; }
+
+  /** Stores x as the newest sample of `ch`. Call advance() once after all
+   *  channels are written. */
+  void write(int ch, float x) { ring_[(size_t) ch * (size_t) capacity_ + (size_t) pos_] = x; }
+
+  /** Moves on to the next sample. */
+  void advance() {
+    if (++pos_ == capacity_) pos_ = 0;
+  }
+
+  /** The sample written `delay` advances ago (1..capacity); 1 is the last
+   *  sample written. */
+  float tap(int ch, int delay) const {
+    int i = pos_ - delay;
+    if (i < 0) i += capacity_; // delay <= capacity_, so one wrap is enough
+    return ring_[(size_t) ch * (size_t) capacity_ + (size_t) i];
+  }
+
+  /** In place, a block of any length, every channel of the block (at most
+   *  channels()): y[n] = x[n - delay]. delay 0 is a no-op and does not touch
+   *  the history; a delay above capacity is clamped to it. */
+  void process(AudioBlock<float>& io, int delay) {
+    if (delay <= 0) return;
+    if (delay > capacity_) delay = capacity_;
+    const size_t n = io.getNumSamples();
+    const int blockCh = (int) io.getNumChannels();
+    const int nch = blockCh < channels_ ? blockCh : channels_;
+    for (size_t i = 0; i < n; ++i) {
+      for (int c = 0; c < nch; ++c) {
+        float* x = io.getChannelPointer((size_t) c);
+        const float y = tap(c, delay);
+        write(c, x[i]);
+        x[i] = y;
+      }
+      advance();
+    }
+  }
+
+private:
+  std::vector<float> ring_;
+  int channels_ = 0, capacity_ = 1, pos_ = 0;
+};
 
 /**
  * Fractional delay line. MaxSamples is a compile-time bound so the buffer is
@@ -3211,6 +3288,84 @@ inline void reportEndedNotes(VoiceManagerType& voices, NoteIdBuffer& out, int sa
   });
 }
 
+namespace detail {
+/**
+ * The one loop behind both renderVoices() forms: the block, the MIDI range
+ * and the optional pieces (note expression, per-note modulation, the host's
+ * note ids, the ended-note report), each possibly null. See renderVoices()
+ * for what it does.
+ */
+template <typename VoiceManagerType>
+inline void renderVoicesPieces(VoiceManagerType& voices, AudioBlock<float>& io,
+                               const MidiBuffer::Entry* event, const MidiBuffer::Entry* eventEnd,
+                               const NoteExpressionBuffer* expression,
+                               const ParamModBuffer* paramMods, NoteIdBuffer* noteIds,
+                               NoteIdBuffer* endedNotes) {
+  const size_t n = io.getNumSamples();
+  const size_t channels = io.getNumChannels();
+  if (channels == 0) return;
+  // Not L and R: a C library included ahead of this (stb_vorbis's
+  // implementation) defines both as macros.
+  float* outL = io.getChannelPointer(0);
+  float* outR = channels > 1 ? io.getChannelPointer(1) : nullptr;
+  const NoteExpressionBuffer::Entry* expr = expression ? expression->begin() : nullptr;
+  const NoteExpressionBuffer::Entry* exprEnd = expression ? expression->end() : nullptr;
+  const ParamModBuffer::Entry* mod = paramMods ? paramMods->begin() : nullptr;
+  const ParamModBuffer::Entry* modEnd = paramMods ? paramMods->end() : nullptr;
+  constexpr size_t kStretch = 128;
+  float bufL[kStretch], bufR[kStretch];
+  for (size_t i = 0; i < n;) {
+    // Everything due by this frame.
+    while (event != eventEnd && (size_t) event->samplePosition <= i) {
+      const MidiMessage& m = event->getMessage();
+      // The host's name for the note goes with it, so its expression, its
+      // modulation and its end can all be addressed by that name.
+      const int32_t id =
+          noteIds && m.isNoteOn() ? noteIds->take(m.getNoteNumber(), m.getChannel() - 1) : -1;
+      applyMidi(voices, m, id);
+      ++event;
+    }
+    while (expr != exprEnd && (size_t) expr->samplePosition <= i) {
+      applyExpression(voices, *expr);
+      ++expr;
+    }
+    while (mod != modEnd && (size_t) mod->samplePosition <= i) {
+      applyParamMod(voices, *mod);
+      ++mod;
+    }
+    // A steal ends its note here, at the frame of the note that stole it.
+    if (endedNotes && voices.hasEndedNotes()) reportEndedNotes(voices, *endedNotes, (int) i);
+
+    // The stretch: up to the next event, the scratch's length, or the end.
+    size_t end = i + kStretch < n ? i + kStretch : n;
+    if (event != eventEnd && (size_t) event->samplePosition < end) end = (size_t) event->samplePosition;
+    if (expr != exprEnd && (size_t) expr->samplePosition < end) end = (size_t) expr->samplePosition;
+    if (mod != modEnd && (size_t) mod->samplePosition < end) end = (size_t) mod->samplePosition;
+    const size_t len = end - i;
+    for (size_t k = 0; k < len; ++k) bufL[k] = bufR[k] = 0.0f;
+    voices.renderBlock(bufL, bufR, (int) len);
+    if (outR) {
+      for (size_t k = 0; k < len; ++k) {
+        outL[i + k] = bufL[k];
+        outR[i + k] = bufR[k];
+      }
+    } else {
+      for (size_t k = 0; k < len; ++k) outL[i + k] = 0.5f * (bufL[k] + bufR[k]);
+    }
+    // A release that ran out in the stretch: over by its end.
+    if (endedNotes && voices.hasEndedNotes())
+      reportEndedNotes(voices, *endedNotes, (int) (end < n ? end : n - 1));
+    i = end;
+  }
+  // Any further channels of a wide bus get silence rather than whatever the
+  // host left in them.
+  for (size_t c = 2; c < channels; ++c) {
+    float* out = io.getChannelPointer(c);
+    for (size_t k = 0; k < n; ++k) out[k] = 0.0f;
+  }
+}
+} // namespace detail
+
 /**
  * A whole instrument block: the block's MIDI, note expression and per-note
  * modulation applied at their exact frames, and the voices rendered between
@@ -3230,71 +3385,24 @@ inline void reportEndedNotes(VoiceManagerType& voices, NoteIdBuffer& out, int sa
  */
 template <typename VoiceManagerType>
 inline void renderVoices(VoiceManagerType& voices, ProcessContext& ctx) {
-  AudioBlock<float>& io = ctx.main;
-  const size_t n = io.getNumSamples();
-  const size_t channels = io.getNumChannels();
-  if (channels == 0) return;
-  // Not L and R: a C library included ahead of this (stb_vorbis's
-  // implementation) defines both as macros.
-  float* outL = io.getChannelPointer(0);
-  float* outR = channels > 1 ? io.getChannelPointer(1) : nullptr;
-  auto event = ctx.midi.begin();
-  const auto eventEnd = ctx.midi.end();
-  const NoteExpressionBuffer::Entry* expr = ctx.expression ? ctx.expression->begin() : nullptr;
-  const NoteExpressionBuffer::Entry* exprEnd = ctx.expression ? ctx.expression->end() : nullptr;
-  const ParamModBuffer::Entry* mod = ctx.paramMods ? ctx.paramMods->begin() : nullptr;
-  const ParamModBuffer::Entry* modEnd = ctx.paramMods ? ctx.paramMods->end() : nullptr;
-  constexpr size_t kStretch = 128;
-  float bufL[kStretch], bufR[kStretch];
-  for (size_t i = 0; i < n;) {
-    // Everything due by this frame.
-    while (event != eventEnd && (size_t) event->samplePosition <= i) {
-      const MidiMessage& m = event->getMessage();
-      // The host's name for the note goes with it, so its expression, its
-      // modulation and its end can all be addressed by that name.
-      const int32_t id =
-          ctx.noteIds && m.isNoteOn() ? ctx.noteIds->take(m.getNoteNumber(), m.getChannel() - 1) : -1;
-      applyMidi(voices, m, id);
-      ++event;
-    }
-    while (expr != exprEnd && (size_t) expr->samplePosition <= i) {
-      applyExpression(voices, *expr);
-      ++expr;
-    }
-    while (mod != modEnd && (size_t) mod->samplePosition <= i) {
-      applyParamMod(voices, *mod);
-      ++mod;
-    }
-    // A steal ends its note here, at the frame of the note that stole it.
-    if (ctx.endedNotes && voices.hasEndedNotes()) reportEndedNotes(voices, *ctx.endedNotes, (int) i);
+  detail::renderVoicesPieces(voices, ctx.main, ctx.midi.begin(), ctx.midi.end(), ctx.expression,
+                             ctx.paramMods, ctx.noteIds, ctx.endedNotes);
+}
 
-    // The stretch: up to the next event, the scratch's length, or the end.
-    size_t end = i + kStretch < n ? i + kStretch : n;
-    if (event != eventEnd && (size_t) event->samplePosition < end) end = (size_t) event->samplePosition;
-    if (expr != exprEnd && (size_t) expr->samplePosition < end) end = (size_t) expr->samplePosition;
-    if (mod != modEnd && (size_t) mod->samplePosition < end) end = (size_t) mod->samplePosition;
-    const size_t len = end - i;
-    for (size_t k = 0; k < len; ++k) bufL[k] = bufR[k] = 0.0f;
-    voices.renderBlock(bufL, bufR, (int) len);
-    if (outR) {
-      for (size_t k = 0; k < len; ++k) {
-        outL[i + k] = bufL[k];
-        outR[i + k] = bufR[k];
-      }
-    } else {
-      for (size_t k = 0; k < len; ++k) outL[i + k] = 0.5f * (bufL[k] + bufR[k]);
-    }
-    // A release that ran out in the stretch: over by its end.
-    if (ctx.endedNotes && voices.hasEndedNotes())
-      reportEndedNotes(voices, *ctx.endedNotes, (int) (end < n ? end : n - 1));
-    i = end;
-  }
-  // Any further channels of a wide bus get silence rather than whatever the
-  // host left in them.
-  for (size_t c = 2; c < channels; ++c) {
-    float* out = io.getChannelPointer(c);
-    for (size_t k = 0; k < n; ++k) out[k] = 0.0f;
-  }
+/**
+ * The same, for a module that has a block and its notes and no host context:
+ * a patch module that plays notes is handed an AudioBlock and a MidiBuffer.
+ * Building a stand-in ProcessContext for that meant a const_cast of the
+ * buffer; this form takes it as it is. Renders exactly what the context form
+ * renders for the same block, notes and expression (tested bit for bit); with
+ * no note ids and no ended-note report, since a module has no host to name
+ * its notes or hear them end. `expression` may be null.
+ */
+template <typename VoiceManagerType>
+inline void renderVoices(VoiceManagerType& voices, AudioBlock<float>& out, const MidiBuffer& midi,
+                         const NoteExpressionBuffer* expression = nullptr) {
+  detail::renderVoicesPieces(voices, out, midi.begin(), midi.end(), expression, nullptr, nullptr,
+                             nullptr);
 }
 
 } // namespace gsdf

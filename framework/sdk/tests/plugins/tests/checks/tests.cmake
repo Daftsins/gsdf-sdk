@@ -1,0 +1,43 @@
+# Tripwires over what GSDF builds and ships: no third-party mark in a bundle, no Apple- or Windows-only code in
+# shared folders, every binary universal with a macOS 12 minimum, no network symbol imported, and the leak
+# check's own self-test. The tools are python3, stdlib only, in tests/checks/ at the GSDF root (they hold no SDK
+# code); each has a --self-test that shows it failing on a deliberate break.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+get_filename_component(_checks "${CMAKE_CURRENT_LIST_DIR}/../../../../../../../tests/checks" ABSOLUTE)
+get_filename_component(_gsdf_root "${_checks}/../.." ABSOLUTE)
+
+# Every bundle (CLAP, VST3, AU) of both test plugins, and both standalone executables.
+set(_bundle_targets GSDFTest GSDFTestVST3 GSDFTestAU GSDFTestInstrument GSDFTestInstrumentVST3 GSDFTestInstrumentAU)
+set(_app_targets GSDFTestApp GSDFTestInstrumentApp)
+set(_binary_args)
+foreach(_t IN LISTS _bundle_targets _app_targets)
+  list(APPEND _binary_args --binary "$<TARGET_FILE:${_t}>")
+endforeach()
+set(_app_args)
+foreach(_t IN LISTS _app_targets)
+  list(APPEND _app_args --binary "$<TARGET_FILE:${_t}>")
+endforeach()
+
+# No third-party mark in any built bundle, outside the one notices file.
+add_test(NAME branding COMMAND Python3::Interpreter "${_checks}/check_branding.py" --build-dir "${CMAKE_BINARY_DIR}")
+add_test(NAME branding_selftest COMMAND Python3::Interpreter "${_checks}/check_branding.py" --self-test)
+
+# No Apple- or Windows-only header or type in the shared folders.
+add_test(NAME platform_shared COMMAND Python3::Interpreter "${_checks}/check_platform.py" --root "${_gsdf_root}")
+add_test(NAME platform_selftest COMMAND Python3::Interpreter "${_checks}/check_platform.py" --self-test)
+
+if(APPLE)
+  # arm64 + x86_64 and minos 12.0, only when this build is universal: a native-only build has one slice.
+  if("arm64" IN_LIST CMAKE_OSX_ARCHITECTURES AND "x86_64" IN_LIST CMAKE_OSX_ARCHITECTURES)
+    add_test(NAME binaries_universal
+      COMMAND Python3::Interpreter "${_checks}/check_binaries.py" --build-dir "${CMAKE_BINARY_DIR}" ${_app_args})
+  endif()
+  add_test(NAME binaries_selftest COMMAND Python3::Interpreter "${_checks}/check_binaries.py" --self-test)
+
+  # No network symbol imported by either plugin, in any format.
+  add_test(NAME no_network COMMAND Python3::Interpreter "${_checks}/check_imports.py" ${_binary_args})
+  add_test(NAME no_network_selftest COMMAND Python3::Interpreter "${_checks}/check_imports.py" --self-test)
+endif()
+
+# The leak check on a planted word, key and history; it is run over the real tree by `gsdf verify` (leaks).
+add_test(NAME leakcheck_selftest COMMAND Python3::Interpreter "${_checks}/leakcheck.py" --self-test)

@@ -1,0 +1,9 @@
+{
+  "rates_hz": { "value": [44100, 48000, 96000], "source": "REQ-07, rule P2: the rates a host runs at" },
+  "block_sizes": { "value": [1, 37, 8192], "source": "1: smallest block a host sends. 37: odd prime, no common factor with the 10 ms ramp lengths 441/480/960 samples, so ramps cross block edges. 8192: largest block the SDK provisions for (LV2's 8192-frame slice, clap_wrapper.h bypass-ring comment)" },
+  "levels_dbfs": { "value": [-40, -18, 0], "source": "REQ-07: quiet, EBU R68 line-up level, full scale" },
+  "tone_hz": { "value": 997, "source": "AES17 test frequency, not a sub-multiple of common rates" },
+  "ramp_ms": { "value": 10, "source": "gsdf::GainT, shaping.h" },
+  "float_rel_eps": { "value": 1e-5, "source": "float32 epsilon 1.19e-7 x ~10 operations per sample, rounded outward" },
+  "level_tol_db": { "value": 0.01, "source": "worst RMS error of a sine over a window of >= 0.25 s at 997 Hz is 1/(4*pi*249) = 3.2e-4 relative = 0.003 dB; rounded outward" }
+}

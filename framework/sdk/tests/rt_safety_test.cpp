@@ -13,14 +13,24 @@
 // itself. One module, one heap, one operator new, and that operator new is
 // ours, so every allocation the wrapper or the DSP makes is counted.
 //
+// Two counters, armed around the same calls. The operator-new counter is the
+// portable part and runs everywhere. On macOS the audio-thread guard
+// (gsdf_use_rtguard, <gsdf/testing/rtguard.h>) also counts every malloc, free,
+// lock and file call the armed thread makes, by dyld interposing, and the
+// audit fails on any of them. The guard proves it can see before it is trusted:
+// the harness makes one of each on purpose first.
+//
 // What it cannot see, stated plainly rather than left to be assumed:
 //
-//   * malloc() called directly, bypassing operator new. Nothing in the SDK
-//     does this, but a third-party decoder might.
-//   * locks. Counting mutex acquisitions portably needs a platform hook this
-//     does not have; the SDK takes no locks in process() by construction, and
-//     that remains an argument rather than a measurement.
+//   * off macOS, malloc() called directly (bypassing operator new), and every
+//     free, lock and file call: those are counted on macOS only, and a run
+//     elsewhere says so rather than passing silently.
+//   * a call that goes by a route the guard does not interpose (a raw system
+//     call, a lock built on a bare atomic spin).
 //   * the GUI thread, which is main-thread by contract and allowed to allocate.
+//
+// Optional arguments: --rates <a,b,...> and --blocks <a,b,...> replace the
+// built-in rate and block-size grid, so a project can audit at its own.
 //
 // Allocation during activate() and prepare() is CORRECT and expected: that is
 // what those calls are for. The counter is armed only around the calls CLAP
@@ -36,6 +46,13 @@
 
 #include <clap/clap.h>
 #include <gsdf/plugin.h>
+
+#if defined(GSDF_RTGUARD)
+#include <dlfcn.h>  // dladdr: naming the call site of the first violation
+#include <pthread.h>
+
+#include <gsdf/testing/rtguard.h>
+#endif
 
 // Defined by clap_wrapper.h inside the plugin's own translation unit, which
 // this binary compiles into itself. A built plugin does not export it.
@@ -54,6 +71,54 @@ void check(bool ok, const char* what) {
   if (!ok) ++g_failures;
   std::printf("  %-4s %s\n", ok ? "ok" : "FAIL", what);
 }
+
+// Both counters, armed and disarmed together: the guard is on the calling
+// thread, the operator-new counter is process-wide, and both must cover exactly
+// the calls CLAP marks [audio-thread].
+void armAll() {
+  g_armed.store(true);
+#if defined(GSDF_RTGUARD)
+  gsdf_rtguard_arm();
+#endif
+}
+void disarmAll() {
+#if defined(GSDF_RTGUARD)
+  gsdf_rtguard_disarm();
+#endif
+  g_armed.store(false);
+}
+
+#if defined(GSDF_RTGUARD)
+gsdf_rt_counts guardCounts() {
+  gsdf_rt_counts c;
+  gsdf_rtguard_counts(&c);
+  return c;
+}
+
+// The harness must see its own deliberate violations, else a pass means nothing.
+bool guardSelfCheck() {
+  const gsdf_rt_counts a = guardCounts();
+  gsdf_rtguard_arm();
+  // Through volatile function pointers: the compiler may delete a visible malloc/free pair.
+  void* (*volatile mallocFn)(size_t) = std::malloc;
+  void (*volatile freeFn)(void*) = std::free;
+  void* m = mallocFn(64);
+  freeFn(m);
+  pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+  pthread_mutex_lock(&mu);
+  pthread_mutex_unlock(&mu);
+  FILE* f = std::fopen("/dev/null", "r");
+  if (f) std::fclose(f);
+  gsdf_rtguard_disarm();
+  const gsdf_rt_counts b = guardCounts();
+  bool ok = true;
+  if (b.malloc_calls <= a.malloc_calls) { std::printf("  FAIL the guard cannot see malloc\n"); ok = false; }
+  if (b.free_calls <= a.free_calls) { std::printf("  FAIL the guard cannot see free\n"); ok = false; }
+  if (b.lock_calls <= a.lock_calls) { std::printf("  FAIL the guard cannot see locks\n"); ok = false; }
+  if (b.file_calls <= a.file_calls) { std::printf("  FAIL the guard cannot see file calls\n"); ok = false; }
+  return ok;
+}
+#endif
 
 inline void countIfArmed(std::size_t n) {
   if (g_armed.load(std::memory_order_relaxed)) {
@@ -167,10 +232,48 @@ clap_output_events_t g_out = {nullptr, outPush};
 
 extern "C" const clap_plugin_entry_t clap_entry;
 
-int main() {
+namespace {
+// "a,b,c" -> numbers; false on an empty list, a non-number or a value below `lowest`.
+bool parseList(const char* text, double lowest, std::vector<double>& out) {
+  out.clear();
+  const char* p = text;
+  while (*p) {
+    char* end = nullptr;
+    const double v = std::strtod(p, &end);
+    if (end == p || v < lowest) return false;
+    out.push_back(v);
+    p = end;
+    if (*p == ',') ++p;
+    else if (*p) return false;
+  }
+  return !out.empty();
+}
+} // namespace
+
+int main(int argc, char** argv) {
   // Unbuffered, so a crash under ctest still shows the line it crashed after.
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   std::printf("── real-time safety audit ──────────────────────────────────────────────\n");
+
+  // The grid every rate/block section runs over. The defaults are the nine rates
+  // and five block sizes below; --rates and --blocks replace them.
+  static const double kDefaultRates[] = {8000.0,  22050.0,  44100.0,  48000.0, 88200.0,
+                                         96000.0, 176400.0, 192000.0, 384000.0};
+  static const double kDefaultBlocks[] = {1, 7, 64, 4096, 8192};
+  std::vector<double> rates(kDefaultRates, kDefaultRates + sizeof(kDefaultRates) / sizeof(double));
+  std::vector<double> blocks(kDefaultBlocks, kDefaultBlocks + sizeof(kDefaultBlocks) / sizeof(double));
+  for (int a = 1; a < argc; ++a) {
+    const bool isRates = std::strcmp(argv[a], "--rates") == 0;
+    const bool isBlocks = std::strcmp(argv[a], "--blocks") == 0;
+    // A rate must be positive; a block is a whole number of frames, at least one.
+    if ((isRates || isBlocks) && a + 1 < argc &&
+        parseList(argv[a + 1], 1.0, isRates ? rates : blocks)) {
+      ++a;
+      continue;
+    }
+    std::fprintf(stderr, "usage: %s [--rates a,b,...] [--blocks a,b,...]\n", argv[0]);
+    return 2;
+  }
 
   // Prove the instrument works before trusting what it says.
   //
@@ -198,6 +301,21 @@ int main() {
       return 1;
     }
   }
+
+#if defined(GSDF_RTGUARD)
+  // The same for the guard: one malloc, one free, one lock and one file call, on purpose.
+  {
+    const bool seen = guardSelfCheck();
+    gsdf_rtguard_clear_first(); // the self-check's own calls are not a violation
+    check(seen, "the guard can SEE a malloc, a free, a lock and a file call (harness self-check)");
+    if (!seen) {
+      std::printf("  the audit below would be meaningless; refusing to report a pass\n");
+      return 1;
+    }
+  }
+#else
+  std::printf("  ---- free, lock and file calls are counted on macOS only; operator new here ----\n");
+#endif
 
   // The declaration itself, before anything is asked of the plugin. A
   // default that is not on one of its control's steps, a table naming half
@@ -415,10 +533,21 @@ int main() {
   }
   plugin->stop_processing(plugin);
 
+  // Asking the plugin about its ports is main-thread work (it formats a name with snprintf,
+  // which takes a locale lock): done here, never inside the armed region.
+  bool supports64 = false;
+  if (audioPorts && nOutPorts > 0) {
+    clap_audio_port_info_t pi{};
+    supports64 = audioPorts->get(plugin, 0, false, &pi) && (pi.flags & CLAP_AUDIO_PORT_SUPPORTS_64BITS);
+  }
+
   // ── Armed ─────────────────────────────────────────────────────────────────
   g_allocs.store(0);
   g_bytes.store(0);
-  g_armed.store(true);
+#if defined(GSDF_RTGUARD)
+  const gsdf_rt_counts guardStart = guardCounts(); // totals only grow: the run is the difference
+#endif
+  armAll();
 
   plugin->start_processing(plugin);
   const long afterStart = g_allocs.load();
@@ -450,9 +579,8 @@ int main() {
   // actually offers double precision -- asking for it otherwise measures the
   // wrapper refusing, which proves nothing.
   bool ran64 = false;
-  if (audioPorts && nOutPorts > 0) {
-    clap_audio_port_info_t pi{};
-    if (audioPorts->get(plugin, 0, false, &pi) && (pi.flags & CLAP_AUDIO_PORT_SUPPORTS_64BITS)) {
+  if (supports64) {
+    {
       for (uint32_t i = 0; i < nInPorts; ++i) {
         inBuf[i].data32 = nullptr;
         inBuf[i].data64 = ptrs64[i].data();
@@ -484,7 +612,7 @@ int main() {
   plugin->stop_processing(plugin);
   const long afterStop = g_allocs.load() - after64;
 
-  g_armed.store(false);
+  disarmAll();
   const long total = g_allocs.load();
   const long bytes = g_bytes.load();
   // ──────────────────────────────────────────────────────────────────────────
@@ -513,10 +641,11 @@ int main() {
   {
     const auto* latencyExt = static_cast<const clap_plugin_latency_t*>(
         plugin->get_extension(plugin, CLAP_EXT_LATENCY));
-    static const double kRates[] = {8000.0,  22050.0,  44100.0,  48000.0, 88200.0,
-                                    96000.0, 176400.0, 192000.0, 384000.0};
-    static const uint32_t kBlocks[] = {1, 7, 64, 4096, 8192};
-    const uint32_t kBig = 8192;
+    // Room for the largest block asked for (8192 unless --blocks names more): the buffers
+    // below are sized once, before the guard is armed.
+    uint32_t kBig = 8192;
+    for (double b : blocks)
+      if ((uint32_t) b > kBig) kBig = (uint32_t) b;
 
     std::vector<std::vector<float>> bigStorage(totalPorts * kChans);
     std::vector<std::vector<float*>> bigPtrs(totalPorts);
@@ -542,8 +671,9 @@ int main() {
     bool activatedAll = true, finiteAll = true, latencyFits = true;
     double worstPeak = 0.0;
     char worst[160] = "";
-    for (double rate : kRates) {
-      for (uint32_t block : kBlocks) {
+    for (double rate : rates) {
+      for (double blockD : blocks) {
+        const uint32_t block = (uint32_t) blockD;
         if (!plugin->activate(plugin, rate, 1, block)) {
           activatedAll = false;
           std::printf("  FAIL activate(%g Hz, max %u) refused\n", rate, block);
@@ -557,7 +687,7 @@ int main() {
           }
         }
         g_allocs.store(0);
-        g_armed.store(true);
+        armAll();
         plugin->start_processing(plugin);
         double peak = 0.0;
         bool finite = true;
@@ -592,7 +722,7 @@ int main() {
             }
         }
         plugin->stop_processing(plugin);
-        g_armed.store(false);
+        disarmAll();
         const long allocs = g_allocs.load();
         if (allocs != 0)
           std::printf("  FAIL %ld allocation(s) while processing at %g Hz, max %u\n", allocs,
@@ -612,8 +742,16 @@ int main() {
     }
     std::printf("  ---- %d rate/block combinations, worst peak %.3f at %s ----\n", combos,
                 worstPeak, worst);
-    check(activatedAll, "the plugin activates at every rate from 8 kHz to 384 kHz with every "
-                        "block size from 1 to 8192");
+    {
+      double lo = rates[0], hi = rates[0], bLo = blocks[0], bHi = blocks[0];
+      for (double r : rates) { lo = r < lo ? r : lo; hi = r > hi ? r : hi; }
+      for (double b : blocks) { bLo = b < bLo ? b : bLo; bHi = b > bHi ? b : bHi; }
+      char line[200];
+      std::snprintf(line, sizeof(line),
+                    "the plugin activates at every rate from %g Hz to %g Hz with every block size "
+                    "from %g to %g", lo, hi, bLo, bHi);
+      check(activatedAll, line);
+    }
     check(finiteAll, "...and its output is finite at every one of them");
     check(worstPeak < 100.0, "...and bounded");
     check(latencyFits, "...and the latency it reports fits inside a second at every rate");
@@ -625,6 +763,33 @@ int main() {
   plugin->deactivate(plugin);
   plugin->destroy(plugin);
   clap_entry.deinit();
+
+#if defined(GSDF_RTGUARD)
+  // Everything armed above, from the first process() block to the last stop_processing().
+  {
+    const gsdf_rt_counts end = guardCounts();
+    const long m = end.malloc_calls - guardStart.malloc_calls, f = end.free_calls - guardStart.free_calls,
+               l = end.lock_calls - guardStart.lock_calls, fl = end.file_calls - guardStart.file_calls;
+    std::printf("RTGUARD malloc=%ld free=%ld lock=%ld file=%ld\n", m, f, l, fl);
+    if (m || f || l || fl) {
+      ++g_failures;
+      std::printf("RTGUARD VIOLATION: malloc=%ld free=%ld lock=%ld file=%ld\n", m, f, l, fl);
+      void* pcs[24]; // the guard keeps at most this many frames of the first violation
+      const int k = gsdf_rtguard_first(pcs, 24);
+      for (int i = 0; i < k; ++i) {
+        Dl_info info{};
+        if (dladdr(pcs[i], &info))
+          std::printf("  #%d %p %s + %ld (%s)\n", i, pcs[i], info.dli_sname ? info.dli_sname : "?",
+                      info.dli_saddr ? (long) ((char*) pcs[i] - (char*) info.dli_saddr) : 0,
+                      info.dli_fname ? info.dli_fname : "?");
+        else
+          std::printf("  #%d %p\n", i, pcs[i]);
+      }
+    } else {
+      std::printf("RTGUARD PASSED\n");
+    }
+  }
+#endif
 
   std::printf("\n%d checks, %d failure(s)\n", g_checks, g_failures);
   if (g_failures == 0) std::printf("GSDF RT SAFETY PASSED\n");

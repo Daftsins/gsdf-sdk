@@ -97,6 +97,8 @@
 #pragma once
 
 #include <algorithm>
+#include <cfloat>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -108,6 +110,8 @@
 #include <vector>
 
 #include "files.h"
+#include "json.h"
+#include "number_text.h"
 #include "path_io.h"
 #include "preset_file.h"
 #include "state_bag.h"
@@ -188,6 +192,28 @@ struct PresetFileContents {
   std::vector<uint8_t> state;
   /** The container version that wrote it. */
   uint32_t formatVersion = 0;
+};
+
+/** A preset's sound by parameter ID, in the order written, plus the plugin's
+ *  own state: what a readable preset file holds in place of a state blob. */
+struct PresetSound {
+  std::vector<std::pair<std::string, float>> params;  ///< id, plain value; file order.
+  StateBag bag;                                       ///< The plugin's own state.
+};
+
+/** Turns a state blob ("SNRS...") into a sound by id and back. The wrapper
+ *  provides it, because only the wrapper knows the parameter table and the
+ *  blob layout. A store given a valid codec writes readable text. */
+struct PresetStateCodec {
+  std::function<bool(const std::vector<uint8_t>& state, PresetSound& out, std::string* why)> split;
+  std::function<bool(const PresetSound& in, std::vector<uint8_t>& state, std::string* why)> join;
+  bool valid() const { return split && join; }
+};
+
+/** What a plugin asks of its presets: its own folder, and readable text. */
+struct PresetOptions {
+  std::string userFolder;  ///< Replaces the default folder when not empty.
+  bool readable = false;   ///< Write presets as JSON text, not the binary container.
 };
 
 namespace detail {
@@ -421,6 +447,65 @@ inline bool fileSizeOf(const std::string& path, uint64_t* size) {
 inline bool isRegularFile(const std::string& path) {
   uint64_t size = 0;
   return fileSizeOf(path, &size);
+}
+
+/** A folder's one true path -- symlinks and "." / ".." resolved -- so the
+ *  scan can tell it has been in a folder before, whatever route led there.
+ *  The path itself, unchanged, when it cannot be resolved. */
+inline std::string canonicalFolder(const std::string& path) {
+#if defined(_WIN32)
+  const HANDLE h = CreateFileW(pathio::widenPath(path.c_str()).c_str(), 0,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                               FILE_FLAG_BACKUP_SEMANTICS, nullptr);  // BACKUP_SEMANTICS: what opens a directory
+  if (h == INVALID_HANDLE_VALUE) return path;
+  std::wstring buffer(MAX_PATH, L'\0');
+  DWORD n = GetFinalPathNameByHandleW(h, &buffer[0], (DWORD) buffer.size(), VOLUME_NAME_DOS);
+  if (n >= buffer.size()) {  // too small: n is the size needed, with the terminator
+    buffer.assign((size_t) n, L'\0');
+    n = GetFinalPathNameByHandleW(h, &buffer[0], (DWORD) buffer.size(), VOLUME_NAME_DOS);
+  }
+  CloseHandle(h);
+  if (n == 0 || n >= buffer.size()) return path;
+  buffer.resize(n);
+  return pathio::narrow(buffer);
+#else
+  char* resolved = ::realpath(path.c_str(), nullptr);  // POSIX.1-2008: allocates the result
+  if (!resolved) return path;
+  const std::string out = resolved;
+  std::free(resolved);
+  return out;
+#endif
+}
+
+/**
+ * Whether `group` may name a subfolder of the store's folder, and the form
+ * it is stored in ('/'-separated, no trailing separator). Not an absolute
+ * path, no backslash, no "." or ".." or empty part, no control character and
+ * none of < > : " | ? * (which Windows refuses in a folder name): a group is
+ * a place inside the folder, and anything that could leave it is refused.
+ */
+inline bool normaliseGroup(const std::string& group, std::string* out) {
+  std::string clean = group;
+  while (!clean.empty() && clean.back() == '/') clean.pop_back();
+  if (clean.empty()) {
+    if (out) out->clear();
+    return true;
+  }
+  if (clean[0] == '/') return false;
+  size_t start = 0;
+  while (start <= clean.size()) {
+    size_t end = clean.find('/', start);
+    if (end == std::string::npos) end = clean.size();
+    const std::string part = clean.substr(start, end - start);
+    if (part.empty() || part == "." || part == "..") return false;
+    for (unsigned char c : part)
+      if (c < 0x20 || c == 0x7F || c == '\\' || c == '<' || c == '>' || c == ':' || c == '"' || c == '|' ||
+          c == '?' || c == '*')
+        return false;
+    start = end + 1;
+  }
+  if (out) *out = clean;
+  return true;
 }
 
 /**
@@ -779,6 +864,312 @@ inline std::vector<uint8_t> encodePresetFile(const PresetMetadata& m, const std:
 namespace detail {
 namespace presets {
 
+/** The text format's own version, and the oldest reader that can follow it. */
+constexpr int kTextFormatVersion = 1;
+constexpr int kTextOldestReader = 1;
+
+/** A file made by encodePresetFile starts with these four bytes. */
+inline bool hasBinaryMagic(const uint8_t* data, size_t size) {
+  return data && size >= 4 && std::memcmp(data, "SNRP", 4) == 0;
+}
+
+/** `text` as a quoted, escaped JSON string. */
+inline std::string jsonQuote(const std::string& text) { return JsonValue(text).toString(); }
+
+/** A double as a float. A plain cast is undefined past FLT_MAX, which a
+ *  decimal like 3.40282347e+38 (FLT_MAX at 9 digits) is, so the range is
+ *  handled here: below 2^128 - 2^103 -- the point IEEE 754 round-to-nearest
+ *  turns into infinity -- it is FLT_MAX; at or above, it is clamped to FLT_MAX
+ *  too, because a file value beyond float range is still a finite number the
+ *  reader keeps. */
+inline float doubleToFloat(double d) {
+  if (d > (double) FLT_MAX) return FLT_MAX;
+  if (d < -(double) FLT_MAX) return -FLT_MAX;
+  return (float) d;
+}
+
+inline bool sameBits(float a, float b) { return std::memcmp(&a, &b, sizeof(float)) == 0; }
+
+/** The shortest of %.6g ... %.9g that reads back as the same float, through
+ *  numtext so a host's comma locale cannot print "0,1". FLT_DECIMAL_DIG (9,
+ *  IEEE 754 binary32) digits always round-trip; fewer are tried first only so
+ *  a file reads "-7.5" and not "-7.50000000". False for NaN and Inf: JSON has
+ *  neither. */
+inline bool floatText(float v, std::string* out) {
+  if (!std::isfinite(v)) return false;
+  for (int digits = FLT_DIG; digits <= FLT_DECIMAL_DIG; ++digits) {
+    char format[8];
+    std::snprintf(format, sizeof(format), "%%.%dg", digits);
+    char buffer[64];
+    numtext::format(buffer, sizeof(buffer), (double) v, format);
+    const size_t length = std::strlen(buffer);
+    double back = 0.0;
+    if (numtext::parse(buffer, length, &back) == length && sameBits(doubleToFloat(back), v)) {
+      *out = buffer;
+      return true;
+    }
+  }
+  return false;
+}
+
+// ── Reading the order of an object's keys ──
+// JsonValue keeps object keys sorted. A file's parameters and state are
+// written in the plugin's order, and the state blob must come back byte for
+// byte, so the order is read from the text -- after JsonValue has accepted it,
+// so this only ever walks well-formed JSON.
+
+inline size_t skipSpace(const std::string& t, size_t i) {
+  while (i < t.size() && (t[i] == ' ' || t[i] == '\t' || t[i] == '\n' || t[i] == '\r')) ++i;
+  return i;
+}
+/** From the opening quote at `i` to just past the closing one. */
+inline size_t skipJsonString(const std::string& t, size_t i) {
+  ++i;
+  while (i < t.size() && t[i] != '"') i += (t[i] == '\\') ? 2 : 1;
+  return i < t.size() ? i + 1 : t.size();
+}
+/** From the start of any value at `i` to just past it. */
+inline size_t skipJsonValue(const std::string& t, size_t i) {
+  if (i >= t.size()) return t.size();
+  if (t[i] == '"') return skipJsonString(t, i);
+  if (t[i] == '{' || t[i] == '[') {
+    int depth = 0;
+    while (i < t.size()) {
+      if (t[i] == '"') { i = skipJsonString(t, i); continue; }
+      if (t[i] == '{' || t[i] == '[') ++depth;
+      if (t[i] == '}' || t[i] == ']') {
+        if (--depth == 0) return i + 1;
+      }
+      ++i;
+    }
+    return t.size();
+  }
+  while (i < t.size() && t[i] != ',' && t[i] != '}' && t[i] != ']' && t[i] != ' ' && t[i] != '\n' &&
+         t[i] != '\r' && t[i] != '\t')
+    ++i;
+  return i;
+}
+/** Calls `each(key, valueStart)` for the members of the object at `i`, in
+ *  file order; stops when it returns true. */
+template <typename Each>
+inline void walkObject(const std::string& t, size_t i, Each each) {
+  i = skipSpace(t, i);
+  if (i >= t.size() || t[i] != '{') return;
+  ++i;
+  while (i < t.size()) {
+    i = skipSpace(t, i);
+    if (i >= t.size() || t[i] == '}') return;
+    if (t[i] == ',') { ++i; continue; }
+    if (t[i] != '"') return;
+    const size_t keyEnd = skipJsonString(t, i);
+    const std::string key = JsonValue::parse(t.substr(i, keyEnd - i)).asString();
+    i = skipSpace(t, keyEnd);
+    if (i >= t.size() || t[i] != ':') return;
+    i = skipSpace(t, i + 1);
+    if (each(key, i)) return;
+    i = skipJsonValue(t, i);
+  }
+}
+/** The keys of the object that is the top-level member `member`, in file
+ *  order, each once; empty when there is no such object. */
+inline std::vector<std::string> memberKeysInOrder(const std::string& text, const char* member) {
+  std::vector<std::string> keys;
+  walkObject(text, 0, [&](const std::string& key, size_t at) {
+    if (key != member) return false;
+    walkObject(text, at, [&](const std::string& inner, size_t) {
+      if (std::find(keys.begin(), keys.end(), inner) == keys.end()) keys.push_back(inner);
+      return false;
+    });
+    return true;
+  });
+  return keys;
+}
+
+inline bool isInteger(const JsonValue& v, double* out) {
+  if (!v.isNumber()) return false;
+  const double d = v.asNumber();
+  if (!(d >= -9e15 && d <= 9e15) || d != std::floor(d)) return false;
+  *out = d;
+  return true;
+}
+
+} // namespace presets
+} // namespace detail
+
+/**
+ * A preset as readable text: JSON, 2-space indent, one key per line. See the
+ * plan for the layout; the metadata is held to the caps the binary container
+ * holds it to, so the two kinds of file say the same things. A parameter
+ * that is NaN or infinite is left out, because JSON has neither.
+ */
+inline std::string encodePresetText(const PresetMetadata& m, const PresetSound& sound) {
+  using namespace detail::presets;
+  std::string out = "{\n";
+  out += "  \"gsdfPreset\": " + std::to_string(kTextFormatVersion) + ",\n";
+  out += "  \"oldestReader\": " + std::to_string(kTextOldestReader) + ",\n";
+  out += "  \"name\": " + jsonQuote(cleanPresetName(m.name)) + ",\n";
+  out += "  \"plugin\": " + jsonQuote(cleanText(m.pluginId, kMaxShortTextBytes, false)) + ",\n";
+  if (!m.pluginVersion.empty())
+    out += "  \"pluginVersion\": " + jsonQuote(cleanText(m.pluginVersion, kMaxShortTextBytes, false)) + ",\n";
+  out += "  \"sdkVersion\": " +
+         jsonQuote(m.sdkVersion.empty() ? std::string(GSDF_SDK_VERSION_STRING)
+                                        : cleanText(m.sdkVersion, kMaxShortTextBytes, false)) + ",\n";
+  if (!m.author.empty()) out += "  \"author\": " + jsonQuote(cleanText(m.author, kMaxShortTextBytes, false)) + ",\n";
+  if (!m.comment.empty()) out += "  \"comment\": " + jsonQuote(cleanText(m.comment, kMaxCommentBytes, true)) + ",\n";
+  if (!m.category.empty())
+    out += "  \"category\": " + jsonQuote(cleanText(m.category, kMaxShortTextBytes, false)) + ",\n";
+  std::vector<std::string> tags;
+  for (const std::string& t : m.tags) {
+    const std::string clean = cleanText(t, kMaxShortTextBytes, false);
+    if (!clean.empty() && tags.size() < kMaxTags) tags.push_back(clean);
+  }
+  if (!tags.empty()) {
+    out += "  \"tags\": [";
+    for (size_t i = 0; i < tags.size(); ++i) out += (i ? ", " : "") + jsonQuote(tags[i]);
+    out += "],\n";
+  }
+  if (m.factoryIndex >= 0) out += "  \"factoryIndex\": " + std::to_string(m.factoryIndex) + ",\n";
+  out += "  \"created\": " + std::to_string(m.created) + ",\n";
+  out += "  \"modified\": " + std::to_string(m.modified) + ",\n";
+
+  std::vector<std::string> lines, seen;
+  for (const auto& p : sound.params) {
+    std::string number;
+    if (p.first.empty() || !floatText(p.second, &number)) continue;
+    if (std::find(seen.begin(), seen.end(), p.first) != seen.end()) continue;  // one key, once
+    seen.push_back(p.first);
+    lines.push_back("    " + jsonQuote(p.first) + ": " + number);
+  }
+  if (lines.empty()) {
+    out += "  \"params\": {},\n";
+  } else {
+    out += "  \"params\": {\n";
+    for (size_t i = 0; i < lines.size(); ++i) out += lines[i] + (i + 1 < lines.size() ? ",\n" : "\n");
+    out += "  },\n";
+  }
+  lines.clear();
+  for (size_t i = 0; i < sound.bag.size(); ++i) {
+    const std::string value = sound.bag.valueAt(i);
+    std::string v;
+    if (sound.bag.valueIsText(i)) {
+      v = jsonQuote(value);
+    } else {
+      v = "{ \"base64\": " + jsonQuote(Base64::encode((const uint8_t*) value.data(), value.size())) + " }";
+    }
+    lines.push_back("    " + jsonQuote(sound.bag.keyAt(i)) + ": " + v);
+  }
+  if (lines.empty()) {
+    out += "  \"state\": {}\n";
+  } else {
+    out += "  \"state\": {\n";
+    for (size_t i = 0; i < lines.size(); ++i) out += lines[i] + (i + 1 < lines.size() ? ",\n" : "\n");
+    out += "  }\n";
+  }
+  out += "}\n";
+  return out;
+}
+
+/**
+ * Read a readable preset. Refuses, with a reason a user can act on, anything
+ * that is not a JSON object with an integer "gsdfPreset", anything saved by a
+ * newer format ("oldestReader" above 1), and anything past the one size cap
+ * both kinds of file share. Keys it does not know are ignored, so a later
+ * version can add fields. Every parameter with a finite number is kept, ids
+ * this plugin does not have included: dropping those is the wrapper's call.
+ */
+inline bool decodePresetText(const uint8_t* data, size_t size, PresetMetadata* meta, PresetSound* sound,
+                             std::string* why) {
+  using namespace detail::presets;
+  auto fail = [why](const char* reason) {
+    if (why) *why = reason;
+    return false;
+  };
+  if (meta) *meta = PresetMetadata();
+  if (sound) *sound = PresetSound();
+  if (!data || size == 0) return fail("the file is empty");
+  if (size > kMaxFileBytes) return fail("larger than any preset");
+  size_t at = 0;
+  if (size >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) at = 3;  // UTF-8 byte order mark
+  while (at < size && (data[at] == ' ' || data[at] == '\t' || data[at] == '\n' || data[at] == '\r')) ++at;
+  if (at >= size || data[at] != '{') return fail("not a GSDF preset: a readable preset starts with {");
+  const std::string text((const char*) data + at, size - at);
+  std::string error;
+  const JsonValue root = JsonValue::parse(text, &error);
+  if (!error.empty()) {
+    if (why) *why = "damaged: it is not valid JSON (" + error + ")";
+    return false;
+  }
+  if (!root.isObject()) return fail("not a GSDF preset: it is not a JSON object");
+  double number = 0.0;
+  if (!isInteger(root["gsdfPreset"], &number) || number < 1)
+    return fail("not a GSDF preset: it has no \"gsdfPreset\" format number");
+  if (root.has("oldestReader")) {
+    double oldest = 0.0;
+    if (!isInteger(root["oldestReader"], &oldest) || oldest < 1)
+      return fail("damaged: \"oldestReader\" is not a whole number of 1 or more");
+    if (oldest > kTextOldestReader)
+      return fail("saved by a newer version of the preset format, which this version cannot read");
+  }
+
+  PresetMetadata m;
+  auto str = [&](const char* key, size_t cap, bool lines) {
+    const JsonValue& v = root[key];
+    return v.isString() ? cleanText(v.asString(), cap, lines) : std::string();
+  };
+  m.name = cleanPresetName(root["name"].isString() ? root["name"].asString() : std::string());
+  m.author = str("author", kMaxShortTextBytes, false);
+  m.comment = str("comment", kMaxCommentBytes, true);
+  m.category = str("category", kMaxShortTextBytes, false);
+  m.pluginId = str("plugin", kMaxShortTextBytes, false);
+  m.pluginVersion = str("pluginVersion", kMaxShortTextBytes, false);
+  m.sdkVersion = str("sdkVersion", kMaxShortTextBytes, false);
+  const JsonValue& tags = root["tags"];
+  if (tags.isArray())
+    for (size_t i = 0; i < tags.size() && m.tags.size() < kMaxTags; ++i) {
+      const std::string tag =
+          tags.at(i).isString() ? cleanText(tags.at(i).asString(), kMaxShortTextBytes, false) : std::string();
+      if (!tag.empty()) m.tags.push_back(tag);
+    }
+  if (isInteger(root["created"], &number)) m.created = (int64_t) number;
+  if (isInteger(root["modified"], &number)) m.modified = (int64_t) number;
+  if (isInteger(root["factoryIndex"], &number) && number >= 0 && number < 100000) m.factoryIndex = (int) number;
+
+  PresetSound s;
+  const JsonValue& params = root["params"];
+  if (params.isObject()) {
+    std::vector<std::string> order = memberKeysInOrder(text, "params");
+    for (const auto& member : params.members())  // anything the scan missed, sorted, after the rest
+      if (std::find(order.begin(), order.end(), member.first) == order.end()) order.push_back(member.first);
+    for (const std::string& key : order) {
+      const JsonValue& v = params[key];
+      if (v.isNumber() && std::isfinite(v.asNumber())) s.params.emplace_back(key, doubleToFloat(v.asNumber()));
+    }
+  }
+  const JsonValue& state = root["state"];
+  if (state.isObject()) {
+    std::vector<std::string> order = memberKeysInOrder(text, "state");
+    for (const auto& member : state.members())
+      if (std::find(order.begin(), order.end(), member.first) == order.end()) order.push_back(member.first);
+    for (const std::string& key : order) {
+      const JsonValue& v = state[key];
+      if (key.empty()) continue;
+      if (v.isString()) {
+        s.bag.setString(key.c_str(), v.asString());
+      } else if (v.isObject() && v["base64"].isString()) {
+        std::vector<uint8_t> bytes;
+        if (!Base64::decode(v["base64"].asString(), bytes)) return fail("damaged: a state value is not valid base64");
+        s.bag.setBytes(key.c_str(), bytes.data(), bytes.size());
+      }
+    }
+  }
+  if (meta) *meta = std::move(m);
+  if (sound) *sound = std::move(s);
+  return true;
+}
+
+namespace detail {
+namespace presets {
+
 /** The header and metadata, refused with a reason. `fileSize` is the size of
  *  the whole file, which `data` may be only the start of. */
 inline bool decodeHead(const uint8_t* data, size_t available, uint64_t fileSize, PresetMetadata* meta,
@@ -849,17 +1240,35 @@ inline bool decodeHead(const uint8_t* data, size_t available, uint64_t fileSize,
 } // namespace presets
 } // namespace detail
 
-/**
- * Read a preset file's bytes back. Refuses -- leaving `out` empty and saying
- * why -- anything that is not a whole, undamaged preset holding a GSDF
- * plugin state: a preset applied half-way is worse than one not applied.
- * Never trusts a size from the file: every length is checked against what is
- * actually there before it is used.
- */
-inline bool decodePresetFile(const uint8_t* data, size_t size, PresetFileContents* out,
-                             std::string* why = nullptr) {
-  using namespace detail::presets;
+namespace detail {
+namespace presets {
+
+/** Either kind of preset file, by its first bytes. Text needs `codec` to
+ *  become a state blob: without one it is refused, because only the plugin
+ *  knows its own parameter table. */
+inline bool decodeAnyPreset(const uint8_t* data, size_t size, const PresetStateCodec* codec,
+                            PresetFileContents* out, std::string* why) {
   if (out) *out = PresetFileContents();
+  if (!hasBinaryMagic(data, size)) {
+    PresetMetadata meta;
+    PresetSound sound;
+    if (!decodePresetText(data, size, &meta, &sound, why)) return false;
+    if (!codec || !codec->valid()) {
+      if (why) *why = "a readable preset can only be loaded by its plugin";
+      return false;
+    }
+    std::vector<uint8_t> state;
+    if (!codec->join(sound, state, why)) {
+      if (why && why->empty()) *why = "the plugin could not build its state from the preset";
+      return false;
+    }
+    if (out) {
+      out->metadata = std::move(meta);
+      out->state = std::move(state);
+      out->formatVersion = (uint32_t) kTextFormatVersion;
+    }
+    return true;
+  }
   PresetMetadata meta;
   uint32_t version = 0, metaSize = 0;
   uint64_t stateSize = 0;
@@ -881,15 +1290,38 @@ inline bool decodePresetFile(const uint8_t* data, size_t size, PresetFileContent
   return true;
 }
 
+} // namespace presets
+} // namespace detail
+
+/**
+ * Read a preset file's bytes back. Refuses -- leaving `out` empty and saying
+ * why -- anything that is not a whole, undamaged preset holding a GSDF
+ * plugin state: a preset applied half-way is worse than one not applied.
+ * Never trusts a size from the file: every length is checked against what is
+ * actually there before it is used.
+ *
+ * Both kinds of file are read, told apart by their first bytes ("SNRP" is the
+ * binary container). A readable (text) preset is refused here, because it
+ * becomes a state blob only through its plugin's PresetStateCodec: use
+ * readPresetFile with one.
+ */
+inline bool decodePresetFile(const uint8_t* data, size_t size, PresetFileContents* out,
+                             std::string* why = nullptr) {
+  return detail::presets::decodeAnyPreset(data, size, nullptr, out, why);
+}
+
 /** Read the preset file at `path` (UTF-8) and decode it with
  *  decodePresetFile's checks, checksum included. A file larger than any
  *  preset (256 MB) is refused before it is read in full. False with the
  *  reason in `why` when the file cannot be read or is not a whole preset;
- *  `out` is meaningful only on true. Main thread: it reads the file. */
-inline bool readPresetFile(const std::string& path, PresetFileContents* out, std::string* why = nullptr) {
+ *  `out` is meaningful only on true. A readable preset loads only with a
+ *  `codec` (valid()); without one it is refused. Main thread: it reads the
+ *  file. */
+inline bool readPresetFile(const std::string& path, PresetFileContents* out, std::string* why = nullptr,
+                           const PresetStateCodec* codec = nullptr) {
   std::vector<uint8_t> bytes;
   if (!detail::presets::readWholeFile(path, bytes, detail::presets::kMaxFileBytes, why)) return false;
-  return decodePresetFile(bytes.data(), bytes.size(), out, why);
+  return detail::presets::decodeAnyPreset(bytes.data(), bytes.size(), codec, out, why);
 }
 
 /**
@@ -911,6 +1343,15 @@ inline bool readPresetMetadata(const std::string& path, PresetMetadata* out, std
   }
   std::vector<uint8_t> head(kHeaderBytes);
   head.resize(std::fread(head.data(), 1, kHeaderBytes, f));
+  if (!hasBinaryMagic(head.data(), head.size())) {
+    // A readable preset: the whole file is the metadata's neighbourhood, and
+    // it is small. Read on from where the head stopped, under the one cap.
+    std::fclose(f);
+    std::vector<uint8_t> bytes;
+    if (!readWholeFile(path, bytes, kMaxFileBytes, why)) return false;
+    PresetSound ignored;
+    return decodePresetText(bytes.data(), bytes.size(), out, &ignored, why);
+  }
   if (head.size() < kHeaderBytes || total < kHeaderBytes + kTrailerBytes) {
     std::fclose(f);
     if (why) *why = "too short to be a preset file";
@@ -958,6 +1399,32 @@ inline std::string defaultUserPresetFolder(const std::string& vendor, const std:
 #else
   return joinPath(joinPath(joinPath(base, v), p), "presets");
 #endif
+}
+
+/** `Music/Vendor/Plugin/Presets` under the user's Music folder: where a musician
+ *  looks for their own files, rather than the OS's preset place. The Music
+ *  folder is $GSDF_PRESET_ROOT when set (the same override
+ *  defaultUserPresetFolder honours), else `$HOME/Music`, else the Music folder
+ *  under %USERPROFILE%. Vendor and plugin are cleaned by presetFileStem; an
+ *  empty vendor is "GSDF". Empty with no home at all, which makes the SDK use
+ *  its own default. */
+inline std::string musicPresetFolder(const std::string& vendor, const std::string& plugin) {
+  const std::string v = presetFileStem(vendor.empty() ? std::string("GSDF") : vendor);
+  const std::string p = presetFileStem(plugin);
+  std::string music = pathio::environment("GSDF_PRESET_ROOT");
+  if (music.empty()) {
+    std::string home = pathio::environment("HOME");
+    if (home.empty()) home = pathio::environment("USERPROFILE");
+    if (home.empty()) return std::string();
+    music = joinPath(home, "Music");
+  }
+  return joinPath(joinPath(joinPath(music, v), p), "Presets");
+}
+
+/** What a plugin's `presetOptions` hook returns to keep its presets as
+ *  readable text files in the Music folder (musicPresetFolder). */
+inline PresetOptions musicFolderPresets(const char* vendor, const char* plugin) {
+  return PresetOptions{musicPresetFolder(vendor ? vendor : "", plugin ? plugin : ""), true};
 }
 
 /** Where syncFactoryPresetFiles keeps the factory presets as files: the OS's
@@ -1205,8 +1672,14 @@ public:
      *  shows is checked, the checksum only when the preset is loaded. */
     PresetMetadata metadata;
     std::string path;  ///< The whole path, UTF-8: what to open.
-    /** The file's name with its extension: what a selection is kept by. */
+    /** The file's path RELATIVE to the store's folder, '/'-separated, with its
+     *  extension ("Drums/Kicks/Sub.gsdfpreset"): what a selection is kept by.
+     *  A file in the folder itself is just its name, as in SDK 2.0.0, so a
+     *  selection saved then still matches. */
     std::string fileName;
+    /** The subfolder it is in, relative to the store's folder, '/'-separated;
+     *  empty for the folder itself. The preset's group. */
+    std::string group;
     uint64_t fileSize = 0;      ///< In bytes, at the scan.
     int64_t fileModified = 0;   ///< Last write, Unix seconds; 0 where the platform did not say.
   };
@@ -1262,6 +1735,17 @@ public:
   /** Written into the presets this store saves, when the caller gives none. */
   void setAuthor(const std::string& author) { author_ = author; }
 
+  /** How a state blob becomes a readable preset and back. With a valid codec
+   *  every write this store makes (save, overwrite, duplicate, import,
+   *  rename) is a readable text file: the blob it is given is split into
+   *  parameters by id and the plugin's own state. With none -- the default --
+   *  the store writes the binary container, exactly as SDK 2.0.0 did. Files
+   *  of either kind are listed and read in both cases; reading a readable one
+   *  needs the codec. */
+  void setStateCodec(PresetStateCodec codec) { codec_ = std::move(codec); }
+  /** The codec setStateCodec() gave; not valid() when none was. */
+  const PresetStateCodec& stateCodec() const { return codec_; }
+
   /** Where a deleted preset goes, when it goes to the trash. Empty means the
    *  system's (moveFileToTrash); a plugin with its own "recently deleted"
    *  folder, or a test that must not fill the user's Recycle Bin, sets it. */
@@ -1280,10 +1764,14 @@ public:
   const std::vector<Refusal>& refused() const { return refused_; }
 
   /**
-   * Read the folder again. True when the list changed.
+   * Read the folder again, and the folders inside it. True when the list
+   * changed.
    *
-   * Sorted by name, case-blind, the way every preset browser sorts: the order
-   * a user can predict, and the same on every filesystem.
+   * Sorted the way every preset browser sorts: the folder's own presets
+   * first, then each subfolder (a group) in case-blind order of its path, and
+   * within one by name, case-blind -- the order a user can predict, and the
+   * same on every filesystem. A folder reached twice (a symlink back up the
+   * tree) is read once, by its canonical path.
    */
   bool rescan() {
     scanned_ = true;
@@ -1295,45 +1783,15 @@ public:
       // every couple of seconds must not cost a million string comparisons.
       std::map<std::string, size_t> byPath;
       for (size_t i = 0; i < cache_.size(); ++i) byPath[cache_[i].path] = i;
-      for (const FileEntry& f : listDirectory(folder_, {userPresetExtension()}, false, false)) {
-        const Cached* known = nullptr;
-        const auto hit = byPath.find(f.path);
-        if (hit != byPath.end()) {
-          const Cached& c = cache_[hit->second];
-          if (c.size == f.sizeInBytes && c.modified == f.modifiedTime) known = &c;
-        }
-        Cached c;
-        if (known) {
-          c = *known;
-        } else {
-          c.path = f.path;
-          c.size = f.sizeInBytes;
-          c.modified = f.modifiedTime;
-          c.ok = readPresetMetadata(f.path, &c.metadata, &c.reason);
-          if (c.ok && !pluginId_.empty() && c.metadata.pluginId != pluginId_) {
-            c.ok = false;
-            c.reason = "it is a preset for another plugin (" + c.metadata.pluginId + ")";
-          }
-        }
-        cache.push_back(c);
-        if (!c.ok) {
-          refused.push_back({f.path, c.reason});
-          continue;
-        }
-        Entry e;
-        e.metadata = c.metadata;
-        e.path = f.path;
-        e.fileName = f.name;
-        e.fileSize = f.sizeInBytes;
-        e.fileModified = f.modifiedTime;
-        if (e.metadata.name.empty()) {
-          const std::string ext = userPresetExtension();
-          e.metadata.name = f.name.substr(0, f.name.size() - ext.size());
-        }
-        fresh.push_back(std::move(e));
-      }
+      std::vector<std::string> entered;
+      scanFolder(folder_, std::string(), byPath, entered, fresh, refused, cache);
     }
     std::stable_sort(fresh.begin(), fresh.end(), [](const Entry& a, const Entry& b) {
+      if (a.group != b.group) {
+        if (a.group.empty() || b.group.empty()) return a.group.empty();
+        if (!detail::presets::equalsIgnoringAsciiCase(a.group, b.group)) return asciiLess(a.group, b.group);
+        return a.group < b.group;
+      }
       if (!detail::presets::equalsIgnoringAsciiCase(a.metadata.name, b.metadata.name))
         return asciiLess(a.metadata.name, b.metadata.name);
       return asciiLess(a.fileName, b.fileName);
@@ -1357,13 +1815,30 @@ public:
     return -1;
   }
 
-  /** The index in entries() of the preset whose file is called `name`,
-   *  extension included ("Bass.gsdfpreset"), or -1. Compared as
-   *  indexOfPath() compares. */
+  /** The index in entries() of the preset whose file is `name`, the path
+   *  relative to the folder with its extension ("Bass.gsdfpreset",
+   *  "Drums/Kicks/Sub.gsdfpreset"), or -1. Compared as indexOfPath()
+   *  compares. */
   int indexOfFileName(const std::string& name) const {
     for (size_t i = 0; i < entries_.size(); ++i)
       if (detail::presets::samePath(entries_[i].fileName, name)) return (int) i;
     return -1;
+  }
+
+  /** `path` as an Entry::fileName is written: relative to the folder,
+   *  '/'-separated. A path outside the folder gives just its last
+   *  component. */
+  std::string relativeFileName(const std::string& path) const {
+    std::string rel = path, base = folder_;
+    for (char& c : rel)
+      if (c == '\\') c = '/';
+    for (char& c : base)
+      if (c == '\\') c = '/';
+    while (!base.empty() && base.back() == '/') base.pop_back();
+    if (!base.empty() && rel.size() > base.size() + 1 && rel[base.size()] == '/' &&
+        detail::presets::samePath(rel.substr(0, base.size()), base))
+      return rel.substr(base.size() + 1);
+    return fileName(path);
   }
 
   /** By name: exactly first, then ignoring ASCII case. */
@@ -1375,18 +1850,28 @@ public:
     return -1;
   }
 
-  /** Whether a preset other than `except` already has this name, ignoring
-   *  ASCII case: two presets the user cannot tell apart in a list are one
-   *  mistake waiting to be made. */
-  bool nameExists(const std::string& name, int except = -1) const {
-    const std::string clean = cleanPresetName(name);
-    for (size_t i = 0; i < entries_.size(); ++i)
-      if ((int) i != except && detail::presets::equalsIgnoringAsciiCase(entries_[i].metadata.name, clean))
-        return true;
-    return false;
+  /** Whether a preset other than `except` already has this name IN `group`
+   *  (the folder itself when empty), ignoring ASCII case: two presets the
+   *  user cannot tell apart in one list are one mistake waiting to be made.
+   *  The same name in two groups is fine. */
+  bool nameExists(const std::string& name, int except = -1, const std::string& group = std::string()) const {
+    return indexOfNameInGroup(cleanPresetName(name), group, except) >= 0;
   }
 
-  /** "Bass", or "Bass (2)", "Bass (3)"... -- the first no preset has.
+  /** The index of the preset called `name` in `group`: exactly first, then
+   *  ignoring ASCII case, skipping `except`; -1 when there is none. */
+  int indexOfNameInGroup(const std::string& name, const std::string& group, int except = -1) const {
+    for (size_t i = 0; i < entries_.size(); ++i)
+      if ((int) i != except && entries_[i].group == group && entries_[i].metadata.name == name) return (int) i;
+    for (size_t i = 0; i < entries_.size(); ++i)
+      if ((int) i != except && entries_[i].group == group &&
+          detail::presets::equalsIgnoringAsciiCase(entries_[i].metadata.name, name))
+        return (int) i;
+    return -1;
+  }
+
+  /** "Bass", or "Bass (2)", "Bass (3)"... -- the first no preset has in
+   *  `group`.
    *
    *  The number has to fit inside the cap on a name, so a name already at
    *  the cap gives up characters from its end to make room. Appended to the
@@ -1394,10 +1879,10 @@ public:
    *  the name itself, and after a hundred thousand tries the name was used
    *  as it was: a second preset of that name, by Keep Both, Duplicate or
    *  Import. */
-  std::string uniqueName(const std::string& name) const {
+  std::string uniqueName(const std::string& name, const std::string& group = std::string()) const {
     std::string clean = cleanPresetName(name);
     if (clean.empty()) clean = "Preset";
-    if (!nameExists(clean)) return clean;
+    if (!nameExists(clean, -1, group)) return clean;
     for (int n = 2; n < 100000; ++n) {
       const std::string suffix = " (" + std::to_string(n) + ")";
       std::string base = clean;
@@ -1407,7 +1892,7 @@ public:
         base.resize(cut);
       }
       const std::string candidate = cleanPresetName(base + suffix);
-      if (!nameExists(candidate)) return candidate;
+      if (!nameExists(candidate, -1, group)) return candidate;
     }
     return clean;
   }
@@ -1421,10 +1906,20 @@ public:
    * tags; its name is ignored, and so is its plugin id when the store has
    * one (setPluginId). A store with none takes the id from `details`, and
    * refuses with no id from either: no plugin would list the preset.
+   *
+   * `group` is a subfolder of the store's folder, relative and '/'-separated
+   * ("Drums/Kicks"), made on write; empty is the folder itself. One that
+   * could leave the folder -- "..", an absolute path, a backslash -- is
+   * refused. A name is unique WITHIN a group: "Sub" may be in Drums and in
+   * Bass, and IfExists applies to the one in `group`.
    */
   bool save(const std::string& name, const std::vector<uint8_t>& state, IfExists ifExists,
-            std::string* savedPath = nullptr, std::string* why = nullptr, const PresetMetadata* details = nullptr) {
+            std::string* savedPath = nullptr, std::string* why = nullptr, const PresetMetadata* details = nullptr,
+            const std::string& group = std::string()) {
     if (!ready(why)) return false;
+    std::string where;
+    if (!detail::presets::normaliseGroup(group, &where))
+      return fail(why, "a group is a folder inside the preset folder: no \"..\", no absolute path, no backslash");
     std::string clean = cleanPresetName(name);
     if (clean.empty()) return fail(why, "a preset needs a name");
     if (pluginId_.empty() && (!details || details->pluginId.empty()))
@@ -1435,15 +1930,15 @@ public:
     meta.factoryIndex = -1;
     if (meta.author.empty()) meta.author = author_;
     std::string path;
-    const int existing = indexOfName(clean);
+    const int existing = indexOfNameInGroup(clean, where);
     if (existing >= 0 && ifExists == IfExists::Fail)
       return fail(why, "a preset called \"" + entries_[(size_t) existing].metadata.name + "\" already exists");
     if (existing >= 0 && ifExists == IfExists::Replace) {
       path = entries_[(size_t) existing].path;
       meta.created = entries_[(size_t) existing].metadata.created;
     } else {
-      if (existing >= 0) clean = uniqueName(clean);
-      path = allocatePath(clean, std::string());
+      if (existing >= 0) clean = uniqueName(clean, where);
+      path = allocatePath(clean, std::string(), directoryOf(where));
       meta.created = detail::presets::nowSeconds();
     }
     meta.name = clean;
@@ -1462,13 +1957,14 @@ public:
     if (!ready(why) || !valid(index, why)) return false;
     const std::string clean = cleanPresetName(newName);
     if (clean.empty()) return fail(why, "a preset needs a name");
-    if (nameExists(clean, index)) return fail(why, "a preset called \"" + clean + "\" already exists");
+    if (nameExists(clean, index, entries_[(size_t) index].group))
+      return fail(why, "a preset called \"" + clean + "\" already exists");
     const Entry e = entries_[(size_t) index];
     PresetFileContents contents;
-    if (!readPresetFile(e.path, &contents, why)) return false;
+    if (!readPresetFile(e.path, &contents, why, codecOrNull())) return false;
     PresetMetadata meta = contents.metadata;
     meta.name = clean;
-    const std::string path = allocatePath(clean, e.path);
+    const std::string path = allocatePath(clean, e.path, directoryOf(e.group));
     // The new file first, then the old one away: a failure part-way leaves
     // the preset under one name or the other, never under neither.
     if (!writeEntry(path, meta, contents.state, newPath, why)) return false;
@@ -1500,11 +1996,12 @@ public:
   bool duplicate(int index, std::string* newPath = nullptr, std::string* why = nullptr) {
     if (!ready(why) || !valid(index, why)) return false;
     PresetFileContents contents;
-    if (!readPresetFile(entries_[(size_t) index].path, &contents, why)) return false;
+    if (!readPresetFile(entries_[(size_t) index].path, &contents, why, codecOrNull())) return false;
     PresetMetadata meta = contents.metadata;
-    meta.name = uniqueName(contents.metadata.name + " copy");
+    const std::string group = entries_[(size_t) index].group;  // a copy stays beside its original
+    meta.name = uniqueName(contents.metadata.name + " copy", group);
     meta.created = detail::presets::nowSeconds();
-    return writeEntry(allocatePath(meta.name, std::string()), meta, contents.state, newPath, why);
+    return writeEntry(allocatePath(meta.name, std::string(), directoryOf(group)), meta, contents.state, newPath, why);
   }
 
   /**
@@ -1523,10 +2020,10 @@ public:
       return fail(why, "a preset needs the id of the plugin it is for");
     PresetMetadata meta = contents.metadata;
     if (meta.name.empty()) meta.name = stemOf(source);
-    meta.name = uniqueName(meta.name);
+    meta.name = uniqueName(meta.name);  // an import goes to the folder itself
     if (meta.created == 0) meta.created = detail::presets::nowSeconds();
     meta.factoryIndex = -1;
-    return writeEntry(allocatePath(meta.name, std::string()), meta, contents.state, importedPath, why);
+    return writeEntry(allocatePath(meta.name, std::string(), folder_), meta, contents.state, importedPath, why);
   }
 
   /** Read an outside file the way importFile does, without copying it: a
@@ -1548,7 +2045,7 @@ public:
       return true;
     }
     PresetFileContents contents;
-    if (!readPresetFile(source, &contents, why)) return false;
+    if (!readPresetFile(source, &contents, why, codecOrNull())) return false;
     if (!pluginId_.empty() && contents.metadata.pluginId != pluginId_)
       return fail(why, "it is a preset for another plugin (" + contents.metadata.pluginId + ")");
     if (out) *out = std::move(contents);
@@ -1574,7 +2071,7 @@ public:
   /** Preset `index` in full, checksum and all. */
   bool read(int index, PresetFileContents* out, std::string* why = nullptr) const {
     if (!valid(index, why)) return false;
-    if (!readPresetFile(entries_[(size_t) index].path, out, why)) return false;
+    if (!readPresetFile(entries_[(size_t) index].path, out, why, codecOrNull())) return false;
     if (out && !pluginId_.empty() && out->metadata.pluginId != pluginId_)
       return fail(why, "it is a preset for another plugin (" + out->metadata.pluginId + ")");
     return true;
@@ -1623,15 +2120,93 @@ private:
    * file. The check is the filesystem's own (does it exist?), so every
    * system's idea of "the same name" is the one applied.
    */
-  std::string allocatePath(const std::string& name, const std::string& keep) const {
+  std::string allocatePath(const std::string& name, const std::string& keep, const std::string& directory) const {
     const std::string stem = presetFileStem(name);
     for (int n = 1; n < 100000; ++n) {
       const std::string candidate =
-          joinPath(folder_, (n == 1 ? stem : stem + " (" + std::to_string(n) + ")") + userPresetExtension());
+          joinPath(directory, (n == 1 ? stem : stem + " (" + std::to_string(n) + ")") + userPresetExtension());
       if (!keep.empty() && detail::presets::samePath(candidate, keep)) return candidate;
       if (!fileExists(candidate)) return candidate;
     }
-    return joinPath(folder_, stem + userPresetExtension());
+    return joinPath(directory, stem + userPresetExtension());
+  }
+
+  /** The folder on disk for a group ("" is the store's folder). */
+  std::string directoryOf(const std::string& group) const { return group.empty() ? folder_ : joinPath(folder_, group); }
+
+  /** Read one folder, then each folder inside it, adding to the lists.
+   *  `entered` holds the canonical path of every folder already read, so a
+   *  symlink back up the tree ends the walk without a depth limit. */
+  void scanFolder(const std::string& directory, const std::string& group, const std::map<std::string, size_t>& byPath,
+                  std::vector<std::string>& entered, std::vector<Entry>& fresh, std::vector<Refusal>& refused,
+                  std::vector<Cached>& cache) const {
+    const std::string canonical = detail::presets::canonicalFolder(directory);
+    for (const std::string& seen : entered)
+      if (detail::presets::samePath(seen, canonical)) return;
+    entered.push_back(canonical);
+    std::vector<FileEntry> subfolders;
+    for (const FileEntry& f : listDirectory(directory, {userPresetExtension()}, true, false)) {
+      if (f.isDirectory) {
+        subfolders.push_back(f);
+        continue;
+      }
+      const Cached* known = nullptr;
+      const auto hit = byPath.find(f.path);
+      if (hit != byPath.end()) {
+        const Cached& c = cache_[hit->second];
+        if (c.size == f.sizeInBytes && c.modified == f.modifiedTime) known = &c;
+      }
+      Cached c;
+      if (known) {
+        c = *known;
+      } else {
+        c.path = f.path;
+        c.size = f.sizeInBytes;
+        c.modified = f.modifiedTime;
+        c.ok = readPresetMetadata(f.path, &c.metadata, &c.reason);
+        if (c.ok && !pluginId_.empty() && c.metadata.pluginId != pluginId_) {
+          c.ok = false;
+          c.reason = "it is a preset for another plugin (" + c.metadata.pluginId + ")";
+        }
+      }
+      cache.push_back(c);
+      if (!c.ok) {
+        refused.push_back({f.path, c.reason});
+        continue;
+      }
+      Entry e;
+      e.metadata = c.metadata;
+      e.path = f.path;
+      e.group = group;
+      e.fileName = group.empty() ? f.name : group + "/" + f.name;
+      e.fileSize = f.sizeInBytes;
+      e.fileModified = f.modifiedTime;
+      if (e.metadata.name.empty()) {
+        const std::string ext = userPresetExtension();
+        e.metadata.name = f.name.substr(0, f.name.size() - ext.size());
+      }
+      fresh.push_back(std::move(e));
+    }
+    for (const FileEntry& d : subfolders)
+      scanFolder(d.path, group.empty() ? d.name : group + "/" + d.name, byPath, entered, fresh, refused, cache);
+  }
+
+  const PresetStateCodec* codecOrNull() const { return codec_.valid() ? &codec_ : nullptr; }
+
+  /** The file, readable text when there is a codec, else the binary
+   *  container; through the temporary and the rename either way. */
+  bool writeAs(const std::string& path, const PresetMetadata& meta, const std::vector<uint8_t>& state,
+               std::string* why) const {
+    if (!codec_.valid()) return writePresetFile(path, meta, state, why);
+    PresetSound sound;
+    if (!codec_.split(state, sound, why)) {
+      if (why && why->empty()) *why = "the plugin could not read its own state";
+      return false;
+    }
+    const std::string text = encodePresetText(meta, sound);
+    if (detail::writeFileAtomically(path, std::vector<uint8_t>(text.begin(), text.end()))) return true;
+    if (why) *why = "the file could not be written (is the folder read-only, or the disk full?)";
+    return false;
   }
 
   bool writeEntry(const std::string& path, PresetMetadata meta, const std::vector<uint8_t>& state,
@@ -1645,7 +2220,7 @@ private:
     meta.sdkVersion = GSDF_SDK_VERSION_STRING;
     meta.modified = detail::presets::nowSeconds();
     if (meta.created == 0) meta.created = meta.modified;
-    if (!writePresetFile(path, meta, state, why)) return false;
+    if (!writeAs(path, meta, state, why)) return false;
     // This file is known to have changed whatever its size and time say: a
     // save within the same second at the same size would otherwise look
     // unchanged to the cache.
@@ -1657,6 +2232,7 @@ private:
   }
 
   std::string folder_, pluginId_, pluginVersion_, author_;
+  PresetStateCodec codec_;
   std::vector<Entry> entries_;
   std::vector<Refusal> refused_;
   std::vector<Cached> cache_;
@@ -1967,7 +2543,7 @@ public:
         next.name = cleanPresetName(stem);
       }
       ensureScanned();
-      if (store_.indexOfPath(path) >= 0) next.fileName = fileName(path);
+      if (store_.indexOfPath(path) >= 0) next.fileName = store_.relativeFileName(path);
     }
     return apply(contents.state, next, announce, why);
   }
@@ -1996,7 +2572,7 @@ public:
     selection_ = Selection();
     selection_.origin = Origin::User;
     selection_.name = u >= 0 ? store_.entries()[(size_t) u].metadata.name : cleanPresetName(name);
-    selection_.fileName = fileName(path);
+    selection_.fileName = store_.relativeFileName(path);
     selection_.baseline = hash();
     ++revision_;
     return true;
@@ -2011,7 +2587,7 @@ public:
     if (!store_.rename(item.userIndex, name, &path, why)) return false;
     if (wasCurrent) {
       selection_.name = cleanPresetName(name);
-      selection_.fileName = fileName(path);
+      selection_.fileName = store_.relativeFileName(path);
     }
     ++revision_;
     return true;

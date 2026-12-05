@@ -576,6 +576,19 @@ template <typename T>
 struct HasStateBag<T, std::void_t<decltype(std::declval<const T&>().saveState(
                           std::declval<StateBag&>()))>> : std::true_type {};
 
+/** Whether T asks for its own preset folder and readable preset files: true
+ *  when it declares
+ *  `static gsdf::PresetOptions presetOptions(const char* vendor, const char* plugin)`.
+ *  Static, because a host's preset discovery runs with no instance. A DSP
+ *  without it keeps the default folder and the binary preset files. */
+template <typename T, typename = void>
+struct HasPresetOptions : std::false_type {};
+/** The match for HasPresetOptions. */
+template <typename T>
+struct HasPresetOptions<T, std::void_t<decltype(T::presetOptions(std::declval<const char*>(),
+                                                                  std::declval<const char*>()))>>
+    : std::true_type {};
+
 template <typename T>
 inline void saveDspState(const T& dsp, StateBag& bag) {
   if constexpr (HasStateBag<T>::value) {
@@ -2418,8 +2431,32 @@ inline bool saveStateBody(const Instance* inst, Put&& put) {
 
 inline uint64_t presetSoundHash(const Instance* inst, int numParams = GSDF_NUM_PARAMS);
 
+/**
+ * A state blob, read: every field, in plain values, and nothing written to
+ * any instance. The ONE reader of the format -- loadStateBody applies it and
+ * the preset codec's split turns it into values by id -- because two parsers
+ * of one format drift apart (the CLAP and VST3 copies of this once did).
+ */
+struct ParsedState {
+  StateHeader header{};
+  /** One value per parameter of THIS build, already through clampToRange; a
+   *  parameter the blob does not hold is at its default. */
+  float values[GSDF_NUM_PARAMS > 0 ? GSDF_NUM_PARAMS : 1] = {};
+  bool bypassEngaged = false;
+  int32_t selectedPreset = 0;
+  /** The editor size the blob carries, clamped; 0 and 0 when the blob has a
+   *  size it does not vouch for (the instance keeps its own). A blob older
+   *  than v5 gives the designed size. */
+  uint32_t guiWidth = 0, guiHeight = 0;
+  PresetManager::Selection selection;
+  StateBag bag;
+  bool haveBag = false; ///< false: the blob holds no bag (older, or none written)
+};
+
+/** Reads one blob into `out`; false when it is damaged or from a newer build.
+ *  `get` moves bytes and returns how many; zero means the stream is finished. */
 template <typename Get>
-inline bool loadStateBody(Instance* inst, Get&& get, StateScope scope = StateScope::Session) {
+inline bool readStateBlob(Get&& get, ParsedState& out) {
   // A stream is allowed to return short reads, and treating one as EOF is how
   // half a session silently disappears.
   auto readExactly = [&](void* dst, size_t size) {
@@ -2433,7 +2470,8 @@ inline bool loadStateBody(Instance* inst, Get&& get, StateScope scope = StateSco
     return true;
   };
 
-  StateHeader h{};
+  StateHeader& h = out.header;
+  h = StateHeader{};
   if (!readExactly(&h, sizeof(h))) return false;
   if (std::memcmp(h.magic, "SNRS", 4) != 0) return false;
   if (h.version > kStateVersion) return false; // written by a newer build
@@ -2447,7 +2485,7 @@ inline bool loadStateBody(Instance* inst, Get&& get, StateScope scope = StateSco
   // truncated at the fourth value was "refused" with three values already
   // applied -- the half-applied load the refusal exists to prevent, found by
   // feeding the loader every truncation of a real session in the host test.
-  float staged[GSDF_NUM_PARAMS > 0 ? GSDF_NUM_PARAMS : 1];
+  float* staged = out.values;
 
   // A parameter count mismatch is NOT fatal: load what both sides share and
   // leave the rest at its default, so an added control can't orphan a session.
@@ -2470,7 +2508,7 @@ inline bool loadStateBody(Instance* inst, Get&& get, StateScope scope = StateSco
   for (uint32_t i = shared; i < (uint32_t) GSDF_NUM_PARAMS; ++i)
     staged[i] = kDesc.params[i].defaultValue;
 
-  bool bypassEngaged = false;
+  bool& bypassEngaged = out.bypassEngaged;
   if (h.version >= 2) {
     uint8_t bypassByte = 0;
     if (!readExactly(&bypassByte, 1)) return false;
@@ -2486,7 +2524,7 @@ inline bool loadStateBody(Instance* inst, Get&& get, StateScope scope = StateSco
   // and silent output is the version of that bug a user notices immediately
   // and cannot explain.
 
-  int32_t selectedPreset = 0;
+  int32_t& selectedPreset = out.selectedPreset;
   if (h.version >= 4) {
     int32_t preset = 0;
     if (!readExactly(&preset, sizeof(preset))) return false;
@@ -2501,7 +2539,10 @@ inline bool loadStateBody(Instance* inst, Get&& get, StateScope scope = StateSco
 
   // An older blob predates the editor size, so the plugin opens at the size
   // it was designed at -- which is what it did before this existed.
-  uint32_t guiWidth = GSDF_UI_WIDTH, guiHeight = GSDF_UI_HEIGHT;
+  uint32_t& guiWidth = out.guiWidth;
+  uint32_t& guiHeight = out.guiHeight;
+  guiWidth = GSDF_UI_WIDTH;
+  guiHeight = GSDF_UI_HEIGHT;
   if (h.version >= 5) {
     int32_t editorSize[2] = {0, 0};
     if (!readExactly(editorSize, sizeof(editorSize))) return false;
@@ -2519,15 +2560,16 @@ inline bool loadStateBody(Instance* inst, Get&& get, StateScope scope = StateSco
       clampEditorSize(&guiWidth, &guiHeight);
     } else {
       // A size the blob does not vouch for keeps whatever the instance has,
-      // as it always did.
-      guiWidth = inst->guiWidth;
-      guiHeight = inst->guiHeight;
+      // as it always did: 0 says so, and loadStateBody substitutes the
+      // instance's (the reader knows no instance).
+      guiWidth = 0;
+      guiHeight = 0;
     }
   }
 
   // v6: the preset the session was on. Lengths are checked against a cap
   // before anything is read for them: they come from the blob.
-  PresetManager::Selection selection;
+  PresetManager::Selection& selection = out.selection;
   if (h.version >= 6) {
     uint8_t origin = 0;
     int32_t factoryIndex = -1;
@@ -2558,8 +2600,8 @@ inline bool loadStateBody(Instance* inst, Get&& get, StateScope scope = StateSco
   }
   // An older blob does not say, and the selection it leaves is none.
 
-  StateBag bag;
-  bool haveBag = false;
+  StateBag& bag = out.bag;
+  bool& haveBag = out.haveBag;
   if (h.version >= 3) {
     // The bag runs to the end of the stream, so it is read until the stream
     // stops giving rather than by a length we would have to keep in sync.
@@ -2584,6 +2626,27 @@ inline bool loadStateBody(Instance* inst, Get&& get, StateScope scope = StateSco
       haveBag = true;
     }
   }
+  return true;
+}
+
+template <typename Get>
+inline bool loadStateBody(Instance* inst, Get&& get, StateScope scope = StateScope::Session) {
+  // Read into a struct FIRST and committed at the end: the first version
+  // wrote each parameter into the instance as it was read, so a blob
+  // truncated at the fourth value was "refused" with three values already
+  // applied -- the half-applied load the refusal exists to prevent, found by
+  // feeding the loader every truncation of a real session in the host test.
+  ParsedState parsed;
+  if (!readStateBlob(get, parsed)) return false;
+  const StateHeader& h = parsed.header;
+  const float* staged = parsed.values;
+  const bool bypassEngaged = parsed.bypassEngaged;
+  const int32_t selectedPreset = parsed.selectedPreset;
+  const uint32_t guiWidth = parsed.guiWidth ? parsed.guiWidth : inst->guiWidth;
+  const uint32_t guiHeight = parsed.guiHeight ? parsed.guiHeight : inst->guiHeight;
+  PresetManager::Selection selection = parsed.selection;
+  const StateBag& bag = parsed.bag;
+  const bool haveBag = parsed.haveBag;
 
   // Nothing above touched the instance. From here on nothing can fail.
   writeParamsTogether(inst, [&] {
@@ -2843,6 +2906,22 @@ inline void announcePresetToHost(Instance* inst, const PresetManager::Selection&
   }
 }
 
+/** What the DSP asks of its presets (`presetOptions`), or the defaults --
+ *  the SDK's folder, binary files -- when it declares none. Called with the
+ *  descriptor's vendor and name, which are what the default folder is named
+ *  from. No instance needed. */
+// A template, so `if constexpr` really discards the call a DSP without the
+// hook could not compile (in a plain function both branches are compiled).
+template <typename T>
+inline PresetOptions presetOptionsFor() {
+  if constexpr (HasPresetOptions<T>::value) {
+    return T::presetOptions(kDesc.vendor ? kDesc.vendor : "", kDesc.name ? kDesc.name : "");
+  } else {
+    return PresetOptions();
+  }
+}
+inline PresetOptions presetOptionsOf() { return presetOptionsFor<GsdfDsp>(); }
+
 /** The descriptor's identity, as the preset files carry it. */
 inline PresetManager::Identity presetIdentity() {
   PresetManager::Identity id;
@@ -2850,9 +2929,71 @@ inline PresetManager::Identity presetIdentity() {
   id.pluginName = kDesc.name ? kDesc.name : "";
   id.vendor = kDesc.vendor ? kDesc.vendor : "";
   id.version = kDesc.version ? kDesc.version : "";
+  id.userFolder = presetOptionsOf().userFolder; // empty keeps the SDK's default folder
   for (int i = 0; kDesc.presets && i < kDesc.numPresets; ++i)
     id.factoryNames.push_back(kDesc.presets[i].name ? kDesc.presets[i].name : "");
   return id;
+}
+
+/**
+ * The codec for readable presets: a state blob to values by parameter id and
+ * back. Both directions go through the one blob reader (readStateBlob) and
+ * the one writer (writeStateFields), so a preset file is exactly as faithful
+ * as a saved session, and needs no instance.
+ *
+ * join() starts every parameter at its default, so an id the file lacks
+ * takes it; ids the table does not know are ignored (a preset from a later
+ * version, or another plugin's keys), and puts each value through
+ * clampToRange, the rule applyPreset gives a factory preset's values.
+ */
+inline PresetStateCodec presetStateCodec() {
+  PresetStateCodec codec;
+  codec.split = [](const std::vector<uint8_t>& blob, PresetSound& out, std::string* why) {
+    size_t pos = 0;
+    ParsedState parsed;
+    if (!readStateBlob(
+            [&](void* data, size_t size) -> size_t {
+              const size_t take = size < blob.size() - pos ? size : blob.size() - pos;
+              if (take) std::memcpy(data, blob.data() + pos, take);
+              pos += take;
+              return take;
+            },
+            parsed)) {
+      if (why) *why = "the plugin's state is damaged or from a newer version";
+      return false;
+    }
+    out = PresetSound();
+    const int n = (int) (parsed.header.numParams < (uint32_t) GSDF_NUM_PARAMS ? parsed.header.numParams
+                                                                              : (uint32_t) GSDF_NUM_PARAMS);
+    for (int i = 0; i < n; ++i) out.params.emplace_back(kDesc.params[i].id, parsed.values[i]);
+    out.bag = parsed.bag;
+    return true;
+  };
+  codec.join = [](const PresetSound& in, std::vector<uint8_t>& blob, std::string*) {
+    float values[GSDF_NUM_PARAMS > 0 ? GSDF_NUM_PARAMS : 1];
+    for (int i = 0; i < GSDF_NUM_PARAMS; ++i) values[i] = kDesc.params[i].defaultValue;
+    for (const auto& entry : in.params)
+      for (int i = 0; i < GSDF_NUM_PARAMS; ++i)
+        if (entry.first == kDesc.params[i].id) {
+          values[i] = clampToRange(kDesc.params[i], entry.second);
+          break;
+        }
+    std::vector<uint8_t> bagBytes;
+    in.bag.serialise(bagBytes);
+    blob.clear();
+    // Bypass 0 and editor size 0 are ignored by a Preset-scope load (it never
+    // applies them: see loadStateBody's `scope == StateScope::Session`); preset
+    // 0 is what loadStateBody reads as "no factory preset" (selectedPreset
+    // 0 when `preset` is not in 0..numPresets, and 0 itself is the default).
+    return writeStateFields(
+        [&blob](const void* data, size_t size) -> size_t {
+          const uint8_t* p = static_cast<const uint8_t*>(data);
+          blob.insert(blob.end(), p, p + size);
+          return size;
+        },
+        values, 0, 0, 0, 0, PresetManager::Selection(), &bagBytes);
+  };
+  return codec;
 }
 
 /** [main-thread] This instance's presets, set up the first time anything
@@ -2861,6 +3002,7 @@ inline PresetManager& presetsOf(Instance* inst) {
   PresetManager& presets = inst->presets;
   if (presets.isConfigured()) return presets;
   presets.configure(presetIdentity());
+  if (presetOptionsOf().readable) presets.store().setStateCodec(presetStateCodec());
   PresetManager::Hooks hooks;
   hooks.saveState = [inst](std::vector<uint8_t>& out) { return captureStateBlob(inst, out); };
   hooks.loadState = [inst](const std::vector<uint8_t>& blob, PresetManager::LoadScope scope, std::string* why) {
@@ -2903,6 +3045,34 @@ inline uint32_t dspLatency(const T& dsp) {
   } else {
     (void) dsp;
     return 0;
+  }
+}
+
+// ── Output limit ─────────────────────────────────────────────────────────────
+//
+// The output guard silences NaN and infinity. A runaway filter heading for a
+// speaker is still finite, so a DSP that knows its loudest legitimate output
+// can declare `float outputLimit() const`, a linear peak: a block with a
+// finite sample beyond it leaves as silence in every format, counted in
+// OutputGuard::limitTrips. Detected like latencySamples(), so a plugin that
+// does not declare it behaves exactly as before.
+/** Whether T declares `float outputLimit() const` (linear peak, > 0). */
+template <typename T, typename = void>
+struct HasOutputLimit : std::false_type {};
+/** The match for HasOutputLimit. */
+template <typename T>
+struct HasOutputLimit<T, std::void_t<decltype(std::declval<const T&>().outputLimit())>>
+    : std::true_type {};
+
+/** The DSP's declared output limit, or 0 (off) when it declares none. */
+template <typename T>
+inline float dspOutputLimit(const T& dsp) {
+  if constexpr (HasOutputLimit<T>::value) {
+    const float limit = (float) dsp.outputLimit();
+    return limit > 0.0f ? limit : 0.0f;
+  } else {
+    (void) dsp;
+    return 0.0f;
   }
 }
 
@@ -3130,7 +3300,19 @@ template <typename T, typename = void>
 struct AnyGainReduction : std::false_type {};
 template <typename T>
 struct AnyGainReduction<T, std::void_t<decltype(std::declval<T&>().gainReduction())>> : std::true_type {};
+// A presetOptions of any other shape (not static, another return type) is a
+// presetOptions nothing calls: the plugin would keep the default folder and
+// binary files without a word. `&T::presetOptions` names it whatever the shape
+// (it is not overloaded here).
+template <typename T, typename = void>
+struct AnyPresetOptions : std::false_type {};
+template <typename T>
+struct AnyPresetOptions<T, std::void_t<decltype(&T::presetOptions)>> : std::true_type {};
 } // namespace hookdetail
+static_assert(HasPresetOptions<GsdfDsp>::value || !hookdetail::AnyPresetOptions<GsdfDsp>::value,
+              "GsdfDsp::presetOptions must be `static gsdf::PresetOptions presetOptions(const char* "
+              "vendor, const char* plugin)` or no wrapper calls it and presets keep the default "
+              "folder and the binary format");
 static_assert(HasLatency<GsdfDsp>::value || !hookdetail::AnyLatency<GsdfDsp>::value,
               "GsdfDsp::latencySamples() must be const -- `int latencySamples() const` -- or no "
               "wrapper sees it and the host is told there is no latency");
@@ -3461,7 +3643,8 @@ template <typename Sample>
 inline bool guardOutputs(Instance* inst, Sample* const* main, uint32_t numMain,
                          const AudioBlock<Sample>* aux, uint32_t numAux, uint32_t frames) {
   if (!kDesc.guardOutput) return false;
-  if (!inst->outputGuard.check(main, numMain, aux, numAux, (size_t) frames)) return false;
+  if (!inst->outputGuard.check(main, numMain, aux, numAux, (size_t) frames,
+                                 dspOutputLimit(inst->dsp))) return false;
   if (inst->host) inst->host->request_callback(inst->host);
   return true;
 }
@@ -4797,6 +4980,17 @@ inline uint32_t scaledPixels(uint32_t logical, double factor) {
  */
 inline bool guiSetScale(const clap_plugin_t* plugin, double scale) {
   Instance* inst = self(plugin);
+#if defined(__APPLE__)
+  // Not on macOS. Cocoa sizes are points and the OS draws each one at the
+  // screen's backing scale, so CLAP says set_scale "should not be used" there
+  // (gui.h: "if the windowing api relies upon logical pixels"). FL Studio calls
+  // it with 2 on a Retina Mac all the same; taking it made get_size report
+  // twice the editor's points and the window opened twice the size of what was
+  // drawn in it. false is CLAP's "ignored", and the size stays in points.
+  (void) inst;
+  (void) scale;
+  return false;
+#endif
   if (!(scale > 0.0) || scale > 8.0) return false;
   inst->guiScale = scale;
   // Only if the window already exists. Before that the size is applied when
@@ -5335,7 +5529,11 @@ struct PresetProvider {
 
 /** The folder the user's presets are in, or empty when it does not exist. */
 inline std::string existingUserPresetFolder() {
-  const std::string folder = defaultUserPresetFolder(kDesc.vendor ? kDesc.vendor : "", kDesc.name ? kDesc.name : "");
+  // The folder the plugin writes to (presetIdentity), so a host's browser
+  // indexes the presets the plugin saves.
+  const std::string asked = presetOptionsOf().userFolder;
+  const std::string folder =
+      !asked.empty() ? asked : defaultUserPresetFolder(kDesc.vendor ? kDesc.vendor : "", kDesc.name ? kDesc.name : "");
   return !folder.empty() && isDirectory(folder) ? folder : std::string();
 }
 

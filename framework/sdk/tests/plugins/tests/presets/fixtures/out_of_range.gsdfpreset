@@ -1,0 +1,10 @@
+{
+  "gsdfPreset": 1,
+  "oldestReader": 1,
+  "name": "Out Of Range",
+  "plugin": "com.daftsins.gsdfcoretest",
+  "params": {
+    "gain": 99,
+    "drive": -5
+  }
+}

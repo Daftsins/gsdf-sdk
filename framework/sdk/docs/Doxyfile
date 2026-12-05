@@ -47,26 +47,26 @@
 PROJECT_NAME           = "GSDF SDK"
 PROJECT_NUMBER         = $(GSDF_SDK_VERSION)
 PROJECT_BRIEF          = "Header-only C++17 audio plugins: CLAP, VST3, AU, LV2 and a standalone from one source"
-OUTPUT_DIRECTORY       = $(GSDF_SDK_DIR)/build/docs
-WARN_LOGFILE           = $(GSDF_SDK_DIR)/build/docs/warnings.log
+OUTPUT_DIRECTORY       = "$(GSDF_SDK_DIR)/build/docs"
+WARN_LOGFILE           = "$(GSDF_SDK_DIR)/build/docs/warnings.log"
 
-INPUT                  = $(GSDF_SDK_DIR)/docs/index.md \
-                         $(GSDF_SDK_DIR)/README.md \
-                         $(GSDF_SDK_DIR)/docs/guides \
-                         $(GSDF_SDK_DIR)/include/gsdf \
-                         $(GSDF_DOCS_AREAS)
+INPUT                  = "$(GSDF_SDK_DIR)/docs/index.md" \
+                         "$(GSDF_SDK_DIR)/README.md" \
+                         "$(GSDF_SDK_DIR)/docs/guides" \
+                         "$(GSDF_SDK_DIR)/include/gsdf" \
+                         "$(GSDF_DOCS_AREAS)"
 FILE_PATTERNS          = *.h *.md *.dox
 RECURSIVE              = YES
 EXCLUDE_PATTERNS       = */third_party/*
 EXCLUDE_SYMBOLS        = detail \
                          *detail \
                          *::detail::*
-USE_MDFILE_AS_MAINPAGE = $(GSDF_SDK_DIR)/docs/index.md
+USE_MDFILE_AS_MAINPAGE = "$(GSDF_SDK_DIR)/docs/index.md"
 
 FULL_PATH_NAMES        = YES
-STRIP_FROM_PATH        = $(GSDF_SDK_DIR)/include \
-                         $(GSDF_SDK_DIR)
-STRIP_FROM_INC_PATH    = $(GSDF_SDK_DIR)/include
+STRIP_FROM_PATH        = "$(GSDF_SDK_DIR)/include" \
+                         "$(GSDF_SDK_DIR)"
+STRIP_FROM_INC_PATH    = "$(GSDF_SDK_DIR)/include"
 JAVADOC_AUTOBRIEF      = YES
 MARKDOWN_SUPPORT       = YES
 AUTOLINK_SUPPORT       = YES

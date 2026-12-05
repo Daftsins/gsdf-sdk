@@ -83,8 +83,8 @@
 #endif
 
 // SONORE LOCAL CHANGE: no C linkage when the SDK compiles this inside an
-// anonymous namespace (SONORE_CODEC_CPP_LINKAGE); see audiofile_codecs.h.
-#if defined(__cplusplus) && !defined(SONORE_CODEC_CPP_LINKAGE)
+// anonymous namespace (GSDF_CODEC_CPP_LINKAGE); see audiofile_codecs.h.
+#if defined(__cplusplus) && !defined(GSDF_CODEC_CPP_LINKAGE)
 extern "C" {
 #endif
 
@@ -409,7 +409,7 @@ enum STBVorbisError
 };
 
 
-#if defined(__cplusplus) && !defined(SONORE_CODEC_CPP_LINKAGE) // SONORE LOCAL CHANGE
+#if defined(__cplusplus) && !defined(GSDF_CODEC_CPP_LINKAGE) // SONORE LOCAL CHANGE
 }
 #endif
 

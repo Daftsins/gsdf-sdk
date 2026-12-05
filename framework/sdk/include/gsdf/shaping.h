@@ -414,6 +414,12 @@ public:
   void setGainLinear(T g) { target_ = g; }
   /** The gain to ramp to, in decibels (0 dB = unity). As setGainLinear(). */
   void setGainDecibels(T db) { target_ = dbToGainT(db); }
+  /** A fader whose bottom is true silence: the gain to ramp to, in decibels,
+   *  except that at or below `floorDb` the target is linear 0, not
+   *  dbToGain(floorDb) (-60 dB would still be 0.001). Above the floor it is
+   *  setGainDecibels(). As setGainLinear(), the ramp starts at the next
+   *  process(); reset() jumps to it. */
+  void setFaderDecibels(T db, T floorDb) { target_ = db <= floorDb ? T(0) : dbToGainT(db); }
   /** The gain last set, linear: the ramp's target, not where the ramp is. */
   T getGainLinear() const { return target_; }
 

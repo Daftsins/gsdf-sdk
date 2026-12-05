@@ -1,0 +1,498 @@
+# GSDF SDK: build and test on all three desktop platforms.
+#
+# The dev box is Windows with a WSL cross-check, so Linux and Windows are proven
+# locally. macOS is not: nothing on that machine can compile a single line of
+# Cocoa or AudioUnit code. This workflow is how the macOS half stops being
+# unverified, and it is why it runs the SAME tests, not a reduced set.
+#
+# The one bug this class of gap already produced: `nativeWindowApi()` returned
+# "win32" on Linux, which would have meant no exported Linux plugin ever showed
+# a UI. It was invisible until the code was actually compiled for Linux.
+name: SDK
+
+on:
+  push:
+    paths:
+      - "sdk/**"
+      - "scripts/**"
+      - ".github/workflows/sdk.yml"
+  # The verification instruments live in scripts/, so a pull request that
+  # changes one must run the gate too -- without this a contributor could
+  # weaken a check and CI would say nothing.
+  pull_request:
+    paths:
+      - "sdk/**"
+      - "scripts/**"
+      - ".github/workflows/sdk.yml"
+  workflow_dispatch:
+
+jobs:
+  # The map and rule checks verify:sdk runs before it compiles anything. Plain
+  # Node, seconds to run -- and until this job existed CI ran none of them, so
+  # a public type added without a feature-map row went green twice
+  # (eae6154, and GsdfHasLatency after a1af8d9) and was found only when
+  # someone happened to run the gate by hand.
+  gates:
+    name: Gates (maps and rules)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run verify:features
+      - run: npm run verify:unclaimed
+      - run: npm run verify:parity
+      - run: npm run verify:headers
+      - run: npm run verify:namespaces
+      - run: npm run verify:rt
+      - run: npm run verify:bridge
+      - run: npm run verify:bridge-types
+      - run: npm run verify:backends
+      # llms.txt and llms-full.txt are generated FROM the headers, which is the
+      # only reason they can be trusted: a hand-written index of an API drifts
+      # from the API, and an agent that reads a class which no longer exists
+      # writes code that cannot compile and does it confidently.
+      - run: npm run verify:llms
+      # The MCP server tells an agent "nothing matches" to stop it using a
+      # name, so that answer is checked against every public type and every
+      # name the rules of a plugin use.
+      - run: npm run verify:mcp
+
+  # The API reference and the guides (sdk/docs), built with Doxygen. Fails on a
+  # warning about the public headers or the guides -- a comment Doxygen cannot
+  # parse renders wrong -- and on a guide naming an API that does not exist;
+  # the undocumented classes are a report, kept with the HTML. Doxygen from
+  # apt is 1.9.8 on this image, the version scripts/fetch-doxygen.mjs pins on
+  # Windows, so the warnings mean the same thing in both places. The guides'
+  # code is not built here: tests/doc_snippets.cmake builds it with the suite.
+  docs:
+    name: Docs (API reference and guides)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Doxygen
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends doxygen
+          doxygen --version
+      - run: npm run docs
+      - name: Keep the HTML
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gsdf-sdk-docs
+          path: |
+            sdk/build/docs/html
+            sdk/build/docs/warnings.log
+            sdk/build/docs/undocumented.txt
+            sdk/build/docs/joined-comments.txt
+          if-no-files-found: warn
+
+  # The browser ABI: every example compiled through emscripten and driven the
+  # way the AudioWorklet host drives it. The leg verify:sdk skips on a machine
+  # without the emsdk -- which was every CI run, while wasm_abi.h was the
+  # header changing most.
+  wasm:
+    name: wasm (browser ABI)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 3.1.74
+      - run: node sdk/tests/wasm_build_test.mjs
+
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-14
+          - name: Linux
+            os: ubuntu-24.04
+          - name: Windows
+            os: windows-2022
+          # Windows plugin binaries are often cross-built with clang-cl
+          # and lld-link, so the SDK is compiled by that compiler here too.
+          # Visual Studio's own LLVM toolset (-T ClangCL) is on the image.
+          - name: Windows-clangcl
+            os: windows-2022
+            configure: -T ClangCL
+          # Debug is what Visual Studio builds when no configuration is named,
+          # so it is what a contributor builds first -- and it had never been
+          # built here until the suite stopped compiling in it (C1128) and an
+          # audio-thread test counted allocations only checked iterators make.
+          - name: Windows-Debug
+            os: windows-2022
+            config: Debug
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # WebKitGTK is dlopened at runtime, so it is not needed to BUILD, but the
+      # GUI half of the tests can only do something real when it is installed.
+      - name: Install Linux GUI dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-0 libwebkit2gtk-4.1-0 libx11-dev xvfb
+
+      - name: Configure
+        run: cmake -S sdk -B sdk/build -DCMAKE_BUILD_TYPE=${{ matrix.config || 'Release' }} ${{ matrix.configure }}
+
+      - name: Build
+        run: cmake --build sdk/build --config ${{ matrix.config || 'Release' }}
+
+      # An AU is found and loaded through the system's REGISTRY, never by file:
+      # a .component in the build folder is described by a scan (its Info.plist)
+      # and cannot be loaded until macOS has registered it. So the bundles are
+      # installed where a user's DAW would find them BEFORE the tests -- the
+      # hosting, instances and hosted-call fuzz tests load every AU the scan
+      # finds -- and the registrar is asked whether it agrees they exist.
+      # Installed after the tests, as this was, those three failed on all nine.
+      - name: Install and register the AUs
+        if: runner.os == 'macOS'
+        run: |
+          set -x
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          # No -maxdepth, and the results are PRINTED: the first run of this step
+          # installed nothing, and auval then said "didn't find the component",
+          # which reads like a broken plugin when the real event was a copy that
+          # matched no files. A step that cannot show what it saw cannot be
+          # debugged from a log.
+          find sdk/build -name "*.component" -print
+          find sdk/build -name "*.component" -exec cp -R {} ~/Library/Audio/Plug-Ins/Components/ \;
+          ls -la ~/Library/Audio/Plug-Ins/Components/
+          if [ -z "$(ls -A ~/Library/Audio/Plug-Ins/Components/)" ]; then
+            echo "no .component bundles installed - the AU tests and auval would be meaningless"
+            ls -la sdk/build | head -40
+            exit 1
+          fi
+          # INSTALLED IS NOT REGISTERED, and the two failures read identically
+          # in an auval log (-50 on the name, then "didn't find the component").
+          # The registrar normally notices a new bundle by itself; restarting it
+          # makes the scan happen NOW rather than whenever the daemon gets to it.
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            auval -a 2>/dev/null | grep -q "Gsdf" && break
+            sleep 2
+          done
+          if ! auval -a 2>/dev/null | grep "Gsdf"; then
+            echo "macOS registered NONE of the installed components."
+            echo "That is a bundle problem, not a plugin problem - check the"
+            echo "signature and the AudioComponents array before reading further:"
+            codesign -dv --verbose=2 ~/Library/Audio/Plug-Ins/Components/GsdfSaturatorAU.component || true
+            cat ~/Library/Audio/Plug-Ins/Components/GsdfSaturatorAU.component/Contents/Info.plist || true
+            exit 1
+          fi
+
+      # The AUv3 extensions, registered the way a user's Mac registers them:
+      # the containing app known to Launch Services, the extension added to
+      # pluginkit, and the registrar restarted so auval sees them now. Each
+      # example's AUv3 has its own subtype (Sat3, Syn3, Arp3) beside its AUv2,
+      # so the two are never one component listed twice.
+      - name: Register the AUv3 extensions
+        if: runner.os == 'macOS'
+        run: |
+          set -x
+          mkdir -p ~/Applications
+          LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+          found=0
+          for appex in $(find sdk/build -path "*.app/Contents/PlugIns/*.appex" -prune); do
+            app="${appex%/Contents/PlugIns/*}"
+            codesign -dv --entitlements - "$appex" || true
+            rm -rf ~/Applications/"$(basename "$app")"
+            cp -R "$app" ~/Applications/
+            installed=~/Applications/"$(basename "$app")"
+            "$LSREGISTER" -f -R -trusted "$installed" || true
+            pluginkit -a "$installed/Contents/PlugIns/$(basename "$appex")"
+            found=$((found + 1))
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "no AUv3 extension was built - auval below would test nothing"
+            exit 1
+          fi
+          pluginkit -m -v -p com.apple.AudioUnit-UI || true
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          for i in $(seq 1 20); do
+            auval -a 2>/dev/null | grep -q "Sat3" && break
+            sleep 3
+          done
+          auval -a 2>/dev/null | grep -E "Sat3|Syn3|Arp3" || { echo "macOS registered none of the AUv3 extensions"; exit 1; }
+
+      # A desktop session the editor can attach to. Without one the GUI tests
+      # skip, and a green run would mean less than it appears to.
+      #
+      # One retry, as verify:sdk has always run them: a few tests race two
+      # threads or two limits on purpose (a reader against a writer publishing
+      # as fast as it can, a 50 ms limit against a 24 MB one), and on a shared
+      # two-core runner how that race falls changes from run to run -- the
+      # same commit failed on Windows in one run and passed in the one before.
+      # A real defect fails both tries; a check that is flaky by design should
+      # be fixed, and the retry is reported in the log when it happens.
+      # And ten minutes a test (thirty in Debug, where sdk_tests alone takes
+      # fourteen): one that hangs fails on its own and the log still arrives. Without it a hung test ran on until the macOS runner
+      # "lost communication with the server" 49 minutes later, and nothing
+      # of that run's output was ever uploaded.
+      - name: Test (Linux, virtual display)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a ctest --test-dir sdk/build -C ${{ matrix.config || 'Release' }} --output-on-failure --repeat until-pass:2 --timeout ${{ matrix.config == 'Debug' && 1800 || 600 }}
+
+      - name: Test
+        if: runner.os != 'Linux'
+        run: ctest --test-dir sdk/build -C ${{ matrix.config || 'Release' }} --output-on-failure --repeat until-pass:2 --timeout ${{ matrix.config == 'Debug' && 1800 || 600 }}
+
+      # Apple's own validator - the gate Logic and GarageBand apply before
+      # they will even list a plugin. It sees only INSTALLED and REGISTERED
+      # components, which the step before the tests made them.
+      - name: auval (Apple's AU validator)
+        if: runner.os == 'macOS'
+        run: |
+          set -x
+          auval -v aufx Sat1 Gsdf
+          auval -v aumu Syn1 Gsdf
+          auval -v aufx Duk1 Gsdf
+          auval -v aufx Trm1 Gsdf
+          auval -v aufx Spl1 Gsdf
+          auval -v aumu Arp1 Gsdf
+          # The same three plugins as AUv3 app extensions, across the process
+          # boundary the in-process self-test (ctest's auv3_*) cannot reach.
+          auval -v aufx Sat3 Gsdf
+          auval -v aumu Syn3 Gsdf
+          auval -v aumu Arp3 Gsdf
+
+      # The format owners' validators, beside auval above: clap-validator
+      # (free-audio) on the CLAP builds and pluginval (Tracktion, strictness 10)
+      # on the VST3 ones -- the checks a host vendor or a store runs first --
+      # over every example and the GUI probe, the list verify:sdk runs locally
+      # (the probe carries the awkward declarations no example has). On
+      # Windows all of them pass there, pluginval's editor tests included;
+      # Linux skips those, as a virtual display makes them a test of xvfb.
+      #
+      # Preset discovery is included. It was left out while factory presets
+      # were one container inside the plugin: the validator's metadata
+      # receiver deadlocks on the SECOND begin_preset of a container (0.4.1
+      # and master as of 2026-10). The provider now declares them as files,
+      # one preset each, beside the user's folder (user_presets.h). The
+      # presets go under a root of this job's own -- on Windows spelled
+      # //?/C:/..., because the validator refuses a FILE location that does
+      # not begin with '/', which every drive-letter path fails.
+      #
+      # ADVISORY while they are new here: continue-on-error, so a first red run
+      # reads as a list of findings rather than a broken build. Drop it once
+      # both have been green on every platform. The release assets are found
+      # by pattern through gh rather than by exact file name, and the binaries
+      # by searching what was unpacked, because neither layout is promised.
+      # The time limit is for a validator that hangs: without one, the job
+      # waits out GitHub's six hours.
+      - name: clap-validator and pluginval (advisory)
+        if: runner.os != 'macOS' && matrix.name != 'Windows-clangcl' && matrix.name != 'Windows-Debug'
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -x
+          root="$PWD"
+          mkdir -p "$RUNNER_TEMP/validators" && cd "$RUNNER_TEMP/validators"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            gh release download --repo free-audio/clap-validator --pattern '*ubuntu*' --clobber
+            gh release download --repo Tracktion/pluginval --pattern 'pluginval_Linux.zip' --clobber
+            run="xvfb-run -a"
+            gui="--skip-gui-tests"
+          else
+            gh release download --repo free-audio/clap-validator --pattern '*windows*' --clobber
+            gh release download --repo Tracktion/pluginval --pattern 'pluginval_Windows.zip' --clobber
+            run=""
+            gui=""
+          fi
+          ls -la
+          for a in *.tar.gz; do [ -f "$a" ] && tar xzf "$a"; done
+          for a in *.zip; do [ -f "$a" ] && 7z x -y "$a" >/dev/null; done
+          clapv=$(find . -type f \( -name clap-validator -o -name clap-validator.exe \) | head -1)
+          pluginval=$(find . -type f \( -name pluginval -o -name pluginval.exe \) | head -1)
+          chmod +x "$clapv" "$pluginval" 2>/dev/null || true
+          status=0
+          mkdir -p "$RUNNER_TEMP/presets"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            export GSDF_PRESET_ROOT="//?/$(cygpath -m "$RUNNER_TEMP/presets")"
+          else
+            export GSDF_PRESET_ROOT="$RUNNER_TEMP/presets"
+          fi
+          for name in GsdfArp GsdfDucker GsdfReverb GsdfSampler GsdfSaturator \
+                      GsdfSplitter GsdfSynth GsdfTrim GsdfGuiProbe GsdfShowcase; do
+            clap=$(find "$root/sdk/build" -name "$name.clap" | head -1)
+            vst3=$(find "$root/sdk/build" -maxdepth 4 -name "${name}VST3.vst3" | head -1)
+            [ -n "$clap" ] && { "$clapv" validate "$clap" || status=1; }
+            [ -n "$vst3" ] && { $run "$pluginval" --strictness-level 10 $gui \
+                                 --validate-in-process --validate "$vst3" || status=1; }
+          done
+          exit $status
+
+      # The artifacts a human can actually load into a DAW to check by hand.
+      - name: Collect plugins
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gsdf-plugins-${{ matrix.name }}
+          path: |
+            sdk/build/**/*.clap
+            sdk/build/**/*.vst3
+            sdk/build/**/*.component
+          if-no-files-found: warn
+
+  # The sanitizers, on the one platform where they cost nothing to set up.
+  # Slow by nature -- the instrumented builds are most of it -- so a job of
+  # its own rather than a step in the matrix, and never a reason to skip the
+  # fast gate above.
+  sanitize:
+    name: Sanitize (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: ASan+UBSan on every wrapper, the suites and the fuzzer; TSan on the handover
+        run: npm run verify:sanitize
+
+  # Android: the SDK built with the runner's NDK for x86_64 at Android 9 (API
+  # 28, the floor), then run where it runs -- an emulator, under KVM. Every
+  # test program is pushed and run on it through adb (tests/android_run.cmake
+  # is ctest's emulator), the suites and the standalones' --verify alike, and
+  # the example apps are packaged as APKs and kept.
+  android:
+    name: Android (emulator)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Configure
+        run: |
+          set -x
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          ls "$NDK/build/cmake/android.toolchain.cmake"
+          cmake -G Ninja -S sdk -B sdk/build-android -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-28
+      - name: Build
+        run: cmake --build sdk/build-android
+      - name: Test (in an emulator)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          disable-animations: true
+          script: ctest --test-dir sdk/build-android --output-on-failure --timeout 900
+      - name: Collect the APKs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gsdf-android-apks
+          path: sdk/build-android/*.apk
+          if-no-files-found: warn
+
+  # iOS: the SDK built for the iOS simulator (arm64, iOS 15 and later), and run
+  # in a booted one -- every suite, the AUv3 wrapper's in-process self-test and
+  # both standalones' --verify, through simctl (tests/ios_run.cmake is ctest's
+  # emulator). Then the example apps -- each with its AUv3 extension inside --
+  # are installed, launched and photographed, so the run shows what a person
+  # would see.
+  ios:
+    name: iOS (simulator)
+    runs-on: macos-14
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: |
+          command -v ninja || brew install ninja
+          cmake -G Ninja -S sdk -B sdk/build-ios -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+      - name: Build
+        run: cmake --build sdk/build-ios -- -k 0
+      - name: Boot a simulator
+        run: |
+          set -x
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          print(next(d["udid"] for runtime, ds in sorted(devices.items(), reverse=True) if "iOS" in runtime
+                     for d in ds if d["name"].startswith("iPhone")))')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+      - name: Test (in the simulator)
+        # 30 minutes a test: audio_sources' thread hand-over rounds take 10 to
+        # 15 minutes in a simulator on a shared runner (14 s on the Mac itself).
+        run: ctest --test-dir sdk/build-ios --output-on-failure --timeout 1800
+      - name: The crashed thread of any test that crashed
+        if: failure()
+        run: |
+          python3 - <<'EOF'
+          import glob, json, os
+          reports = glob.glob(os.path.expanduser("~/Library/Logs/DiagnosticReports/*.ips"))
+          for path in sorted(reports, key=os.path.getmtime)[-8:]:
+              header, _, body = open(path, errors="replace").read().partition("\n")
+              try:
+                  report = json.loads(body)
+              except ValueError:
+                  continue
+              print("==", os.path.basename(path), report.get("exception"))
+              images = report.get("usedImages", [])
+              threads = report.get("threads", [])
+              faulting = report.get("faultingThread", 0)
+              for frame in (threads[faulting].get("frames", []) if faulting < len(threads) else [])[:30]:
+                  index = frame.get("imageIndex", -1)
+                  image = images[index].get("name", "?") if 0 <= index < len(images) else "?"
+                  print("   %-28s %s +%s" % (image, frame.get("symbol", hex(frame.get("imageOffset", 0))),
+                                           frame.get("symbolLocation", "")))
+          EOF
+      - name: Launch the apps and photograph them
+        if: always()
+        run: |
+          set -x
+          mkdir -p ios-shots
+          for app in GsdfSynthApp GsdfSaturatorApp; do
+            path=$(find sdk/build-ios -maxdepth 3 -name "$app.app" -type d | head -1)
+            [ -n "$path" ] && xcrun simctl install "$UDID" "$path"
+          done
+          # The effect asks for the microphone first; allowed here, so the
+          # photograph is of its page rather than of the question.
+          xcrun simctl privacy "$UDID" grant microphone dev.gsdf.saturator || true
+          for id in dev.gsdf.synth dev.gsdf.saturator; do
+            xcrun simctl launch "$UDID" "$id" || true
+            sleep 8
+            xcrun simctl io "$UDID" screenshot "ios-shots/$id.png" || true
+            xcrun simctl terminate "$UDID" "$id" || true
+          done
+          # The extensions the apps carry, as the simulator registered them.
+          xcrun simctl spawn "$UDID" pluginkit -m -v -p com.apple.AudioUnit-UI || true
+      - name: Keep the apps and the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gsdf-ios
+          path: |
+            ios-shots/*.png
+            sdk/build-ios/*.app
+          if-no-files-found: warn

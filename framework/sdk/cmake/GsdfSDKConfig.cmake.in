@@ -1,6 +1,6 @@
 # GsdfSDKConfig.cmake: what find_package(GsdfSDK) loads.
 #
-#   find_package(GsdfSDK 1.0 REQUIRED)
+#   find_package(GsdfSDK 2.0 REQUIRED)
 #   gsdf_add_clap(MyPlugin SOURCES plugin.cpp)
 #   gsdf_add_vst3(MyPluginVST3 SOURCES plugin.cpp)
 #

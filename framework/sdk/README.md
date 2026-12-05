@@ -494,7 +494,7 @@ install it once (`cmake --install <build> --prefix <dir>`) and find it from any
 project -- the helpers come with it:
 
 ```cmake
-find_package(GsdfSDK 1.0 REQUIRED)   # with <dir> in CMAKE_PREFIX_PATH
+find_package(GsdfSDK 2.0 REQUIRED)   # with <dir> in CMAKE_PREFIX_PATH
 gsdf_add_clap(MyPlugin SOURCES plugin.cpp)
 target_link_libraries(MyTool PRIVATE GsdfSDK::gsdf_sdk)  # a plain program
 ```

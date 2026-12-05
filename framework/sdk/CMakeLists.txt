@@ -14,7 +14,7 @@
 cmake_minimum_required(VERSION 3.21)
 # 2.0.0: the first GSDF SDK. The SDK it derives from (ORIGIN) was 1.0.0; the
 # rename to gsdf breaks every name, so the major moves (CHANGELOG.md).
-project(GsdfSDK VERSION 2.0.0 LANGUAGES CXX)
+project(GsdfSDK VERSION 2.3.0 LANGUAGES CXX)
 # Threads::Threads rather than a literal -lpthread: on Android the threads
 # are in libc, and there is no libpthread to find.
 find_package(Threads REQUIRED)
@@ -292,6 +292,7 @@ elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
            COMMAND "${CMAKE_COMMAND}" "-DBUILD=${CMAKE_CURRENT_BINARY_DIR}"
                    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/install_consume" "-DCONFIG=$<CONFIG>"
                    "-DGEN=${CMAKE_GENERATOR}" "-DPLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+                   "-DSDK_VERSION=${PROJECT_VERSION}"
                    "-DTOOLSET=${CMAKE_GENERATOR_TOOLSET}"
                    "-DPLUGIN=${CMAKE_CURRENT_SOURCE_DIR}/examples/trim/plugin.cpp"
                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/install_consume.cmake")
@@ -1501,7 +1502,7 @@ endif()
 # installed is what a header-only library is -- the headers, the vendored
 # format headers, the CMake helpers -- plus an exported target, so that
 #
-#   find_package(GsdfSDK 1.0 REQUIRED)
+#   find_package(GsdfSDK 2.0 REQUIRED)
 #   target_link_libraries(myplugin PRIVATE GsdfSDK::gsdf_sdk)
 #
 # works from a build that never saw this source tree. Until now the only way

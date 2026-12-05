@@ -121,13 +121,67 @@ function(gsdf_add_clap TARGET)
   endif()
 endfunction()
 
+# ── gsdf_use_test_host(<target>) ───────────────────────────────────────────
+# The in-process CLAP test host (<gsdf/testing/clap_test_host.h>): compile the
+# plugin's source and this into ONE executable and a test can drive the plugin
+# the way a host does, with its allocator in plain view -- which gsdf::host::
+# ClapPlugin, loading a built .clap, cannot. Defined once per project.
+function(gsdf_use_test_host TARGET)
+  set(_src "${GSDF_SDK_DIR}/tests/host/clap_test_host.cpp")
+  if(NOT EXISTS "${_src}")
+    message(FATAL_ERROR "gsdf_use_test_host(${TARGET}): the test host lives in the SDK's "
+                        "test sources (tests/host/clap_test_host.cpp), which only a source "
+                        "checkout of the SDK has")
+  endif()
+  target_sources(${TARGET} PRIVATE "${_src}")
+  if(EXISTS "${GSDF_SDK_DIR}/third_party/clap/include")
+    target_include_directories(${TARGET} PRIVATE "${GSDF_SDK_DIR}/third_party/clap/include")
+  endif()
+  target_link_libraries(${TARGET} PRIVATE gsdf_sdk)
+endfunction()
+
+# ── gsdf_use_rtguard(<target>) ─────────────────────────────────────────────
+# The audio-thread guard (<gsdf/testing/rtguard.h>): counts malloc, free, lock
+# and file calls one thread makes while armed. macOS only, by dyld interposing.
+# It is a SHARED library on purpose: dyld applies an interpose tuple only from
+# a loaded image other than the one holding the function it replaces, so the
+# tuples cannot sit in the executable they must intercept.
+# A MACRO, not a function: the guard is C and a plugin project enables CXX
+# alone, and enable_language() sets its compiler variables in the scope it runs
+# in. In a function that is the function's, and the target, which belongs to the
+# caller's directory, stops at "CMAKE_C_COMPILE_OBJECT not set". gsdf_add_rt_test
+# is a macro for the same reason.
+macro(gsdf_use_rtguard TARGET)
+  if(NOT APPLE)
+    message(FATAL_ERROR "gsdf_use_rtguard(${TARGET}): the audio-thread guard exists for "
+                        "macOS only (it interposes malloc, free, locks and file calls with "
+                        "dyld); elsewhere only operator new is counted")
+  endif()
+  if(NOT TARGET gsdf_rtguard)
+    set(_c "${GSDF_SDK_DIR}/tests/rtguard/mac/rtguard.c")
+    if(NOT EXISTS "${_c}")
+      message(FATAL_ERROR "gsdf_use_rtguard(${TARGET}): the guard lives in the SDK's test "
+                          "sources (tests/rtguard/mac/rtguard.c), which only a source "
+                          "checkout of the SDK has")
+    endif()
+    enable_language(C)
+    add_library(gsdf_rtguard SHARED "${_c}")
+    target_link_libraries(gsdf_rtguard PRIVATE gsdf_sdk)
+    set_target_properties(gsdf_rtguard PROPERTIES C_STANDARD 11 C_VISIBILITY_PRESET default)
+  endif()
+  target_link_libraries(${TARGET} PRIVATE gsdf_rtguard)
+endmacro()
+
 # ── gsdf_add_rt_test(<target> SOURCES a.cpp) ───────────────────────────────
 # The real-time safety audit. Unlike the other host tests this does NOT load a
 # built artifact: it compiles the plugin's own source into the test binary, so
 # that replacing global operator new sees the wrapper's and the DSP's
 # allocations. A test that dlopen'd the plugin would see neither -- the module
 # brings its own allocator -- and would pass while proving nothing.
-function(gsdf_add_rt_test TARGET)
+# On macOS it also links the guard (gsdf_use_rtguard), so malloc, free, locks
+# and file calls on the audio thread are counted too. Optional arguments of the
+# binary: --rates <a,b,...> and --blocks <a,b,...> replace the built-in grid.
+macro(gsdf_add_rt_test TARGET)
   cmake_parse_arguments(ARG "" "" "SOURCES" ${ARGN})
   if(NOT ARG_SOURCES)
     message(FATAL_ERROR "gsdf_add_rt_test(${TARGET}): SOURCES is required")
@@ -144,9 +198,13 @@ function(gsdf_add_rt_test TARGET)
   endif()
   add_executable(${TARGET} "${_rt}" ${ARG_SOURCES})
   target_link_libraries(${TARGET} PRIVATE gsdf_sdk)
+  if(APPLE)
+    gsdf_use_rtguard(${TARGET})
+    target_compile_definitions(${TARGET} PRIVATE GSDF_RTGUARD=1)
+  endif()
   # The GUI compiles in as it does for a real plugin, but is never created:
   # a window is main-thread work by contract and is not what is measured here.
-endfunction()
+endmacro()
 
 # ── gsdf_add_vst3(<target> SOURCES a.cpp [...]) ────────────────────────────
 # A VST3 is a shared library exporting GetPluginFactory, shipped inside a bundle

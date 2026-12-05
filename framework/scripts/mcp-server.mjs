@@ -78,18 +78,18 @@ function purposeOf(text) {
   return "";
 }
 
-/** Same publicness rule as scripts/unclaimed.mjs and scripts/llms-txt.mjs. */
+/** Same publicness rule as scripts/unclaimed.mjs. */
 function publicTypes(text) {
-  const clean = text.replace(/\/\*[\s\S]*?\*\//g, "");
+  const clean = codeOnly(text); // comments and strings blanked: a brace or "namespace x {" in prose is not code
   const names = [];
   const namespaces = [];
   let depth = 0;
   for (const line of clean.split("\n")) {
-    const ns = line.match(/\bnamespace\s+([A-Za-z_]\w*)\s*\{/);
-    if (ns) { namespaces.push(ns[1]); continue; }
+    const ns = line.match(/\bnamespace\s+([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)\s*\{/); // C++17 "namespace a::b {" too
+    if (ns) { namespaces.push(ns[1]); continue; } // one "}" closes all of "a::b"
     const decl = line.match(/^\s*(?:template\s*<[^>]*>\s*)?(class|struct)\s+([A-Z]\w*)\b/);
     if (decl && depth === 0 && !/;\s*$/.test(line)) {
-      if (!namespaces.some((n) => /detail$/i.test(n))) names.push(decl[2]);
+      if (!namespaces.some((n) => /detail(::|$)/i.test(n))) names.push(decl[2]);
     }
     for (const ch of line) {
       if (ch === "{") depth++;
@@ -105,6 +105,8 @@ function codeOnly(text) {
   return text
     .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
     .replace(/"(?:[^"\\\n]|\\.)*"/g, (m) => " ".repeat(m.length))
+    // a character literal such as '{' (not a digit separator: 1'000) must not count as a brace
+    .replace(/(?<![\w'])'(?:[^'\\\n]|\\.)'/g, (m) => " ".repeat(m.length))
     .replace(/\/\/.*$/gm, "");
 }
 
@@ -325,6 +327,16 @@ function toolDeclaration(args) {
       return `${where(d.h, d.line)}  (${d.kind})\n\n${clip(block, 4000)}${more}`;
     }).join("\n\n---\n\n");
   }
+  // A type the headers do declare, but inside a detail namespace: not part of the
+  // public surface, yet "nothing" would be false (OutputGuard has members the
+  // CHANGELOG names). Say where it is and that it is internal.
+  for (const h of HEADERS) {
+    const start = h.code.findIndex((l) => new RegExp(`^\\s*(?:template\\s*<[^>]*>\\s*)?(?:class|struct)\\s+${want}\\b`).test(l) && !/;\s*$/.test(l));
+    if (start >= 0) {
+      return `${where(h, start)}  (internal: declared in a detail namespace, not part of the public surface)\n\n` +
+        clip(declarationBlock(h, start, { body: true }), 8000);
+    }
+  }
   const near = nearMisses(want);
   return `Nothing public is called "${want}".` +
     (near.length ? ` Did you mean: ${near.join(", ")}?` : ` Use gsdf_search to find the real name;`) +
@@ -402,7 +414,7 @@ function toolExample(args) {
 
 function toolRules() {
   const path = join(ROOT, "llms.txt");
-  if (!existsSync(path)) return "llms.txt is missing. Run: node scripts/llms-txt.mjs";
+  if (!existsSync(path)) return "llms.txt is missing from the SDK folder.";
   const all = readFileSync(path, "utf8");
   const from = all.indexOf("## The shape of a plugin");
   const to = all.indexOf("## Headers");
@@ -652,11 +664,49 @@ if (process.argv.includes("--check")) {
   expect("American spelling finds the British name", respond({ jsonrpc: "2.0", id: 11, method: "tools/call", params: { _meta: meta, name: "gsdf_search", arguments: { query: "spectrum analyzer" } } }), (r) => /SpectrumAnalyser/.test(textOf(r?.result)));
   expect("unknown tool", respond({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "nope" } }), (r) => r?.error?.code === -32602);
 
+  // Every C++ name the CHANGELOG mentions since 2.1.0 must read back through
+  // gsdf_declaration. GSDF_CHANGELOG points the check at another file (used
+  // to see it fail on a planted name, nowhere else).
+  const changelog = readFileSync(process.env.GSDF_CHANGELOG || join(ROOT, "sdk", "CHANGELOG.md"), "utf8");
+  const logNames = new Set();
+  let counting = false;
+  for (const line of changelog.split("\n")) {
+    const heading = line.match(/^## (.*)/);
+    if (heading) {
+      const v = heading[1].match(/^(\d+)\.(\d+)\.(\d+)/);
+      counting = /^Unreleased/i.test(heading[1]) || !!(v && (+v[1] > 2 || (+v[1] === 2 && +v[2] >= 1)));
+      continue;
+    }
+    if (!counting) continue;
+    for (const m of line.matchAll(/`([^`]+)`/g)) {
+      let id = m[1].trim();
+      if (id.startsWith("-") || /^gsdf_/.test(id)) continue;
+      id = id.replace(/\(.*$/, "").replace(/<.*$/, "").replace(/^(?:gsdf::)+/, "");
+      if (!/^[A-Za-z_][A-Za-z0-9_:]*$/.test(id) || id.endsWith(":")) continue;
+      // A C++ name of this SDK is Pascal or camel case (or qualified); lower-case words, snake_case
+      // and UPPER_CASE are tests, targets, CMake and macros, which gsdf_declaration does not cover.
+      if (!id.includes("::") && !(/[a-z]/.test(id) && /[A-Z]/.test(id))) continue;
+      logNames.add(id);
+    }
+  }
+  for (const id of logNames) {
+    // `namespace::name` is the name; `Type::member` resolves through its type.
+    const parts = id.split("::");
+    while (parts.length > 1 && /^[a-z_]/.test(parts[0])) parts.shift();
+    const target = parts[0];
+    if (!/^Nothing public/.test(textOf(call("gsdf_declaration", { name: target })))) continue;
+    // A hook the DSP declares by name (presetOptions) or a constant in a detail namespace has no
+    // declaration of its own; it must still be found by search, which reads the code and comments.
+    // (A Pascal-case name is a type: it must have its declaration, search is too forgiving to vouch for it.)
+    if (/^[A-Z]/.test(target) || /^Nothing in the SDK matches/.test(textOf(call("gsdf_search", { query: target })))) failures.push(`CHANGELOG name ${id}`);
+  }
+
   if (failures.length) {
     console.error(`✗ the MCP server would answer these wrongly:\n  ${failures.join("\n  ")}`);
     process.exit(1);
   }
   const types = HEADERS.reduce((n, h) => n + h.types.length, 0);
+  console.log(`✓ ${logNames.size} names from the CHANGELOG since 2.1.0 resolve`);
   console.log(`✓ MCP server: ${types} types read back, ${names.length} names from the rules found, ` +
     `${Object.keys(EXAMPLE_KINDS).length} example kinds resolve, protocol ${MODERN_VERSIONS[0]} and legacy answer correctly.`);
   process.exit(0);

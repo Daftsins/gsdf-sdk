@@ -210,6 +210,21 @@ else()
   set(SDK_NOTE "The SDK is an installed one: if CMake does not find it, add `-DCMAKE_PREFIX_PATH=${_prefix}` (where it is installed) to the first command.")
 endif()
 
+# The SDK's major version, for the generated find_package(GsdfSDK <major>.0): the SDK's version file
+# accepts the same major only, so a number written into the template went stale at 2.0.0 and the
+# generated project could not find the SDK it came from. Read from the version.h that sits beside
+# this script's SDK, checkout or install.
+if(_fromCheckout)
+  set(_versionHeader "${_here}/include/gsdf/version.h")
+else()
+  get_filename_component(_versionHeader "${CMAKE_CURRENT_LIST_DIR}/../../../include/gsdf/version.h" ABSOLUTE)
+endif()
+file(STRINGS "${_versionHeader}" _majorLine REGEX "^#define GSDF_SDK_VERSION_MAJOR ")
+if(NOT _majorLine MATCHES "GSDF_SDK_VERSION_MAJOR ([0-9]+)")
+  _fail("cannot read the SDK's major version from ${_versionHeader}; nothing was written")
+endif()
+set(SDK_MAJOR "${CMAKE_MATCH_1}")
+
 # The folder.
 if(NOT DEFINED DIR OR DIR STREQUAL "")
   set(DIR "${CMAKE_CURRENT_BINARY_DIR}/${TARGET}")

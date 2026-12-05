@@ -3400,6 +3400,16 @@ static Steinberg_tresult SMTG_STDMETHODCALLTYPE viewGetSize(void* self,
 static Steinberg_tresult SMTG_STDMETHODCALLTYPE viewSetContentScaleFactor(void* self,
                                                                           float factor) {
   View* view = ownerOfView(self);
+#if defined(__APPLE__)
+  // Not on macOS: a view there is sized in points and the OS draws them at the
+  // screen's backing scale (Steinberg's IPlugViewContentScaleSupport is for
+  // Windows and Linux). FL Studio sends 2 on a Retina Mac anyway; taking it
+  // made getSize report twice the editor's points, a window twice the size of
+  // what was drawn. Refused, so the host knows the scale was not applied.
+  (void) view;
+  (void) factor;
+  return Steinberg_kResultFalse;
+#endif
   // A zero or negative scale is not a value to clamp quietly -- it is a host
   // asking for something that cannot be drawn, and the honest answer is no.
   if (!(factor > 0.0f) || factor > 8.0f) return Steinberg_kInvalidArgument;

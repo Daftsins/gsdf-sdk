@@ -1,0 +1,9 @@
+{
+  "gsdfPreset": 2,
+  "oldestReader": 2,
+  "name": "Newer Format",
+  "plugin": "com.daftsins.gsdfcoretest",
+  "params": {
+    "gain": 3
+  }
+}
