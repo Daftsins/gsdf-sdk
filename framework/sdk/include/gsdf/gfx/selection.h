@@ -260,8 +260,13 @@ public:
    */
   void dragComponent(Component* component, const MouseEvent& e, Rect keepWithin = {}) {
     if (!component || !dragging_) return;
-    const float dx = e.rootPosition.x - startRoot_.x;
-    const float dy = e.rootPosition.y - startRoot_.y;
+    // The pointer's travel in the PARENT's units: under a zoom (Component::setZoom on any ancestor) a root pixel
+    // is not a parent unit, and the root delta moved the component by the drag times the zoom.
+    const Component* parent = component->parent();
+    const Point from = parent ? parent->rootToLocal(startRoot_) : startRoot_;
+    const Point to = parent ? parent->rootToLocal(e.rootPosition) : e.rootPosition;
+    const float dx = to.x - from.x;
+    const float dy = to.y - from.y;
     float x = startBounds_.x + dx;
     float y = startBounds_.y + dy;
 

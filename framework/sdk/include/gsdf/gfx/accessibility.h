@@ -174,9 +174,11 @@ struct AccessibleNode {
  * exists", and a layout container is the first and not the second.
  */
 inline void collectAccessible(Component* c, std::vector<AccessibleNode>& out, int parent = -1,
-                              int depth = 0, Point offset = {0.0f, 0.0f}) {
+                              int depth = 0, Point offset = {0.0f, 0.0f}, float scale = 1.0f) {
   if (!c || !c->isVisible()) return;
-  const Point here{offset.x + c->bounds().x, offset.y + c->bounds().y};
+  // `scale` is how many of the root's units one of the parent's is: every
+  // zoom above (Component::setZoom). Bounds are where the element is drawn.
+  const Point here{offset.x + c->bounds().x * scale, offset.y + c->bounds().y * scale};
 
   int index = parent;
   if (!c->isAccessibilityIgnored()) {
@@ -185,13 +187,14 @@ inline void collectAccessible(Component* c, std::vector<AccessibleNode>& out, in
     node.parent = parent;
     node.depth = depth;
     node.info = c->accessibleInfo();
-    node.info.bounds = Rect(here.x, here.y, c->bounds().w, c->bounds().h);
+    node.info.bounds = Rect(here.x, here.y, c->bounds().w * scale, c->bounds().h * scale);
     out.push_back(node);
     index = (int) out.size() - 1;
     ++depth;
   }
 
-  for (Component* child : c->children()) collectAccessible(child, out, index, depth, here);
+  for (Component* child : c->children())
+    collectAccessible(child, out, index, depth, here, scale * (c->parent() ? c->zoom() : 1.0f));
 }
 
 /** The whole tree as one string, one line per element, indented by depth.

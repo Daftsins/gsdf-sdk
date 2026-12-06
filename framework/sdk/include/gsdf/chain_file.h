@@ -1,26 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
-// GSDF SDK: the .gsdf chain file: a chain of blocks from the block list, as a text file a person can read and diff.
+// GSDF SDK: the .gsdf file: a graph of blocks from the block list, as a text file a person can read and diff.
 //
 //   {
-//     "format": 1,
-//     "chain": [
-//       {"id": "mix", "block": "parallel", "settings": {"mix": 0}, "wet": [
-//         {"id": "drive", "block": "tanh_saturator", "settings": {"drive": 2}}]},
-//       {"id": "out", "block": "gain", "settings": {"gain": 0}}
+//     "format": 2,
+//     "blocks": [
+//       {"id": "drive", "block": "tanh_saturator", "settings": {"drive": 2}},
+//       {"id": "mix", "block": "dry_wet", "settings": {"mix": 0}},
+//       {"id": "gain", "block": "gain", "settings": {"gain": 0}, "bypass": true},
+//       {"id": "duck", "block": "ducker", "settings": {"amount": 0, "attack": 5, "release": 120}}
+//     ],
+//     "wires": [
+//       {"from": "in", "to": "drive"},
+//       {"from": "drive", "to": "mix.wet"},
+//       {"from": "in", "to": "mix.dry"},
+//       {"from": "mix", "to": "gain"},
+//       {"from": "gain", "to": "duck"},
+//       {"from": "in.sidechain", "to": "duck.key"},
+//       {"from": "duck", "to": "out"}
 //     ]
 //   }
 //
-// The file is the chain only: each block's id (unique in the whole file), its type from the block list
-// (<gsdf/blocks.h>), its settings by row id, and for a type that holds one (a parallel) its wet chain, which may hold
-// any block, a parallel too. Never controls, an editor or notes. Comments (// and /* */) are accepted when read and
-// not kept on save. A missing setting takes its row's default. A broken file is refused with the line of the
-// offending value and what is wrong with it.
+// The file is the graph only (gsdf::BlockGraph, <gsdf/block_graph.h>): each block's id (unique, never "in" or "out",
+// no dot), its type from the block list (<gsdf/blocks.h>), its settings by row id, and "bypass": true when it is
+// bypassed (absent: false); then the wires in order, which is the order they are summed in where they meet. A wire
+// comes from "in", "in.sidechain" or a block's id (its output) and goes to "<id>" (the block's first input),
+// "<id>.<port>" or "out". Never controls, an editor or notes. Comments (// and /* */) are accepted when read and not
+// kept on save. A missing setting takes its row's default. A broken file is refused with the line of the offending
+// value and what is wrong with it; a refused wire in the words of graphWireProblem, the one place they are made.
+//
+// Format 1 (every file saved before SDK 2.5.0) held a chain: "chain": [blocks], a "parallel" holding a "wet" chain.
+// It is still read, and turned into the same graph by one walk: each block wired from the one before it (the first
+// from `in`), a keyed block's key wired from `in.sidechain`, the last wired to `out`; a parallel P fed by X becomes
+// X -> its wet chain -> P.wet and X -> P.dry, P a dry_wet with P's mix (an empty wet chain: X -> P.wet). Blocks are
+// listed in walk order, a wet chain's blocks before their dry_wet. An id the graph cannot hold ("in", "out", or one
+// with a dot) becomes the first unused of <id>_2, <id>_3... (a dot made a _ first); ChainRead::renamed says which.
+// It sounds bit for bit as format 1 did and is written back as format 2.
 //
 // Written back as plain JSON, 2-space indent, keys in a fixed order, settings in row order, each number the shortest
 // text that reads back as the same float, so read -> write -> read is bit-exact. Main thread only: it allocates and
 // opens files. Header-only, no platform headers.
 #pragma once
 
+#include <gsdf/block_graph.h>
 #include <gsdf/blocks.h>
 #include <gsdf/json.h>
 #include <gsdf/number_text.h>
@@ -32,35 +53,44 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace gsdf {
 
 /** The newest .gsdf format this SDK reads and the one it writes. */
-constexpr int kChainFormat = 1;
+constexpr int kChainFormat = 2;
 
-/** One block of a chain: its id (unique in the file), its type id, its settings (one per row of its type, in row
- *  order) and, for a type that holds one, its wet chain. */
+/** One block of a graph: its id (unique in the file), its type id, its settings (one per row of its type, in row
+ *  order) and whether it is bypassed. */
 struct ChainBlock {
   std::string id, block;
   std::vector<float> settings;
-  std::vector<ChainBlock> wet;
+  bool bypass = false;
 };
 
-/** A whole .gsdf: its format and its chain, first block first. */
+/** One wire: `from` is "in", "in.sidechain" or a block id; `to` "<id>", "<id>.<port>" or "out", as written. */
+struct ChainWire {
+  std::string from, to;
+};
+
+/** A whole .gsdf: its format, its blocks in file order and its wires in order (the sum order). */
 struct ChainFile {
   int format = kChainFormat;
-  std::vector<ChainBlock> chain;
+  std::vector<ChainBlock> blocks;
+  std::vector<ChainWire> wires;
 };
 
 /** What readChain made of a text: `file` when ok; otherwise the 1-based line of the offending value (0 when the
- *  file could not be read at all) and `error`, "line N: <what is wrong>". */
+ *  file could not be read at all) and `error`, "line N: <what is wrong>". A format-1 text comes back as its format-2
+ *  graph, with `renamed` holding each block id the conversion changed (old -> new). */
 struct ChainRead {
   bool ok = false;
   int line = 0;
   std::string error;
   ChainFile file;
+  std::map<std::string, std::string> renamed;
 };
 
 namespace detail {
@@ -108,16 +138,44 @@ inline std::string step(const std::string& key) {
   return r;
 }
 
+// Format 1's parallel: the type a format-1 file names, which becomes a dry_wet (whose row is the parallel's).
+inline const char* v1ParallelName() { return "parallel"; }
+inline const char* dryWetName() { return blocks::DryWet::kId; }
+
+// `to` in the form the writer writes it: "<id>" for a port named "in", "<id>.<port>" for any other, "out". A `to`
+// naming no block or port is left as it is (chainFileProblem refuses it).
+inline std::string canonicalTo(const std::vector<GraphBlockRef>& refs, const std::string& to) {
+  int b = -1, p = -1;
+  const std::string sink = detail::blockgraph::sinkOf(refs, to, &b, &p);
+  if (sink.empty() || b < 0) return sink.empty() ? to : sink;
+  const std::vector<const char*> ports = inputsOf(*refs[(size_t) b].type);
+  if (std::strcmp(ports[(size_t) p], "in") == 0) return refs[(size_t) b].id;
+  return sink;
+}
+
+inline std::vector<GraphBlockRef> refsOf(const std::vector<ChainBlock>& blocks,
+                                         const std::vector<const BlockType*>& list) {
+  std::vector<GraphBlockRef> refs;
+  refs.reserve(blocks.size());
+  for (const ChainBlock& b : blocks) refs.push_back(GraphBlockRef{b.id, findType(list, b.block)});
+  return refs;
+}
+
+// A format-1 block as read, before the conversion.
+struct V1Block {
+  std::string id, block;
+  std::vector<float> settings;
+  std::vector<V1Block> wet;
+};
+
 class Reader {
 public:
   Reader(const CommentedJson& doc, const std::vector<const BlockType*>& list) : doc_(doc), list_(list) {}
 
-  bool run(ChainFile& out) {
+  bool run(ChainFile& out, std::map<std::string, std::string>& renamed) {
     const JsonValue& root = doc_.root;
-    if (!root.isObject()) return fail("", "a .gsdf is one { } holding \"format\" and \"chain\"");
-    for (const auto& m : root.members())
-      if (m.first != "format" && m.first != "chain")
-        return fail(step(m.first), "unknown key \"" + m.first + "\"; a .gsdf holds only \"format\" and \"chain\"");
+    if (!root.isObject())
+      return fail("", "a .gsdf is one { } holding \"format\", \"blocks\" and \"wires\"");
     if (!root.has("format")) return fail("", "no \"format\"; a .gsdf starts with \"format\": " + std::to_string(kChainFormat));
     const JsonValue& f = root["format"];
     if (!f.isNumber() || f.asNumber() != std::floor(f.asNumber()) || f.asNumber() < 1.0)
@@ -125,9 +183,41 @@ public:
     if (f.asNumber() > (double) kChainFormat)
       return fail("/format", "format " + number((float) f.asNumber()) + " is newer than this Bench reads (" +
                                  std::to_string(kChainFormat) + ")");
-    out.format = (int) f.asNumber();
-    if (!root.has("chain")) return fail("", "no \"chain\"; a .gsdf holds \"chain\": [ its blocks ]");
-    return list(root["chain"], "/chain", "\"chain\"", out.chain);
+    if (f.asNumber() == 1.0) return runV1(out, renamed);
+    for (const auto& m : root.members())
+      if (m.first != "format" && m.first != "blocks" && m.first != "wires")
+        return fail(step(m.first), "unknown key \"" + m.first + "\"; a .gsdf holds only \"format\", \"blocks\" and \"wires\"");
+    out.format = kChainFormat;
+    if (!root.has("blocks")) return fail("", "no \"blocks\"; a .gsdf holds \"blocks\": [ its blocks ]");
+    if (!root.has("wires")) return fail("", "no \"wires\"; a .gsdf holds \"wires\": [ its wires ]");
+    const JsonValue& bs = root["blocks"];
+    if (!bs.isArray()) return fail("/blocks", "\"blocks\" must be a [ ] of blocks");
+    for (size_t i = 0; i < bs.size(); ++i) {
+      ChainBlock b;
+      if (!block(bs.at(i), "/blocks/" + std::to_string(i), b)) return false;
+      out.blocks.push_back(std::move(b));
+    }
+    const std::vector<GraphBlockRef> refs = refsOf(out.blocks, list_);
+    const JsonValue& ws = root["wires"];
+    if (!ws.isArray()) return fail("/wires", "\"wires\" must be a [ ] of wires");
+    std::vector<GraphWire> stored;
+    for (size_t i = 0; i < ws.size(); ++i) {
+      const std::string path = "/wires/" + std::to_string(i);
+      const JsonValue& w = ws.at(i);
+      if (!w.isObject()) return fail(path, "each wire is a { } with \"from\" and \"to\"");
+      for (const auto& m : w.members())
+        if (m.first != "from" && m.first != "to")
+          return fail(path + step(m.first), "unknown key \"" + m.first + "\"; a wire holds only \"from\" and \"to\"");
+      if (!w["from"].isString()) return fail(w.has("from") ? path + "/from" : path, "each wire needs a \"from\" in quotes");
+      if (!w["to"].isString()) return fail(w.has("to") ? path + "/to" : path, "each wire needs a \"to\" in quotes");
+      ChainWire cw{w["from"].asString(), w["to"].asString()};
+      std::string sink;
+      const std::string why = graphWireProblem(refs, stored, cw.from, cw.to, &sink);
+      if (!why.empty()) return fail(path, why);
+      stored.push_back(GraphWire{cw.from, sink});
+      out.wires.push_back(std::move(cw));
+    }
+    return true;
   }
 
   int line = 0;
@@ -148,12 +238,41 @@ private:
     return false;
   }
 
-  bool list(const JsonValue& v, const std::string& path, const std::string& what, std::vector<ChainBlock>& out) {
-    if (!v.isArray()) return fail(path, what + " must be a [ ] of blocks");
-    for (size_t i = 0; i < v.size(); ++i) {
-      ChainBlock b;
-      if (!block(v.at(i), path + "/" + std::to_string(i), b)) return false;
-      out.push_back(std::move(b));
+  // The id at `path`/id: present, a string, not used before (anywhere in the file).
+  bool id(const JsonValue& v, const std::string& path, std::string& out) {
+    const JsonValue& id = v["id"];
+    if (!id.isString() || id.asString().empty())
+      return fail(v.has("id") ? path + "/id" : path, "each block needs an \"id\", a name in quotes");
+    out = id.asString();
+    auto seen = ids_.find(out);
+    if (seen != ids_.end())
+      return fail(path + "/id", "the id \"" + out + "\" is used twice (first on line " +
+                                    std::to_string(lineAt(seen->second)) + "); every id in the file is unique");
+    ids_[out] = path + "/id";
+    return true;
+  }
+
+  // The settings of block `blockId` of type `t` at `path`, each row its default unless the file names it.
+  bool settings(const JsonValue& v, const std::string& path, const BlockType& t, const std::string& typeName,
+                const std::string& blockId, std::vector<float>& out) {
+    out.resize((size_t) t.numSettings);
+    for (int r = 0; r < t.numSettings; ++r) out[(size_t) r] = t.settings[r].defaultValue;
+    if (!v.has("settings")) return true;
+    const JsonValue& s = v["settings"];
+    if (!s.isObject()) return fail(path + "/settings", "\"settings\" of \"" + blockId + "\" must be a { } of numbers");
+    for (const auto& m : s.members()) {
+      const std::string at = path + "/settings" + step(m.first);
+      int row = -1;
+      for (int r = 0; r < t.numSettings; ++r)
+        if (m.first == t.settings[r].id) row = r;
+      if (row < 0) return fail(at, "\"" + typeName + "\" has no setting \"" + m.first + "\" (block \"" + blockId + "\")");
+      if (!m.second.isNumber()) return fail(at, "setting \"" + m.first + "\" of \"" + blockId + "\" must be a number");
+      const ParamInfo& p = t.settings[row];
+      const float x = (float) m.second.asNumber();
+      if (!(x >= p.minValue && x <= p.maxValue))
+        return fail(at, "setting \"" + m.first + "\" of \"" + blockId + "\" is " + number((float) m.second.asNumber()) +
+                            ", outside its range " + number(p.minValue) + ".." + number(p.maxValue));
+      out[(size_t) row] = x;
     }
     return true;
   }
@@ -161,92 +280,136 @@ private:
   bool block(const JsonValue& v, const std::string& path, ChainBlock& out) {
     if (!v.isObject()) return fail(path, "each block is a { } with \"id\", \"block\" and \"settings\"");
     for (const auto& m : v.members())
-      if (m.first != "id" && m.first != "block" && m.first != "settings" && m.first != "wet")
+      if (m.first != "id" && m.first != "block" && m.first != "settings" && m.first != "bypass")
         return fail(path + step(m.first), "unknown key \"" + m.first +
-                                              "\"; a block holds only \"id\", \"block\", \"settings\" and \"wet\"");
-    const JsonValue& id = v["id"];
-    if (!id.isString() || id.asString().empty())
-      return fail(v.has("id") ? path + "/id" : path, "each block needs an \"id\", a name in quotes");
-    out.id = id.asString();
-    auto seen = ids_.find(out.id);
-    if (seen != ids_.end())
-      return fail(path + "/id", "the id \"" + out.id + "\" is used twice (first on line " +
-                                    std::to_string(lineAt(seen->second)) + "); every id in the file is unique");
-    ids_[out.id] = path + "/id";
+                                              "\"; a block holds only \"id\", \"block\", \"settings\" and \"bypass\"");
+    if (!id(v, path, out.id)) return false;
+    const std::string reserved = graphBlockIdProblem({}, out.id);
+    if (!reserved.empty()) return fail(path + "/id", reserved);
     const JsonValue& type = v["block"];
     if (!type.isString()) return fail(v.has("block") ? path + "/block" : path, "block \"" + out.id +
                                       "\" needs a \"block\", the type's id in quotes");
     out.block = type.asString();
     const BlockType* t = findType(list_, out.block);
     if (!t) return fail(path + "/block", "block \"" + out.block + "\" is not in this Bench's block list");
-    out.settings.resize((size_t) t->numSettings);
-    for (int r = 0; r < t->numSettings; ++r) out.settings[(size_t) r] = t->settings[r].defaultValue;
-    if (v.has("settings")) {
-      const JsonValue& s = v["settings"];
-      if (!s.isObject()) return fail(path + "/settings", "\"settings\" of \"" + out.id + "\" must be a { } of numbers");
-      for (const auto& m : s.members()) {
-        const std::string at = path + "/settings" + step(m.first);
-        int row = -1;
-        for (int r = 0; r < t->numSettings; ++r)
-          if (m.first == t->settings[r].id) row = r;
-        if (row < 0)
-          return fail(at, "\"" + out.block + "\" has no setting \"" + m.first + "\" (block \"" + out.id + "\")");
-        if (!m.second.isNumber())
-          return fail(at, "setting \"" + m.first + "\" of \"" + out.id + "\" must be a number");
-        const ParamInfo& p = t->settings[row];
-        const float x = (float) m.second.asNumber();
-        if (!(x >= p.minValue && x <= p.maxValue))
-          return fail(at, "setting \"" + m.first + "\" of \"" + out.id + "\" is " +
-                              number((float) m.second.asNumber()) + ", outside its range " + number(p.minValue) +
-                              ".." + number(p.maxValue));
-        out.settings[(size_t) row] = x;
-      }
-    }
-    if (v.has("wet")) {
-      if (!t->holdsWetChain)
-        return fail(path + "/wet", "block \"" + out.id + "\" (" + out.block + ") holds no wet chain; remove \"wet\"");
-      if (!list(v["wet"], path + "/wet", "\"wet\" of \"" + out.id + "\"", out.wet)) return false;
+    if (!settings(v, path, *t, out.block, out.id, out.settings)) return false;
+    if (v.has("bypass")) {
+      if (!v["bypass"].isBool()) return fail(path + "/bypass", "\"bypass\" of \"" + out.id + "\" must be true or false");
+      out.bypass = v["bypass"].asBool();
     }
     return true;
   }
-};
 
-inline void write(std::string& o, const std::vector<ChainBlock>& chain, const std::vector<const BlockType*>& list,
-                  int depth) {
-  const std::string in(2 * (size_t) depth, ' '), in1(2 * (size_t) (depth + 1), ' '),
-      in2(2 * (size_t) (depth + 2), ' ');
-  if (chain.empty()) {
-    o += "[]";
-    return;
+  // ---- Format 1: the chain read as it always was, then the one walk that makes it a graph. ----
+
+  bool runV1(ChainFile& out, std::map<std::string, std::string>& renamed) {
+    const JsonValue& root = doc_.root;
+    for (const auto& m : root.members())
+      if (m.first != "format" && m.first != "chain")
+        return fail(step(m.first), "unknown key \"" + m.first + "\"; a format 1 .gsdf holds only \"format\" and \"chain\"");
+    if (!root.has("chain")) return fail("", "no \"chain\"; a format 1 .gsdf holds \"chain\": [ its blocks ]");
+    std::vector<V1Block> chain;
+    if (!listV1(root["chain"], "/chain", "\"chain\"", chain)) return false;
+    const BlockType* dryWet = findType(list_, dryWetName());
+    if (!dryWet && usesParallel(chain))
+      return fail("", "block \"" + std::string(dryWetName()) + "\" is not in this Bench's block list; a format 1 "
+                      "parallel becomes one");
+    Convert c{list_, out, renamed, {}};
+    for (const auto& kv : ids_) c.used.insert(kv.first);
+    out.format = kChainFormat;
+    const std::string last = c.walk(chain, "in");
+    out.wires.push_back(ChainWire{last, "out"});
+    return true;
   }
-  o += "[\n";
-  for (size_t i = 0; i < chain.size(); ++i) {
-    const ChainBlock& b = chain[i];
-    const BlockType* t = findType(list, b.block);
-    o += in1 + "{\n";
-    o += in2 + "\"id\": " + quoted(b.id) + ",\n";
-    o += in2 + "\"block\": " + quoted(b.block) + ",\n";
-    o += in2 + "\"settings\": ";
-    const int rows = t ? std::min(t->numSettings, (int) b.settings.size()) : 0;
-    if (rows == 0) {
-      o += "{}";
-    } else {
-      o += "{\n";
-      for (int r = 0; r < rows; ++r) {
-        o += in2 + "  " + quoted(t->settings[r].id) + ": " + number(b.settings[(size_t) r]);
-        o += r + 1 < rows ? ",\n" : "\n";
+
+  static bool usesParallel(const std::vector<V1Block>& chain) {
+    for (const V1Block& b : chain)
+      if (b.block == v1ParallelName() || usesParallel(b.wet)) return true;
+    return false;
+  }
+
+  bool listV1(const JsonValue& v, const std::string& path, const std::string& what, std::vector<V1Block>& out) {
+    if (!v.isArray()) return fail(path, what + " must be a [ ] of blocks");
+    for (size_t i = 0; i < v.size(); ++i) {
+      V1Block b;
+      if (!blockV1(v.at(i), path + "/" + std::to_string(i), b)) return false;
+      out.push_back(std::move(b));
+    }
+    return true;
+  }
+
+  bool blockV1(const JsonValue& v, const std::string& path, V1Block& out) {
+    if (!v.isObject()) return fail(path, "each block is a { } with \"id\", \"block\" and \"settings\"");
+    for (const auto& m : v.members())
+      if (m.first != "id" && m.first != "block" && m.first != "settings" && m.first != "wet")
+        return fail(path + step(m.first), "unknown key \"" + m.first +
+                                              "\"; a block holds only \"id\", \"block\", \"settings\" and \"wet\"");
+    if (!id(v, path, out.id)) return false;
+    const JsonValue& type = v["block"];
+    if (!type.isString()) return fail(v.has("block") ? path + "/block" : path, "block \"" + out.id +
+                                      "\" needs a \"block\", the type's id in quotes");
+    out.block = type.asString();
+    const bool parallel = out.block == v1ParallelName();
+    // A format-1 parallel's row is the dry_wet's (blocks.h: the same id, range and default).
+    const BlockType* t = parallel ? &detail::blockTypeOf<blocks::DryWet>() : findType(list_, out.block);
+    if (!t) return fail(path + "/block", "block \"" + out.block + "\" is not in this Bench's block list");
+    if (!settings(v, path, *t, out.block, out.id, out.settings)) return false;
+    if (v.has("wet")) {
+      if (!parallel)
+        return fail(path + "/wet", "block \"" + out.id + "\" (" + out.block + ") holds no wet chain; remove \"wet\"");
+      if (!listV1(v["wet"], path + "/wet", "\"wet\" of \"" + out.id + "\"", out.wet)) return false;
+    }
+    return true;
+  }
+
+  struct Convert {
+    const std::vector<const BlockType*>& list;
+    ChainFile& out;
+    std::map<std::string, std::string>& renamed;
+    std::set<std::string> used;  // every id of the file and every new one
+
+    // The id the graph holds `id` as: itself, or (for "in", "out" or one with a dot) the first unused <id>_2, ...
+    std::string rename(const std::string& id) {
+      if (graphBlockIdProblem({}, id).empty()) return id;
+      std::string base = id;
+      for (char& ch : base)
+        if (ch == '.') ch = '_';
+      std::string next;
+      for (int k = 2;; ++k) {
+        next = base + "_" + std::to_string(k);
+        if (!used.count(next)) break;
       }
-      o += in2 + "}";
+      used.insert(next);
+      renamed[id] = next;
+      return next;
     }
-    if (t && t->holdsWetChain) {
-      o += ",\n" + in2 + "\"wet\": ";
-      write(o, b.wet, list, depth + 2);
+
+    // Each block of `chain` fed by `src` in turn; returns what the last one was (or `src` for an empty chain).
+    std::string walk(const std::vector<V1Block>& chain, std::string src) {
+      for (const V1Block& b : chain) {
+        if (b.block == v1ParallelName()) {
+          const std::string wetEnd = walk(b.wet, src);
+          const std::string id = rename(b.id);
+          out.blocks.push_back(ChainBlock{id, dryWetName(), b.settings, false});
+          out.wires.push_back(ChainWire{wetEnd, id + ".wet"});
+          out.wires.push_back(ChainWire{src, id + ".dry"});
+          src = id;
+          continue;
+        }
+        const BlockType* t = findType(list, b.block);
+        const std::string id = rename(b.id);
+        out.blocks.push_back(ChainBlock{id, b.block, b.settings, false});
+        const std::vector<const char*> ports = inputsOf(*t);
+        out.wires.push_back(ChainWire{src, std::strcmp(ports[0], "in") == 0 ? id : id + "." + ports[0]});
+        if (t->keyed)
+          for (const char* p : ports)
+            if (std::strcmp(p, "key") == 0) out.wires.push_back(ChainWire{"in.sidechain", id + ".key"});
+        src = id;
+      }
+      return src;
     }
-    o += "\n" + in1 + "}";
-    o += i + 1 < chain.size() ? ",\n" : "\n";
-  }
-  o += in + "]";
-}
+  };
+};
 
 inline bool readText(const std::string& path, std::string& out, std::string& why) {
   if (pathio::isDirectoryAt(path.c_str())) {
@@ -282,11 +445,13 @@ inline bool readText(const std::string& path, std::string& out, std::string& why
 }  // namespace chainfile
 }  // namespace detail
 
-/** The chain in `text`, judged against the block types of `list` (blockList()). Refused, with the line of the
- *  offending value: text that is not JSON (the reader's own words), no format, a format newer than kChainFormat, a
- *  block type not in `list` (named), a setting its type lacks (named), a value outside its row's range (setting,
- *  value and range named), an id used twice anywhere in the file (named), a "wet" on a type that holds none, a
- *  chain that is not a [ ], an unknown key. */
+/** The graph in `text`, judged against the block types of `list` (blockList()). Refused, with the line of the
+ *  offending value: text that is not JSON (the reader's own words), no format or a bad one, a format newer than
+ *  kChainFormat, an unknown key, a block type not in `list` (named), a setting its type lacks (named), a value
+ *  outside its row's range (setting, value and range named), an id used twice (named), an id the graph reserves
+ *  ("in", "out", one with a dot), a "bypass" that is not true or false; and any wire graphWireProblem refuses, in its
+ *  words: an unknown port, a wire into `in` or out of `out`, a wire twice, a wire naming a missing block, a loop
+ *  naming its blocks. A format-1 text is read as it always was and converted (see the top of this file). */
 inline ChainRead readChain(const std::string& text, const std::vector<const BlockType*>& list) {
   ChainRead r;
   const CommentedJson doc = parseCommentedJson(text);
@@ -296,10 +461,11 @@ inline ChainRead readChain(const std::string& text, const std::vector<const Bloc
     return r;
   }
   detail::chainfile::Reader reader(doc, list);
-  if (!reader.run(r.file)) {
+  if (!reader.run(r.file, r.renamed)) {
     r.line = reader.line;
     r.error = reader.error;
     r.file = ChainFile();
+    r.renamed.clear();
     return r;
   }
   r.ok = true;
@@ -317,52 +483,110 @@ inline ChainRead readChainFile(const std::string& path, const std::vector<const 
   return readChain(text, list);
 }
 
-/** Empty when `file` is a chain readChain would accept from its text: the current format, every type in `list`,
- *  one setting per row of its type and each inside its row, a wet chain only on a type that holds one, every id
- *  non-empty and used once. Otherwise the first problem, naming the block. */
+/** Empty when `file` is a graph readChain would accept from its text: the current format, every type in `list`, one
+ *  setting per row of its type and each inside its row, every id non-empty, used once and not one the graph
+ *  reserves, every wire one graphWireProblem accepts in order. Otherwise the first problem, naming the block or in
+ *  graphWireProblem's words. */
 inline std::string chainFileProblem(const ChainFile& file, const std::vector<const BlockType*>& list) {
   if (file.format != kChainFormat)
     return "format " + std::to_string(file.format) + " is not the format this SDK writes (" +
            std::to_string(kChainFormat) + ")";
-  std::vector<std::string> ids;
-  struct Walk {
-    const std::vector<const BlockType*>& list;
-    std::vector<std::string>& ids;
-    std::string run(const std::vector<ChainBlock>& chain) {
-      for (const ChainBlock& b : chain) {
-        if (b.id.empty()) return "a block with no id";
-        for (const std::string& s : ids)
-          if (s == b.id) return "the id \"" + b.id + "\" is used twice";
-        ids.push_back(b.id);
-        const BlockType* t = detail::chainfile::findType(list, b.block);
-        if (!t) return "block \"" + b.block + "\" is not in this Bench's block list";
-        if ((int) b.settings.size() != t->numSettings)
-          return "block \"" + b.id + "\" has " + std::to_string(b.settings.size()) + " settings, its type \"" +
-                 b.block + "\" has " + std::to_string(t->numSettings);
-        for (int r = 0; r < t->numSettings; ++r) {
-          const float x = b.settings[(size_t) r];
-          if (!(x >= t->settings[r].minValue && x <= t->settings[r].maxValue))
-            return "setting \"" + std::string(t->settings[r].id) + "\" of \"" + b.id + "\" is " +
-                   detail::chainfile::number(x) + ", outside its range " +
-                   detail::chainfile::number(t->settings[r].minValue) + ".." +
-                   detail::chainfile::number(t->settings[r].maxValue);
-        }
-        if (!b.wet.empty() && !t->holdsWetChain) return "block \"" + b.id + "\" (" + b.block + ") holds no wet chain";
-        const std::string inner = run(b.wet);
-        if (!inner.empty()) return inner;
-      }
-      return std::string();
+  std::vector<GraphBlockRef> refs;
+  for (const ChainBlock& b : file.blocks) {
+    if (b.id.empty()) return "a block with no id";
+    for (const GraphBlockRef& s : refs)
+      if (s.id == b.id) return "the id \"" + b.id + "\" is used twice";
+    const std::string reserved = graphBlockIdProblem({}, b.id);
+    if (!reserved.empty()) return reserved;
+    const BlockType* t = detail::chainfile::findType(list, b.block);
+    if (!t) return "block \"" + b.block + "\" is not in this Bench's block list";
+    if ((int) b.settings.size() != t->numSettings)
+      return "block \"" + b.id + "\" has " + std::to_string(b.settings.size()) + " settings, its type \"" + b.block +
+             "\" has " + std::to_string(t->numSettings);
+    for (int r = 0; r < t->numSettings; ++r) {
+      const float x = b.settings[(size_t) r];
+      if (!(x >= t->settings[r].minValue && x <= t->settings[r].maxValue))
+        return "setting \"" + std::string(t->settings[r].id) + "\" of \"" + b.id + "\" is " +
+               detail::chainfile::number(x) + ", outside its range " +
+               detail::chainfile::number(t->settings[r].minValue) + ".." +
+               detail::chainfile::number(t->settings[r].maxValue);
     }
-  } walk{list, ids};
-  return walk.run(file.chain);
+    refs.push_back(GraphBlockRef{b.id, t});
+  }
+  std::vector<GraphWire> stored;
+  for (const ChainWire& w : file.wires) {
+    std::string sink;
+    const std::string why = graphWireProblem(refs, stored, w.from, w.to, &sink);
+    if (!why.empty()) return why;
+    stored.push_back(GraphWire{w.from, sink});
+  }
+  return std::string();
 }
 
-/** `file` as .gsdf text: plain JSON, 2-space indent, keys in the order format, chain / id, block, settings, wet,
- *  settings in row order, each number the shortest of %.1g..%.9g that reads back as the same float, and a trailing
- *  newline. "wet" is written for a type that holds a wet chain only. Meant for a file chainFileProblem accepts. */
+/** The graph `g` as a file: its blocks in add order, each setting as its slot holds it now, its bypasses, its wires
+ *  in order with each `to` as chainText writes it. What a graph built in code would be saved as. */
+inline ChainFile chainFileOf(const BlockGraph& g) {
+  ChainFile f;
+  for (int i = 0; i < g.numBlocks(); ++i) {
+    ChainBlock b;
+    b.id = g.id(i);
+    b.block = g.type(i).id;
+    for (int r = 0; r < g.type(i).numSettings; ++r) b.settings.push_back(g.setting(i, r));
+    b.bypass = g.bypassed(i);
+    f.blocks.push_back(std::move(b));
+  }
+  for (const GraphWire& w : g.wires()) f.wires.push_back(ChainWire{w.from, detail::chainfile::canonicalTo(g.blocks(), w.to)});
+  return f;
+}
+
+/** `file` as .gsdf text: plain JSON, 2-space indent, keys in the order format, blocks, wires / id, block, settings,
+ *  bypass (written only when true), settings in row order, each number the shortest of %.1g..%.9g that reads back as
+ *  the same float, one wire per line as {"from", "to"} with `to` as "<id>" for a port named "in", "<id>.<port>" for
+ *  any other, or "out"; and a trailing newline. Meant for a file chainFileProblem accepts. */
 inline std::string chainText(const ChainFile& file, const std::vector<const BlockType*>& list) {
-  std::string o = "{\n  \"format\": " + std::to_string(file.format) + ",\n  \"chain\": ";
-  detail::chainfile::write(o, file.chain, list, 1);
+  namespace cf = detail::chainfile;
+  std::string o = "{\n  \"format\": " + std::to_string(file.format) + ",\n  \"blocks\": ";
+  if (file.blocks.empty()) {
+    o += "[]";
+  } else {
+    o += "[\n";
+    for (size_t i = 0; i < file.blocks.size(); ++i) {
+      const ChainBlock& b = file.blocks[i];
+      const BlockType* t = cf::findType(list, b.block);
+      o += "    {\n";
+      o += "      \"id\": " + cf::quoted(b.id) + ",\n";
+      o += "      \"block\": " + cf::quoted(b.block) + ",\n";
+      o += "      \"settings\": ";
+      const int rows = t ? std::min(t->numSettings, (int) b.settings.size()) : 0;
+      if (rows == 0) {
+        o += "{}";
+      } else {
+        o += "{\n";
+        for (int r = 0; r < rows; ++r) {
+          o += "        " + cf::quoted(t->settings[r].id) + ": " + cf::number(b.settings[(size_t) r]);
+          o += r + 1 < rows ? ",\n" : "\n";
+        }
+        o += "      }";
+      }
+      if (b.bypass) o += ",\n      \"bypass\": true";
+      o += "\n    }";
+      o += i + 1 < file.blocks.size() ? ",\n" : "\n";
+    }
+    o += "  ]";
+  }
+  o += ",\n  \"wires\": ";
+  if (file.wires.empty()) {
+    o += "[]";
+  } else {
+    const std::vector<GraphBlockRef> refs = cf::refsOf(file.blocks, list);
+    o += "[\n";
+    for (size_t i = 0; i < file.wires.size(); ++i) {
+      const ChainWire& w = file.wires[i];
+      o += "    {\"from\": " + cf::quoted(w.from) + ", \"to\": " + cf::quoted(cf::canonicalTo(refs, w.to)) + "}";
+      o += i + 1 < file.wires.size() ? ",\n" : "\n";
+    }
+    o += "  ]";
+  }
   o += "\n}\n";
   return o;
 }

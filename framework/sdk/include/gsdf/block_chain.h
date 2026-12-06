@@ -1,16 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// GSDF SDK: a chain of blocks built at run time from a .gsdf, and the swap of one running chain for another.
+// GSDF SDK: a graph of blocks built at run time from a .gsdf, and the swap of one running graph for another.
 //
-// BlockChain runs a ChainFile (<gsdf/chain_file.h>) out of the block list (<gsdf/blocks.h>) and makes the calls a
-// plugin.cpp wired from the same blocks makes, in the same order, so the two render bit for bit alike:
-//
-//   every block   set(its settings), then process(io, {key, offline})
-//   a parallel    set(mix), beginWet(io), its wet chain on the block beginWet returned, then process(io, wet)
-//   a keyed block the host's key through its own SidechainKeyDelay, delayed by the latency upstream of the block
-//                 (the main path before it, plus the wet chain before it when it sits in one)
-//
-// all in slices of at most spec.maximumBlockSize, as GSDF Test does. Its settings live in atomic slots the editor
-// writes (setSetting) and the audio thread reads at each slice.
+// BlockChain runs a ChainFile (<gsdf/chain_file.h>) out of the block list (<gsdf/blocks.h>) on a gsdf::BlockGraph
+// (<gsdf/block_graph.h>): each block added with its settings and bypass, in file order, then each wire connected in
+// order (the order wires meeting at one input are summed in). So a plugin.cpp that builds the same graph in code
+// renders bit for bit alike, and a format-1 file, read as its graph, sounds as it always did. Its settings live in
+// the graph's atomic slots, which the editor writes (setSetting) and the audio thread reads at each slice.
 //
 // LiveChain holds the chain that plays and swaps in a new one while playing: the new chain is handed over with
 // gsdf::Handover (no allocation, lock or wait on the audio thread), warmed on a copy of the input for its own latency
@@ -18,6 +13,7 @@
 // The old chain goes back to the main thread to be freed. Header-only, no platform headers.
 #pragma once
 
+#include <gsdf/block_graph.h>
 #include <gsdf/blocks.h>
 #include <gsdf/chain_file.h>
 #include <gsdf/handover.h>
@@ -32,11 +28,11 @@
 
 namespace gsdf {
 
-/** A chain of blocks built from a ChainFile. build(), prepare(), setSetting() and settings() are main thread;
+/** A graph of blocks built from a ChainFile. build(), prepare(), setSetting() and settings() are main thread;
  *  process() and reset() are [audio-thread] and never allocate, lock or touch a file. */
 class BlockChain {
 public:
-  /** A chain running `file`, its blocks made from the types of `list` (blockList()); null with the reason in `why`
+  /** A graph running `file`, its blocks made from the types of `list` (blockList()); null with the reason in `why`
    *  for a file chainFileProblem refuses. Allocates the blocks; prepare() before process(). */
   static std::unique_ptr<BlockChain> build(const ChainFile& file, const std::vector<const BlockType*>& list,
                                            std::string* why = nullptr) {
@@ -47,162 +43,62 @@ public:
     }
     std::unique_ptr<BlockChain> c(new BlockChain());
     c->format_ = file.format;
-    c->main_ = makeNodes(file.chain, list);
+    for (const ChainBlock& b : file.blocks) {
+      std::string refused;
+      if (c->graph_.add(*detail::chainfile::findType(list, b.block), b.id, b.settings.data(), b.bypass, &refused) < 0) {
+        if (why) *why = refused;  // chainFileProblem refuses every id add() does: never reached
+        return nullptr;
+      }
+    }
+    for (const ChainWire& w : file.wires) {
+      const std::string refused = c->graph_.connect(w.from, w.to);
+      if (!refused.empty()) {  // as above: chainFileProblem asked graphWireProblem first
+        if (why) *why = refused;
+        return nullptr;
+      }
+    }
     return c;
   }
 
-  /** Every block at its file settings (prepare(spec, start), no ramp), the wet chains first so each parallel knows
-   *  its wet latency, and one SidechainKeyDelay per keyed block delayed by the latency upstream of it. The slots keep
-   *  what setSetting wrote; the next process() moves the blocks there along their own ramps. Allocates. */
-  void prepare(const ProcessSpec& spec) {
-    spec_ = spec;
-    nch_ = std::max(1, (int) spec.numChannels);
-    maxBlock_ = std::max(1, (int) spec.maximumBlockSize);
-    latency_ = prepareNodes(main_, spec, 0);
-    ioPtr_.assign((size_t) nch_, nullptr);
-  }
+  /** The graph prepared (BlockGraph::prepare): ordered, every meeting lined up, every block at its file settings
+   *  with no ramp. The slots keep what setSetting wrote; the next process() moves the blocks there along their own
+   *  ramps. Allocates. */
+  void prepare(const ProcessSpec& spec) { graph_.prepare(spec); }
 
-  /** What the chain delays its signal by: the sum along the main path, a parallel counting its wet chain's.
-   *  Known once prepared. */
-  int latencySamples() const { return latency_; }
+  /** What the graph delays its signal by: the latest arrival at `out`. Known once prepared. */
+  int latencySamples() const { return graph_.latencySamples(); }
 
-  /** Writes setting `row` of the block `blockId` (anywhere in the chain), clamped to the row; the next process()
-   *  reads it. False for an id or a row the chain does not have. */
-  bool setSetting(const std::string& blockId, int row, float value) {
-    Node* n = find(main_, blockId);
-    if (!n || row < 0 || row >= n->type->numSettings) return false;
-    n->slots[(size_t) row].store(blocks::detail::clampToRow(value, n->type->settings[row]), std::memory_order_relaxed);
-    return true;
-  }
+  /** Writes setting `row` of the block `blockId`, clamped to the row; the next process() reads it. False for an id or
+   *  a row the graph does not have. */
+  bool setSetting(const std::string& blockId, int row, float value) { return graph_.setSetting(blockId, row, value); }
 
-  /** The chain as a file, each setting as its slot holds it now: what saving the chain writes. */
+  /** The graph as a file, each setting as its slot holds it now, each wire's `to` as chainText writes it: what
+   *  saving the graph writes. */
   ChainFile settings() const {
-    ChainFile f;
+    ChainFile f = chainFileOf(graph_);
     f.format = format_;
-    f.chain = fileOf(main_);
     return f;
   }
 
-  /** [audio-thread] Runs `io` (at most the prepared channels) through the chain in place, in slices of at most
+  /** [audio-thread] Runs `io` (at most the prepared channels) through the graph in place, in slices of at most
    *  maximumBlockSize. `hostKey` is the host's sidechain (null: none), `offline` whether this is an offline render. */
   void process(AudioBlock<float>& io, const AudioBlock<float>* hostKey, bool offline) {
-    const size_t total = io.getNumSamples();
-    const int ioCh = std::min((int) io.getNumChannels(), nch_);
-    for (size_t pos = 0; pos < total;) {
-      const size_t n = std::min(total - pos, (size_t) maxBlock_);
-      for (int c = 0; c < ioCh; ++c) ioPtr_[(size_t) c] = io.getChannelPointer((size_t) c) + pos;
-      AudioBlock<float> s(ioPtr_.data(), (size_t) ioCh, n);
-      run(main_, s, hostKey, pos, offline);
-      pos += n;
-    }
+    graph_.process(io, hostKey, offline);
   }
 
-  /** [audio-thread] Every block's history and every key delay cleared. */
-  void reset() { resetNodes(main_); }
+  /** [audio-thread] Every block's history and every wire's delay cleared. */
+  void reset() { graph_.reset(); }
 
-  const ProcessSpec& spec() const { return spec_; }
+  const ProcessSpec& spec() const { return graph_.spec(); }
+
+  /** The graph it runs, for reading back (ids, wires, which blocks run). */
+  const BlockGraph& graph() const { return graph_; }
 
 private:
-  struct Node {
-    const BlockType* type = nullptr;
-    std::string id;
-    std::unique_ptr<BlockRuntime> rt;
-    std::vector<float> start;                       // the file's settings: where prepare() starts the block
-    std::unique_ptr<std::atomic<float>[]> slots;    // what the editor wrote, read at each slice
-    std::vector<float> values;                      // the slots copied out for set(): sized here, never resized
-    std::unique_ptr<SidechainKeyDelay> key;         // keyed types only
-    std::vector<Node> wet;                          // a type that holds a wet chain
-  };
-
   BlockChain() = default;
 
-  static std::vector<Node> makeNodes(const std::vector<ChainBlock>& chain, const std::vector<const BlockType*>& list) {
-    std::vector<Node> out;
-    out.reserve(chain.size());
-    for (const ChainBlock& b : chain) {
-      Node n;
-      n.type = detail::chainfile::findType(list, b.block);
-      n.id = b.id;
-      n.rt = n.type->create();
-      n.start = b.settings;
-      const size_t rows = (size_t) n.type->numSettings;
-      n.slots.reset(new std::atomic<float>[rows > 0 ? rows : 1]);
-      for (size_t r = 0; r < rows; ++r) n.slots[r].store(b.settings[r], std::memory_order_relaxed);
-      n.values.assign(rows > 0 ? rows : 1, 0.0f);
-      if (n.type->keyed) n.key.reset(new SidechainKeyDelay());
-      n.wet = makeNodes(b.wet, list);
-      out.push_back(std::move(n));
-    }
-    return out;
-  }
-
-  // Prepares `nodes` whose input lags the host's by `upstream` samples; returns their latency.
-  int prepareNodes(std::vector<Node>& nodes, const ProcessSpec& spec, int upstream) {
-    int latency = 0;
-    for (Node& n : nodes) {
-      int wetLatency = 0;
-      if (n.type->holdsWetChain) wetLatency = prepareNodes(n.wet, spec, upstream + latency);
-      n.rt->prepare(spec, n.start.data(), wetLatency);
-      if (n.key) n.key->prepare(nch_, maxBlock_, upstream + latency);
-      latency += n.rt->latencySamples() + wetLatency;
-    }
-    return latency;
-  }
-
-  void run(std::vector<Node>& nodes, AudioBlock<float>& s, const AudioBlock<float>* hostKey, size_t keyOff,
-           bool offline) {
-    for (Node& n : nodes) {
-      const int rows = n.type->numSettings;
-      for (int r = 0; r < rows; ++r) n.values[(size_t) r] = n.slots[(size_t) r].load(std::memory_order_relaxed);
-      if (n.type->holdsWetChain) {
-        n.rt->set(n.values.data());
-        AudioBlock<float>* wet = n.rt->beginWet(s);
-        run(n.wet, *wet, hostKey, keyOff, offline);
-        n.rt->process(s, *wet);
-      } else if (n.key) {
-        const AudioBlock<float>& k = n.key->process(hostKey, keyOff, s.getNumSamples());
-        n.rt->set(n.values.data());
-        n.rt->process(s, BlockIo{&k, offline});
-      } else {
-        n.rt->set(n.values.data());
-        n.rt->process(s, BlockIo{nullptr, offline});
-      }
-    }
-  }
-
-  static void resetNodes(std::vector<Node>& nodes) {
-    for (Node& n : nodes) {
-      n.rt->reset();
-      if (n.key) n.key->reset();
-      resetNodes(n.wet);
-    }
-  }
-
-  static Node* find(std::vector<Node>& nodes, const std::string& id) {
-    for (Node& n : nodes) {
-      if (n.id == id) return &n;
-      if (Node* w = find(n.wet, id)) return w;
-    }
-    return nullptr;
-  }
-
-  static std::vector<ChainBlock> fileOf(const std::vector<Node>& nodes) {
-    std::vector<ChainBlock> out;
-    for (const Node& n : nodes) {
-      ChainBlock b;
-      b.id = n.id;
-      b.block = n.type->id;
-      for (int r = 0; r < n.type->numSettings; ++r) b.settings.push_back(n.slots[(size_t) r].load(std::memory_order_relaxed));
-      b.wet = fileOf(n.wet);
-      out.push_back(std::move(b));
-    }
-    return out;
-  }
-
-  std::vector<Node> main_;
-  std::vector<float*> ioPtr_;
-  ProcessSpec spec_;
-  int format_ = kChainFormat, nch_ = 2, maxBlock_ = 128, latency_ = 0;  // until prepare(): ProcessSpec's defaults
+  BlockGraph graph_;
+  int format_ = kChainFormat;
 };
 
 /** The chain that plays, and a new one swapped in while playing with a 10 ms crossover. prepare(), install(),

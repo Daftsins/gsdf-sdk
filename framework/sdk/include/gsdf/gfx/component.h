@@ -42,6 +42,7 @@
 #include "accessible_info.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -138,6 +139,11 @@ struct MouseEvent {
   /** The RIGHT button. Delivered to contextMenu() and never to mouseDown, so
    *  no control has to remember to check it before starting a drag. */
   bool rightButton = false;
+  /** The command modifier was held: Command on macOS, Control elsewhere --
+   *  what a KeyPress folds into ctrlDown and a gsdf::Shortcut calls ctrl.
+   *  Set on a scroll, a wheel notch and a pinch (MouseRouter::mouseScroll,
+   *  mouseMagnify), where Mod+wheel zooms; false on every other event. */
+  bool commandDown = false;
 
   // ── Which pointer, and what it reported ──────────────────────────────────
   //
@@ -421,8 +427,49 @@ public:
   /** In the parent's coordinates. */
   const Rect& bounds() const { return bounds_; }
 
-  /** Origin at zero: what paint() and mouse positions are in. */
-  Rect localBounds() const { return {0.0f, 0.0f, bounds_.w, bounds_.h}; }
+  /** Origin at zero: what paint() and mouse positions are in. Under a zoom
+   *  (setZoom) it is the bounds' size divided by the zoom: the same area of
+   *  the parent, measured in this component's own units. */
+  Rect localBounds() const {
+    const float s = scale();
+    return {0.0f, 0.0f, bounds_.w / s, bounds_.h / s};
+  }
+
+  // ── Zoom ─────────────────────────────────────────────────────────────────
+  //
+  // A component can draw everything inside it scaled. Its bounds stay in its
+  // parent's units -- the parent lays it out as it always did -- but inside
+  // it one local unit is `zoom` parent units: its local size is bounds / zoom,
+  // its own paint() and its children are drawn through that scale, and every
+  // mapping between it and the tree (localToParent, rootToLocal, hitTest,
+  // repaint, caches, drops, carets, popups, accessibility) carries the same
+  // factor, so a click lands on what is drawn there and a child under it
+  // never knows. A zoom is how a component sits in a PARENT: a root has none,
+  // so a root's zoom waits until it is added to one (put the zoomed component
+  // inside the root, as ZoomFrame in zoom.h does).
+
+  /**
+   * Draw this component's contents at `z` parent units per local unit.
+   *
+   * 1 is the default and changes nothing. Not positive or not finite is
+   * ignored: a zero zoom has no inverse and a NaN would reach every mapping.
+   * The area it covers in its parent is unchanged and repainted; resized()
+   * runs, because the local size it lays its children out in has changed.
+   */
+  void setZoom(float z) {
+    if (!(z > 0.0f) || !std::isfinite(z) || z == zoom_) return;
+    zoom_ = z;
+    if (cachedImage_) cachedImage_->invalidateAll();
+    moveDamage();
+    detail::DeletionWatch alive(this);
+    resized();
+    if (!alive.deleted && !componentListeners_.empty())
+      notifyComponentListeners(alive, [&](ComponentListener& l) {
+        l.componentMovedOrResized(*this, false, true);
+      });
+  }
+  /** The zoom setZoom set: 1 unless changed. */
+  float zoom() const { return zoom_; }
 
   /**
    * Move and resize, in the parent's coordinates and logical units.
@@ -495,6 +542,9 @@ public:
     c->parent_ = this;
     children_.push_back(c);
     c->repaint();
+    // A zoom takes effect inside a parent (see setZoom), so the size the child
+    // lays itself out in has just changed.
+    if (c->zoom_ != 1.0f) c->resized();
     hierarchyChanged(c);
   }
 
@@ -544,6 +594,7 @@ public:
     forgetSubtree(c);
     (*it)->parent_ = nullptr;
     children_.erase(it);
+    if (c->zoom_ != 1.0f) c->resized();
     hierarchyChanged(c);
   }
 
@@ -645,8 +696,28 @@ public:
 
   // ── Coordinates ──────────────────────────────────────────────────────────
 
-  /** A point in this component's coordinates, in its parent's. */
-  Point localToParent(Point p) const { return {p.x + bounds_.x, p.y + bounds_.y}; }
+  /** A point in this component's coordinates, in its parent's: scaled by
+   *  the zoom, then offset by the position. */
+  Point localToParent(Point p) const {
+    const float s = scale();
+    return {bounds_.x + p.x * s, bounds_.y + p.y * s};
+  }
+  /** A point in the parent's coordinates, in this component's: the inverse
+   *  of localToParent. */
+  Point parentToLocal(Point p) const {
+    const float s = scale();
+    return {(p.x - bounds_.x) / s, (p.y - bounds_.y) / s};
+  }
+  /** An area in this component's coordinates, in its parent's. */
+  Rect localAreaToParent(const Rect& r) const {
+    const float s = scale();
+    return {bounds_.x + r.x * s, bounds_.y + r.y * s, r.w * s, r.h * s};
+  }
+  /** An area in the parent's coordinates, in this component's. */
+  Rect parentAreaToLocal(const Rect& r) const {
+    const float s = scale();
+    return {(r.x - bounds_.x) / s, (r.y - bounds_.y) / s, r.w / s, r.h / s};
+  }
 
   /** A point in this component's coordinates, in the root's: the coordinates
    *  of the damage list and of what a peer hands the MouseRouter. */
@@ -658,14 +729,29 @@ public:
   /** A point in the root's coordinates, in this component's. Allocates a
    *  short vector for the walk, so it is not for a per-pixel loop. */
   Point rootToLocal(Point p) const {
-    // Down the chain of ancestors, subtracting each. Collected first because
-    // the walk is naturally upward and the subtraction has to happen from the
-    // top down.
+    // Down the chain of ancestors, undoing each one's offset and zoom.
+    // Collected first because the walk is naturally upward and the mapping
+    // has to happen from the top down.
     std::vector<const Component*> chain;
     for (const Component* c = this; c->parent_; c = c->parent_) chain.push_back(c);
-    for (auto it = chain.rbegin(); it != chain.rend(); ++it)
-      p = {p.x - (*it)->bounds_.x, p.y - (*it)->bounds_.y};
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) p = (*it)->parentToLocal(p);
     return p;
+  }
+
+  /** An area in this component's coordinates, in the root's: where it is
+   *  drawn, which under a zoom is not its local size. A caret, a popup's
+   *  anchor and a native view's frame all need the area, not one corner. */
+  Rect localAreaToRoot(Rect r) const {
+    for (const Component* c = this; c->parent_; c = c->parent_) r = c->localAreaToParent(r);
+    return r;
+  }
+
+  /** An area in the root's coordinates, in this component's. */
+  Rect rootAreaToLocal(Rect r) const {
+    std::vector<const Component*> chain;
+    for (const Component* c = this; c->parent_; c = c->parent_) chain.push_back(c);
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) r = (*it)->parentAreaToLocal(r);
+    return r;
   }
 
   // ── Hit testing ──────────────────────────────────────────────────────────
@@ -681,7 +767,7 @@ public:
     if (!visible_ || !localBounds().contains(p)) return nullptr;
     for (auto it = children_.rbegin(); it != children_.rend(); ++it) {
       Component* c = *it;
-      Component* hit = c->hitTest({p.x - c->bounds_.x, p.y - c->bounds_.y});
+      Component* hit = c->hitTest(c->parentToLocal(p));
       if (hit) return hit;
     }
     return (interceptsMouse_ && hitTestPoint(p)) ? this : nullptr;
@@ -824,8 +910,9 @@ public:
     // depth of the tree and a pointer test per level.
     invalidateCachesFrom(this, area);
     if (!isShowing()) return;
-    const Point topLeft = localToRoot({area.x, area.y});
-    root()->damage_.add({topLeft.x, topLeft.y, area.w, area.h});
+    // The whole area through every zoom above, not just its corner: under a
+    // zoom of 2 a 10-unit control covers 20 of the root's.
+    root()->damage_.add(localAreaToRoot(area));
   }
 
   // ── Cached rendering ─────────────────────────────────────────────────────
@@ -980,6 +1067,22 @@ public:
   virtual void contextMenu(const MouseEvent&) {}
 
   /**
+   * The MIDDLE button went down over this component or one of its children.
+   *
+   * Return true to take the gesture: every move until the middle button comes
+   * up then arrives as middleDrag and the release as middleUp, here, wherever
+   * the pointer goes. Return false (the default) and the parent is asked, then
+   * its parent: a press on a node in a map reaches the map, which pans. The
+   * left button's capture, focus and drag are untouched, so no control that
+   * has never heard of the middle button starts a drag from it.
+   */
+  virtual bool middleDown(const MouseEvent&) { return false; }
+  /** A move while this component has the middle button (middleDown said yes). */
+  virtual void middleDrag(const MouseEvent&) {}
+  /** The middle button came up; the gesture is over. */
+  virtual void middleUp(const MouseEvent&) {}
+
+  /**
    * Where this component's text caret is, in its OWN coordinates, and how tall.
    *
    * The equivalent is conventionally a text input target. It exists for one
@@ -1040,6 +1143,39 @@ public:
    */
   virtual bool mouseWheel(const MouseEvent&, float delta) {
     (void) delta;
+    return false;
+  }
+
+  /**
+   * A scroll on both axes, before it is turned into notches. Return true to
+   * take it; false sends it up to the parent, as the wheel does.
+   *
+   * `precise` is a trackpad or a Magic Mouse: `dx` and `dy` are then points of
+   * travel, many events a second. Otherwise they are wheel notches -- one per
+   * click, a fraction from a fine-grained wheel, as mouseWheel's delta. dy is
+   * positive for the wheel turned up (away from the user) and dx positive
+   * for a scroll to the left: in both, positive moves the content right or
+   * down, which is the platforms' own sign (Cocoa's scrollingDelta).
+   *
+   * A component that does not take it still gets mouseWheel's notches from
+   * the vertical axis, exactly as before this existed (MouseRouter::
+   * mouseScroll), so only a component that wants the second axis or the
+   * trackpad's precision overrides this.
+   */
+  virtual bool mouseScroll(const MouseEvent&, float dx, float dy, bool precise) {
+    (void) dx;
+    (void) dy;
+    (void) precise;
+    return false;
+  }
+
+  /**
+   * A pinch on a trackpad: `factor` is how much bigger the user asked for, 1
+   * plus the platform's magnification (1.1 spreads the fingers by a tenth,
+   * 0.9 pinches in). Return true to take it; false sends it to the parent.
+   */
+  virtual bool mouseMagnify(const MouseEvent&, float factor) {
+    (void) factor;
     return false;
   }
 
@@ -1323,8 +1459,7 @@ private:
     for (Component* c : children_) {
       if (!damage) {
         Graphics::ScopedState childScope(g);
-        g.translate(c->bounds_.x, c->bounds_.y);
-        g.clipTo(c->localBounds());
+        enterChild(g, *c);
         if (!g.isClippedOut()) c->paintTree(g);
         continue;
       }
@@ -1334,28 +1469,38 @@ private:
       // for every child before asking cost an allocation per control per
       // frame -- 224 to repaint one control in two hundred.
       if (!c->visible_ || !damage->intersects(c->bounds_)) continue;
-      // The damage moves into the CHILD's coordinates, which is a translation
-      // by the child's position -- the opposite direction to the transform,
-      // and getting the sign wrong here paints the right components with the
-      // wrong parts of them.
+      // The damage moves into the CHILD's coordinates: the inverse of the
+      // transform, so the position is subtracted and the zoom divided out --
+      // getting either the wrong way round paints the right components with
+      // the wrong parts of them.
       RectangleList childDamage;
-      for (const Rect& r : damage->rects())
-        childDamage.add({r.x - c->bounds_.x, r.y - c->bounds_.y, r.w, r.h});
+      for (const Rect& r : damage->rects()) childDamage.add(c->parentAreaToLocal(r));
 
       Graphics::ScopedState childScope(g);
-      g.translate(c->bounds_.x, c->bounds_.y);
-      g.clipTo(c->localBounds());
+      enterChild(g, *c);
       if (!g.isClippedOut()) c->paintTree(g, childDamage);
     }
   }
+
+  /** Into a child's coordinates: moved to its position, scaled by its zoom,
+   *  then clipped to it in its own units -- which is its bounds in ours. */
+  static void enterChild(Graphics& g, const Component& c) {
+    g.translate(c.bounds_.x, c.bounds_.y);
+    const float s = c.scale();
+    if (s != 1.0f) g.addTransform(Transform::scaling(s, s));
+    g.clipTo(c.localBounds());
+  }
+
+  /** The zoom in effect: setZoom's, for a component with a parent to be
+   *  zoomed within; 1 for a root (see the Zoom section). */
+  float scale() const { return parent_ ? zoom_ : 1.0f; }
 
   /** `area` in `from`'s coordinates, carried up the tree into each cached
    *  ancestor's -- `from` included. */
   static void invalidateCachesFrom(Component* from, Rect area) {
     for (Component* c = from; c != nullptr; c = c->parent_) {
       if (c->cachedImage_) c->cachedImage_->invalidate(area);
-      area.x += c->bounds_.x;
-      area.y += c->bounds_.y;
+      area = c->localAreaToParent(area);
     }
   }
 
@@ -1364,8 +1509,10 @@ private:
   void moveDamage() {
     if (parent_) invalidateCachesFrom(parent_, bounds_);
     if (!isShowing()) return;
-    const Point topLeft = localToRoot({0.0f, 0.0f});
-    root()->damage_.add({topLeft.x, topLeft.y, bounds_.w, bounds_.h});
+    // bounds_ is in the parent's units, so it goes up from the parent: every
+    // zoom above this component scales it, this one's own does not.
+    root()->damage_.add(parent_ ? parent_->localAreaToRoot(bounds_)
+                                : Rect(0.0f, 0.0f, bounds_.w, bounds_.h));
   }
 
   /** The text target a drag should go to, if it is a text drag. */
@@ -1404,6 +1551,7 @@ private:
   }
 
   Rect bounds_;
+  float zoom_ = 1.0f;
   Component* parent_ = nullptr;
   std::vector<Component*> children_;
   RectangleList damage_;
@@ -1551,6 +1699,11 @@ public:
    * of the gesture to whatever is next door and the control sticks part-way.
    */
   void mouseMove(Point rootPos, bool shift = false, bool ctrl = false, bool alt = false) {
+    if (middle_) {
+      const MouseEvent e = makeEvent(middle_, rootPos, 1, shift, ctrl, alt);
+      middle_->middleDrag(e);
+      return;
+    }
     if (down_) {
       if (captured_) {
         const MouseEvent e = makeEvent(captured_, rootPos, 1, shift, ctrl, alt);
@@ -1590,6 +1743,32 @@ public:
       if (hovered_) hovered_->mouseMove(e);
     }
   }
+
+  /** The middle button went down at `rootPos`: the component under it is asked
+   *  (Component::middleDown), then each parent up to the root, and the first
+   *  that says yes has the gesture until middleUp. Moves meanwhile go to it as
+   *  middleDrag (mouseMove), whatever the left button's state. */
+  void middleDown(Point rootPos, bool shift = false, bool ctrl = false, bool alt = false) {
+    middle_ = nullptr;
+    for (Component* c = root_->hitTest(rootPos); c; c = c->parent()) {
+      const MouseEvent e = makeEvent(c, rootPos, 1, shift, ctrl, alt);
+      detail::DeletionWatch alive(c);
+      const bool took = c->middleDown(e);
+      if (alive.deleted) return;
+      if (took) {
+        middle_ = c;
+        return;
+      }
+    }
+  }
+  /** The middle button came up: the component that had it gets middleUp. */
+  void middleUp(Point rootPos, bool shift = false, bool ctrl = false, bool alt = false) {
+    Component* c = middle_;
+    middle_ = nullptr;
+    if (c) c->middleUp(makeEvent(c, rootPos, 1, shift, ctrl, alt));
+  }
+  /** Who has the middle button now, or null. */
+  Component* middleCaptured() const { return middle_; }
 
   /** The button came up at `rootPos`: an internal drag is dropped on its target
    *  first, then the captured component gets mouseUp, capture is released and
@@ -1668,6 +1847,73 @@ public:
     }
     for (Component* c = over; c != nullptr; c = c->parent())
       if (c->mouseWheel(makeEvent(c, rootPos, 0, shift, ctrl, alt), delta)) break;
+  }
+
+  /**
+   * Points of trackpad travel per wheel notch, for a component that knows
+   * only the notches. Moved here from the Cocoa peer, which used it since a
+   * notch per trackpad EVENT made a knob fly across its range on one flick
+   * (dozens of events, momentum included). 12 is that peer's value carried
+   * over unchanged, so a component on the notch path sees exactly the notches
+   * it saw before the router took the job.
+   */
+  static constexpr float kPointsPerNotch = 12.0f;
+
+  /**
+   * A scroll at `rootPos`, both axes (Component::mouseScroll gives the units
+   * and signs). What every peer calls for its wheel and its trackpad.
+   *
+   * Offered to the component under the pointer and up its parents, as the
+   * wheel is. At each one, mouseScroll first; a component that does not take
+   * it gets the vertical axis as mouseWheel notches, exactly as before -- a
+   * wheel's notches as they are, a trackpad's points one notch per
+   * kPointsPerNotch of travel with the rest carried to the next event -- and
+   * MouseListeners hear each notch once. `command` is the command modifier
+   * (MouseEvent::commandDown).
+   */
+  void mouseScroll(Point rootPos, float dx, float dy, bool precise, bool shift = false, bool ctrl = false,
+                   bool alt = false, bool command = false) {
+    if (dx == 0.0f && dy == 0.0f) return;
+    Component* over = root_->hitTest(rootPos);
+    // The notches are worked out once, the first time a component turns the
+    // scroll down: a trackpad's remainder belongs to the notch path only.
+    std::vector<float> notches;
+    bool counted = false;
+    for (Component* c = over; c != nullptr; c = c->parent()) {
+      const MouseEvent e = commanded(makeEvent(c, rootPos, 0, shift, ctrl, alt), command);
+      if (c->mouseScroll(e, dx, dy, precise)) return;
+      if (!counted) {
+        counted = true;
+        countNotches(dy, precise, notches);
+        // Once per notch, for the component under the pointer, as mouseWheel
+        // tells them -- not once per level of the walk.
+        if (!notches.empty() && detail::mouseListenerAttachments() > 0) {
+          const MouseEvent le = commanded(makeEvent(over, rootPos, 0, shift, ctrl, alt), command);
+          detail::DeletionWatch alive(over);
+          for (float n : notches) tellListeners(over, le, [&](MouseListener& l) { l.mouseWheelMove(le, n); });
+          if (alive.deleted) return;
+        }
+      }
+      if (notches.empty()) continue;
+      // Every notch of this event to the one that takes the first: they are
+      // one gesture under one pointer.
+      if (c->mouseWheel(e, notches[0])) {
+        for (size_t i = 1; i < notches.size(); ++i) c->mouseWheel(e, notches[i]);
+        return;
+      }
+    }
+  }
+
+  /**
+   * A pinch at `rootPos`: `factor` as Component::mouseMagnify takes it.
+   * Offered to the component under the pointer and up its parents until one
+   * takes it.
+   */
+  void mouseMagnify(Point rootPos, float factor, bool shift = false, bool ctrl = false, bool alt = false,
+                    bool command = false) {
+    if (!(factor > 0.0f) || !std::isfinite(factor)) return;
+    for (Component* c = root_->hitTest(rootPos); c != nullptr; c = c->parent())
+      if (c->mouseMagnify(commanded(makeEvent(c, rootPos, 0, shift, ctrl, alt), command), factor)) return;
   }
 
   /** Called when the pointer leaves the window, so a hover highlight does not
@@ -1937,6 +2183,7 @@ public:
       down_ = false;
     }
     if (hovered_ == c) hovered_ = nullptr;
+    if (middle_ == c) middle_ = nullptr;
     if (dragTarget_ == c) dragTarget_ = nullptr;
     if (fileTarget_ == c) fileTarget_ = nullptr;
     if (drag_.source == c) {
@@ -1969,6 +2216,29 @@ private:
     if (captured_) captured_->mouseUp(e);
     down_ = false;
     captured_ = nullptr;
+  }
+
+  /** The vertical axis as notches: a wheel's as they are, a trackpad's one per
+   *  kPointsPerNotch of travel with the rest carried in preciseScroll_. */
+  void countNotches(float dy, bool precise, std::vector<float>& out) {
+    if (!precise) {
+      if (dy != 0.0f) out.push_back(dy);
+      return;
+    }
+    preciseScroll_ += dy;
+    while (preciseScroll_ >= kPointsPerNotch) {
+      preciseScroll_ -= kPointsPerNotch;
+      out.push_back(1.0f);
+    }
+    while (preciseScroll_ <= -kPointsPerNotch) {
+      preciseScroll_ += kPointsPerNotch;
+      out.push_back(-1.0f);
+    }
+  }
+
+  static MouseEvent commanded(MouseEvent e, bool command) {
+    e.commandDown = command;
+    return e;
   }
 
   MouseEvent makeEvent(Component* target, Point rootPos, int clickCount, bool shift, bool ctrl,
@@ -2055,10 +2325,13 @@ private:
   bool dragging_ = false;
   Component* captured_ = nullptr;
   Component* hovered_ = nullptr;
+  Component* middle_ = nullptr;  // has the middle button (middleDown said yes)
   Point downLocal_;
   bool down_ = false;
   PointerInput input_;
   bool rootAlive_ = true;
+  /** Trackpad points not yet worth a notch, carried between scrolls. */
+  float preciseScroll_ = 0.0f;
 };
 
 /**

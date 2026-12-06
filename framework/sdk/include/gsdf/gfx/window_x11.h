@@ -1450,10 +1450,26 @@ private:
 
       case ButtonPress: {
         const ::XButtonEvent& b = event.xbutton;
-        if (b.button == Button4 || b.button == Button5) {
-          // X delivers a wheel as a button press. Button4 is up.
-          router_->mouseWheel(pointOf(b.x, b.y), b.button == Button4 ? 1.0f : -1.0f,
-                              shiftHeld(b.state), ctrlHeld(b.state), altHeld(b.state));
+        // X delivers a wheel as a button press: Button4 up, Button5 down, and
+        // the horizontal wheel as buttons 6 (left) and 7 (right), which the
+        // core protocol leaves unnamed (X.Org's evdev and libinput drivers'
+        // mapping). One notch each, through mouseScroll: a component that
+        // takes only mouseWheel gets the vertical ones exactly as before.
+        // Ctrl is the command modifier here (MouseEvent::commandDown).
+        constexpr unsigned int kButtonScrollLeft = 6, kButtonScrollRight = 7;
+        if (b.button == Button4 || b.button == Button5 || b.button == kButtonScrollLeft ||
+            b.button == kButtonScrollRight) {
+          const float dy = b.button == Button4 ? 1.0f : (b.button == Button5 ? -1.0f : 0.0f);
+          const float dx = b.button == kButtonScrollLeft ? 1.0f : (b.button == kButtonScrollRight ? -1.0f : 0.0f);
+          router_->mouseScroll(pointOf(b.x, b.y), dx, dy, false, shiftHeld(b.state), ctrlHeld(b.state),
+                               altHeld(b.state), ctrlHeld(b.state));
+          renderIfDirty();
+          return;
+        }
+        if (b.button == Button2) {
+          // The middle button pans a map (MouseRouter::middleDown); X's
+          // implicit grab keeps its motion coming while it is held.
+          router_->middleDown(pointOf(b.x, b.y), shiftHeld(b.state), ctrlHeld(b.state), altHeld(b.state));
           renderIfDirty();
           return;
         }
@@ -1496,6 +1512,11 @@ private:
 
       case ButtonRelease: {
         const ::XButtonEvent& b = event.xbutton;
+        if (b.button == Button2) {
+          router_->middleUp(pointOf(b.x, b.y), shiftHeld(b.state), ctrlHeld(b.state), altHeld(b.state));
+          renderIfDirty();
+          return;
+        }
         if (b.button != Button1) return;
         router_->mouseUp(pointOf(b.x, b.y), shiftHeld(b.state), ctrlHeld(b.state),
                          altHeld(b.state));

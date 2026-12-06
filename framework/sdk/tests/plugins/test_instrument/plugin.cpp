@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // GSDF Test Instrument: a saw synth and a sampler layered, written as one plugin.cpp that calls the SDK's DSP
-// directly (gsdf::SawLadderSynth, gsdf::PolySampler, gsdf::Gain) and its output gain block (gsdf::blocks::Gain).
+// directly (gsdf::SawLadderSynth, gsdf::PolySampler, gsdf::Gain), then its output gain block (gsdf::blocks::Gain) run
+// as a one-block graph, in -> gain -> out (gsdf::BlockGraph, <gsdf/block_graph.h>).
 //
 // Two players share the keyboard: a saw synth through a ladder filter, and a sampler that plays a built-in tone (or a
 // sample file handed to it) across the keys. Each goes through its own level, and both meet in the output gain. The
@@ -20,7 +21,7 @@
 #include <cmath>
 #include <string>
 
-#include <gsdf/blocks.h>
+#include <gsdf/block_graph.h>
 #include <gsdf/dsp.h>
 #include <gsdf/fader_mix.h>
 #include <gsdf/instruments.h>
@@ -70,6 +71,13 @@ Targets targetsFrom(const float* p) {
 }  // namespace
 
 struct GsdfDsp {
+  GsdfDsp() {
+    // What follows the voices: the output gain, starting where the control DEFAULT puts it.
+    gain_ = effects_.add<gsdf::blocks::Gain>("gain", targetsFrom(kDefaults).outDb);
+    effects_.connect("in", "gain");
+    effects_.connect("gain", "out");
+  }
+
   // Presets as readable text files in <Music>/<Vendor>/<Plugin>/Presets.
   static gsdf::PresetOptions presetOptions(const char* vendor, const char* plugin) {
     return gsdf::musicFolderPresets(vendor, plugin);
@@ -94,7 +102,7 @@ struct GsdfDsp {
     keysLevel_.prepare(spec);
     keysLevel_.setFaderDecibels(t.samplerDb, kGainMinDb);
     keysLevel_.reset();
-    out_.prepare(spec, t.outDb);
+    effects_.prepare(spec);
     keysBuf_.assign((size_t) nch_ * (size_t) maxBlock_, 0.0f);
     keysPtr_.assign((size_t) nch_, nullptr);
     for (int c = 0; c < nch_; ++c) keysPtr_[(size_t) c] = keysBuf_.data() + (size_t) c * (size_t) maxBlock_;
@@ -105,7 +113,7 @@ struct GsdfDsp {
     keys_.reset();
     synthLevel_.reset();
     keysLevel_.reset();
-    out_.reset();
+    effects_.reset();
   }
 
   int latencySamples() const { return 0; }
@@ -139,7 +147,7 @@ struct GsdfDsp {
 
   void process(gsdf::ProcessContext& ctx, const float* p) {
     processVoices(ctx, p);
-    processEffects(ctx.main, p);
+    processEffects(ctx.main, p, ctx.offline);
 
     // Anything NaN, Inf or beyond outputLimit() resets every stage: everything is downstream of the players, so
     // nothing stale can circulate. The SDK's guard then silences the block itself.
@@ -190,11 +198,11 @@ struct GsdfDsp {
   }
 
 private:
-  // What follows the voices: the output gain block.
-  void processEffects(gsdf::AudioBlock<float>& io, const float* p) {
+  // What follows the voices: the output gain block, its target once per host block.
+  void processEffects(gsdf::AudioBlock<float>& io, const float* p, bool offline) {
     const Targets t = targetsFrom(p);
-    out_.set(t.outDb);
-    out_.process(io, gsdf::BlockIo{});
+    effects_.setSetting(gain_, 0, t.outDb[0]);
+    effects_.process(io, nullptr, offline);
   }
 
   static gsdf::SawLadderSynth::Settings synthSettings(const Targets& t) {
@@ -218,7 +226,8 @@ private:
   gsdf::SawLadderSynth synth_;
   gsdf::PolySampler keys_;
   gsdf::Gain synthLevel_, keysLevel_;
-  gsdf::blocks::Gain out_;
+  gsdf::BlockGraph effects_;
+  int gain_ = -1;  // the output gain's index in effects_, named as its id
   std::vector<float> keysBuf_;
   std::vector<float*> keysPtr_;
   std::atomic<bool> stateDirty_{false};

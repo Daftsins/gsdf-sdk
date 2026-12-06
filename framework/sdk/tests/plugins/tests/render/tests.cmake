@@ -72,6 +72,34 @@ endif()
 add_custom_target(render_hashes_write ${_rh_write_cmds}
   DEPENDS gsdftest_render_test gsdftest_render_instrument VERBATIM)
 
+# GSDF Bench's sound of every format-1 .gsdf in the repo, hashed from the Bench as it was before the block graph
+# (3a433fc): the three Bench fixtures, and in format1/ byte-for-byte copies of the files that change to format 2
+# (GSDF Test's and the instrument's current.gsdf, the apply test's version.gsdf) plus nested.gsdf, every shape format
+# 1 holds. Each with the burst key, so every ducker is heard (bench_hashes_<arch>.json, made once, never regenerated).
+set(_rh_bench_fx "${CMAKE_CURRENT_LIST_DIR}/../bench/fixtures")
+set(_rh_bench --plugin "bench=$<TARGET_FILE:gsdftest_render_bench>")
+foreach(_rh_f test_chain moved with_notes)
+  list(APPEND _rh_bench --case "bench/${_rh_f}=--chain '${_rh_bench_fx}/${_rh_f}.gsdf' --key burst")
+endforeach()
+foreach(_rh_f test_current instrument_current apply_version nested)
+  list(APPEND _rh_bench --case "bench/${_rh_f}=--chain '${_rh_bench_fx}/format1/${_rh_f}.gsdf' --key burst")
+endforeach()
+add_test(NAME render_hashes_bench COMMAND Python3::Interpreter "${_rh_script}" ${_rh_common} ${_rh_bench}
+  --arch ${_rh_native} --check "${CMAKE_CURRENT_LIST_DIR}/bench_hashes_${_rh_native}.json")
+if(GSDF_TEST_X86_64 AND NOT _rh_native STREQUAL "x86_64")
+  add_test(NAME render_hashes_bench_x86_64 COMMAND Python3::Interpreter "${_rh_script}" ${_rh_common} ${_rh_bench}
+    --arch x86_64 --check "${CMAKE_CURRENT_LIST_DIR}/bench_hashes_x86_64.json")
+endif()
+set(_rh_bench_write_cmds
+  COMMAND Python3::Interpreter "${_rh_script}" ${_rh_common} ${_rh_bench}
+    --arch ${_rh_native} --write-missing "${CMAKE_CURRENT_LIST_DIR}/bench_hashes_${_rh_native}.json")
+if(GSDF_TEST_X86_64 AND NOT _rh_native STREQUAL "x86_64")
+  list(APPEND _rh_bench_write_cmds
+    COMMAND Python3::Interpreter "${_rh_script}" ${_rh_common} ${_rh_bench}
+      --arch x86_64 --write-missing "${CMAKE_CURRENT_LIST_DIR}/bench_hashes_x86_64.json")
+endif()
+add_custom_target(render_hashes_bench_write ${_rh_bench_write_cmds} DEPENDS gsdftest_render_bench VERBATIM)
+
 # The null check: each plugin renders exactly like GSDF Bench running its tuning/current.gsdf, every sample and the
 # latency, over rates_hz x block_sizes x {live, offline} (check_null.py). The plugin's own render feeds the Bench:
 # GSDF Test its stimulus (with the same key), the instrument the sum of its voices.

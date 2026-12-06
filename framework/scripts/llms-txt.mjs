@@ -530,38 +530,46 @@ ${SHAPE}
 
 A plugin is one plain \`plugin.cpp\`. Its stages are the blocks of
 \`<gsdf/blocks.h>\` (\`gsdf::blocks::Gain\`, \`TanhSaturator\`, \`Ducker\`,
-\`Parallel\`, and any a private core registers), driven the way
-\`gsdf::BlockChain\` drives them. \`<plugin dir>/tuning/current.gsdf\` is the
-plugin's effect chain as \`plugin.cpp\` runs it, with every control at its
-default. The owner opens it in GSDF Bench, tunes by ear, and saves versions
-beside it (\`<name>.gsdf\`, notes in \`<name>.extras.json\`: \`notes.overall\`,
+\`DryWet\`, and any a private core registers), wired as a
+\`gsdf::BlockGraph\` (\`<gsdf/block_graph.h>\`): blocks added by type with an
+id, wires from \`in\`, \`in.sidechain\` or a block to a block's input
+(\`<id>\`, \`<id>.<port>\`: \`mix.dry\`, \`mix.wet\`, \`duck.key\`) or \`out\`. A
+second wire out of one output splits it; wires meeting at one input are summed
+in wire order; the graph lines every meeting up itself.
+\`<plugin dir>/tuning/current.gsdf\` is that graph as \`plugin.cpp\` runs it,
+with every control at its default. The owner opens it in GSDF Bench, tunes by
+ear (adds, inserts, rewires, bypasses), and saves versions beside it
+(\`<name>.gsdf\`, notes in \`<name>.extras.json\`: \`notes.overall\`,
 \`notes.blocks.<id>\`). You apply the version the owner names into
 \`plugin.cpp\`. The shipped plugin never reads a \`.gsdf\`, and the release
 bakes nothing in.
 
 1. **Write or refresh \`tuning/current.gsdf\` whenever you build or change a
-   plugin.** One block per stage, its id the stage's member name (\`mix_\` is
-   \`mix\`), each setting what the stage runs at with every control at its
-   default, a parallel's wet chain inside it. An instrument's file holds the
-   effects after its voices. Write it with \`gsdf::writeChainFile\` (or
-   GSDF Bench's Save As), so it is in \`gsdf::chainText\`'s form, without
-   comments: the Bench's first save would drop them.
-2. **Build every stage from \`gsdf::blocks::*\` and wire them as
-   \`gsdf::BlockChain\` does.** \`prepare(spec, start)\` with the settings the
-   control defaults give (never the current values), then every block in order,
-   in slices of at most \`maximumBlockSize\`: \`set(values)\` then
-   \`process(io, gsdf::BlockIo{key, offline})\`. A parallel:
-   \`set\`, \`beginWet(io)\`, its wet chain on the block \`beginWet\` returned,
-   then \`process(io, wet)\`; prepare it with its wet chain's latency. A keyed
-   block (the ducker) gets the host's key through its own
-   \`gsdf::SidechainKeyDelay\`, prepared with the latency upstream of the block.
-   A stage the block list lacks goes into \`<gsdf/blocks.h>\` in the same change,
+   plugin.** The file is the plugin's graph: every block (its id the one
+   \`plugin.cpp\` adds it with, its type, each setting what it runs at with
+   every control at its default, \`"bypass": true\` for a bypassed one) and
+   every wire in the order \`plugin.cpp\` connects them. An instrument's file
+   holds the effects after its voices (\`in\` is the voices' sum). Write it with
+   \`gsdf::writeChainFile\` (or GSDF Bench's Save As), so it is in
+   \`gsdf::chainText\`'s form, without comments: the Bench's first save would
+   drop them.
+2. **Build the graph in the constructor.** One \`gsdf::BlockGraph\` member;
+   \`add<gsdf::blocks::...>(id, start)\` each block with the ids of the file
+   (the member that holds its index named the same: \`mix_\` is \`mix\`) and
+   \`start\` the settings the control DEFAULTS give (never the current
+   values); \`connect\` the same wires in the same order (the order is the sum
+   order). \`prepare(spec)\` the graph in \`prepare\`, and in \`process\` write
+   each control into its block's settings once per host block
+   (\`setSetting(index, row, value)\`), then \`process(io, key, offline)\`. A
+   stage the block list lacks goes into \`<gsdf/blocks.h>\` in the same change,
    so the Bench can play it.
-3. **Apply a version \`<name>.gsdf\`.** Read it and \`<name>.extras.json\`.
-   Rewire \`plugin.cpp\` to its order and its fixed settings, with a comment
-   naming the version. Keep every setting a control drives at what the control
-   gives at its default: when the file wants another value there, tell the
-   owner and leave the shipped default alone (\`gsdf::paramLockProblem\`
+3. **Apply a version \`<name>.gsdf\`.** Read it and \`<name>.extras.json\` (its
+   notes; a \`map\` section there is the Bench's layout only and never goes into
+   code). Rebuild the graph to the version's blocks, wires (in its order) and
+   bypasses (\`add(..., bypass)\`), its fixed settings as constants with a
+   comment naming the version. Keep every setting a control drives at what the
+   control gives at its default: when the file wants another value there, tell
+   the owner and leave the shipped default alone (\`gsdf::paramLockProblem\`
    refuses a moved default). Then refresh \`tuning/current.gsdf\` and run the
    null check (the plugin's render against the Bench running
    \`current.gsdf\`, every sample).

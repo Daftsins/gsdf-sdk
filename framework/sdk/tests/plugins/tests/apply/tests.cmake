@@ -1,6 +1,7 @@
 # Applying a Bench version (the gsdf-sdk skill, "Tuning in the Bench"): GSDF Apply Scratch (plugin.cpp here), written
-# from version.gsdf by those steps, renders exactly like GSDF Bench running version.gsdf (check_null.py, with the key
-# so the ducker's key path is heard). Test-only: the scratch plugin is built with the render driver, never as a bundle.
+# from version.gsdf (a format-2 graph: a split, a bypassed gain, a keyed ducker, two branches of different latency
+# meeting at out) by those steps, renders exactly like GSDF Bench running version.gsdf (check_null.py, with the key so
+# the ducker's key path is heard). Test-only: the scratch plugin is built with the render driver, never as a bundle.
 # Picked up by tests/CMakeLists.txt.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 get_filename_component(_ap_script "${CMAKE_CURRENT_LIST_DIR}/../../../../../../../tests/checks/check_null.py" ABSOLUTE)
@@ -17,12 +18,12 @@ gsdf_use_test_host(gsdftest_render_apply)
 add_test(NAME null_apply COMMAND Python3::Interpreter "${_ap_script}" ${_ap_common} --name "GSDF Apply Scratch"
   --plugin-exe $<TARGET_FILE:gsdftest_render_apply>)
 
-# The same plugin with its fixed -3 dB gain changed to -4 dB in a configure-time copy: the null check must catch it.
-# A plugin.cpp without the text fails the configure, so the plant cannot silently stop being planted.
+# The same plugin with its fixed -12 dB tone gain changed to -13 dB in a configure-time copy: the null check must
+# catch it. A plugin.cpp without the text fails the configure, so the plant cannot silently stop being planted.
 set(_ap_src "${CMAKE_CURRENT_LIST_DIR}/plugin.cpp")
 file(READ "${_ap_src}" _ap_text)
-set(_ap_from "kOutDb[1] = {-3.0f}")
-string(REPLACE "${_ap_from}" "kOutDb[1] = {-4.0f}" _ap_planted "${_ap_text}")
+set(_ap_from "kToneDb[1] = {-12.0f}")
+string(REPLACE "${_ap_from}" "kToneDb[1] = {-13.0f}" _ap_planted "${_ap_text}")
 if(_ap_planted STREQUAL _ap_text)
   message(FATAL_ERROR "null_planted_setting: ${_ap_src} has no \"${_ap_from}\" to change")
 endif()

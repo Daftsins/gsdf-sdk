@@ -985,11 +985,10 @@ private:
     // All the way to the ROOT, not to the editor. The editor now sits inside a
     // viewport at a negative offset, so stopping early would place a menu where
     // the row would be if nothing had ever been scrolled.
-    float localX = 0.0f, localY = 0.0f;
-    for (Component* p = &c; p != nullptr; p = p->parent()) {
-      localX += p->bounds().x;
-      localY += p->bounds().y;
-    }
+    // Through every zoom on the way (Component::setZoom), plus the root's own
+    // offset, which localToRoot leaves out.
+    const Point inRoot = c.localToRoot({0.0f, 0.0f});
+    float localX = inRoot.x + c.root()->bounds().x, localY = inRoot.y + c.root()->bounds().y;
 #if defined(_WIN32)
     // The client area is in DEVICE pixels and the layout is logical: at 200%
     // the unconverted offset dropped a menu at half the control's distance

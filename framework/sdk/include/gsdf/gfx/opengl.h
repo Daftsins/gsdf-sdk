@@ -766,15 +766,14 @@ private:
     if (!component_ || !surface_) return;
     Component* root = component_->root();
     const float s = surface_->scaleFor(*root);
-    const Point origin = component_->localToRoot({0.0f, 0.0f});
-    const Rect r(origin.x, origin.y, component_->bounds().w, component_->bounds().h);
+    // Where it is drawn: its own area through every zoom above it.
+    const Rect r = component_->localAreaToRoot(component_->localBounds());
     // The visible part: the component's rectangle cut down by every ancestor,
     // since a component scrolled half out of a viewport is drawn clipped by
     // the software painter and the GL surface must agree.
     Rect visible = r;
     for (Component* p = component_->parent(); p != nullptr; p = p->parent()) {
-      const Point o = p->localToRoot({0.0f, 0.0f});
-      visible = visible.intersection(Rect(o.x, o.y, p->bounds().w, p->bounds().h));
+      visible = visible.intersection(p->localAreaToRoot(p->localBounds()));
     }
     const bool showing = component_->isShowing() && !r.isEmpty() && !visible.isEmpty();
 

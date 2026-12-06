@@ -9,7 +9,7 @@
 
 This file exists for language models and coding agents. It is generated from the
 headers by `scripts/llms-txt.mjs`, so it cannot describe an API the code does
-not have. 297 headers, 873 public types.
+not have. 299 headers, 880 public types.
 
 Two things are worth knowing before writing any code against it. Every claim in
 this repository has a measurement behind it in `sdk/tests`, so if you are
@@ -400,11 +400,21 @@ BigInteger
 
 ### block_chain.h
 
-a chain of blocks built at run time from a .gsdf, and the swap of one running chain for another
+a graph of blocks built at run time from a .gsdf, and the swap of one running graph for another
 
 `sdk/include/gsdf/block_chain.h`
 
 BlockChain, LiveChain
+
+### block_graph.h
+
+any graph of blocks (<gsdf/blocks.h>), built in code, run in signal order with every meeting lined up
+
+`sdk/include/gsdf/block_graph.h`
+
+GraphWire, GraphBlockRef, BlockGraph
+
+Free functions: `graphBlockIdProblem` (Empty when `id` can name a new block among `blocks`; else why not: empty, "in" or "out" (the graph's ends), a dot in it (a dot separates a block from its port in a file), or used already); `graphWireProblem` (Empty when the wire `from` -> `to` may join `wires` among `blocks`; else why not, and nothing changes: a wire into `in`, out of `out`, from or to a block that is not there, into an input the block does not have, the same wire twice, or a loop (naming its blocks in signal order: "a loop: drive → gain → drive"))
 
 ### blocks.h
 
@@ -412,9 +422,9 @@ the block list: every sound-shaping stage a plugin is built from, a DSP class pl
 
 `sdk/include/gsdf/blocks.h`
 
-BlockIo, Gain, TanhSaturator, Ducker, Parallel, BlockType, BlockRuntime
+BlockIo, Gain, TanhSaturator, Ducker, GSDF_DEPRECATED, DryWet, BlockType, BlockRuntime
 
-Free functions: `registerBlocks` (Adds `n` block types from outside the SDK to blockList(), after the SDK's own); `blockList` (Every block type: gain, tanh_saturator, ducker, parallel, then every registered one in registration order); `blockListProblem` (Empty when every type of `list` is good; else the first problem, naming the block (and the setting): a null or nameless type, a block id twice, a setting id twice in one block, or a row paramInfoProblem rejects)
+Free functions: `inputsOf` (The effective input port names of `t`: its own, or {"in"} plus "key" when keyed); `registerBlocks` (Adds `n` block types from outside the SDK to blockList(), after the SDK's own); `blockList` (Every block type: gain, tanh_saturator, ducker, dry_wet, then every registered one in registration order (the retired parallel is not one: a graph wires a dry_wet)); `blockListProblem` (Empty when every type of `list` is good; else the first problem, naming the block (and the setting): a null or nameless type, a block id twice, a setting id twice in one block, a row paramInfoProblem rejects, or an input port unnamed, with a dot, or twice)
 
 ### bluetooth_midi.h
 
@@ -434,13 +444,13 @@ ChangeListener, ChangeBroadcaster, LambdaChangeListener
 
 ### chain_file.h
 
-the .gsdf chain file: a chain of blocks from the block list, as a text file a person can read and diff
+the .gsdf file: a graph of blocks from the block list, as a text file a person can read and diff
 
 `sdk/include/gsdf/chain_file.h`
 
-ChainBlock, ChainFile, ChainRead
+ChainBlock, ChainWire, ChainFile, ChainRead
 
-Free functions: `readChain` (The chain in `text`, judged against the block types of `list` (blockList())); `readChainFile` (readChain on the file at `path` (UTF-8)); `chainFileProblem` (Empty when `file` is a chain readChain would accept from its text: the current format, every type in `list`, one setting per row of its type and each inside its row, a wet chain only on a type that holds one, every id non-empty and used once); `chainText` (`file` as .gsdf text: plain JSON, 2-space indent, keys in the order format, chain / id, block, settings, wet, settings in row order, each number the shortest of %.1g..%.9g that reads back as the same float, and a trailing newline); `writeChainFile` (Writes `file` to `path` (UTF-8) as chainText, atomically (detail::writeFileAtomically: a temporary and a rename, so a failed write leaves the old file whole))
+Free functions: `readChain` (The graph in `text`, judged against the block types of `list` (blockList())); `readChainFile` (readChain on the file at `path` (UTF-8)); `chainFileProblem` (Empty when `file` is a graph readChain would accept from its text: the current format, every type in `list`, one setting per row of its type and each inside its row, every id non-empty, used once and not one the graph reserves, every wire one graphWireProblem accepts in order); `chainFileOf` (The graph `g` as a file: its blocks in add order, each setting as its slot holds it now, its bypasses, its wires in order with each `to` as chainText writes it); `chainText` (`file` as .gsdf text: plain JSON, 2-space indent, keys in the order format, blocks, wires / id, block, settings, bypass (written only when true), settings in row order, each number the shortest of %.1g..%.9g that reads back as the same float, one wire per line as {"from", "to"} with `to` as "<id>" for a port named "in", "<id>.<port>" for any other, or "out"; and a trailing newline); `writeChainFile` (Writes `file` to `path` (UTF-8) as chainText, atomically (detail::writeFileAtomically: a temporary and a rename, so a failed write leaves the old file whole))
 
 ### channel_matrix.h
 
@@ -1554,7 +1564,7 @@ The Cocoa window, so the native UI runs on the third platform
 
 CoreGraphicsApi, NativeWindowCocoa
 
-Free functions: `msg` (objc_msgSend must be called through a correctly-typed pointer: it is a trampoline, and on arm64 variadic and regular calls use different registers, so a wrongly typed call corrupts arguments); `msgRect` (A message whose answer is a struct LARGER than 16 bytes -- an NSRect); `keepTickingInEveryMode` (Add a scheduled timer to the run loop's COMMON modes as well, so it keeps firing while a host runs the loop in a modal or event-tracking mode); `textOf` (An NSString or NSAttributedString as UTF-8 -- insertText: and setMarkedText: are documented to take either); `nowMs` (Milliseconds on a steady clock, for the accessibility bridge's rate limits); `peerOfView` (Every registered method needs a C function, and every one of them needs to find the peer that owns the view); `gsdfViewIsFlipped` (Y-DOWN); `gsdfViewAcceptsFirstMouse` (So the first click into an unfocused plugin window does something, rather than being swallowed to focus the window); `gsdfPointOf` (An event's location is in WINDOW coordinates and has to be converted into the view); `gsdfDragPoint` (Where a DRAG is, in the view's coordinates); `gsdfModifiers` (NSEventModifierFlags: shift 1<<17, control 1<<18, option 1<<19); `gsdfViewRightMouseDown` (The right button, and on the Mac also Control-click); `gsdfViewMouseMoved` (Dragged and moved are separate methods on macOS and both are needed); `gsdfViewAcceptsFirstResponder` (So the view can be first responder at all); `gsdfKeyPressOf` (A key); `gsdfPassKeyOn` (A key nobody here used goes on up the responder chain -- to the host's window, where the spacebar is transport); `gsdfViewValidAttributes` (None: the composition is drawn with the field's own underline, and an input method's attributes (clause segments, colours) would be read by nobody); `gsdfKeyPressForCommand` (An editing command from the key bindings: deleteBackward:, insertNewline:, moveLeft:, cancelOperation: and the rest); `gsdfDraggedFiles` (The paths on a dragging pasteboard); `gsdfViewDraggingEntered` (NSDragOperationCopy(1) if anything will take them, NSDragOperationNone(0) otherwise); `gsdfViewTabletProximity` (Which end of the pen is down -- Cocoa says so only here); `gsdfViewFollowFrame` (The view's frame, in points, as its size now is); `gsdfViewFrameChanged` (NSViewFrameDidChangeNotification: the host resized the view (autoresizing, or setFrame: from an AU host)); `gsdfViewBackingChanged` (The backing scale changed -- the window moved between a Retina display and one that is not); `gsdfMenuWindowCanBecomeKey` (canBecomeKeyWindow for the menu window class: YES, so a borderless menu can be key and resign it -- its only way to learn of a click elsewhere)
+Free functions: `msg` (objc_msgSend must be called through a correctly-typed pointer: it is a trampoline, and on arm64 variadic and regular calls use different registers, so a wrongly typed call corrupts arguments); `msgRect` (A message whose answer is a struct LARGER than 16 bytes -- an NSRect); `keepTickingInEveryMode` (Add a scheduled timer to the run loop's COMMON modes as well, so it keeps firing while a host runs the loop in a modal or event-tracking mode); `textOf` (An NSString or NSAttributedString as UTF-8 -- insertText: and setMarkedText: are documented to take either); `nowMs` (Milliseconds on a steady clock, for the accessibility bridge's rate limits); `peerOfView` (Every registered method needs a C function, and every one of them needs to find the peer that owns the view); `gsdfViewIsFlipped` (Y-DOWN); `gsdfViewAcceptsFirstMouse` (So the first click into an unfocused plugin window does something, rather than being swallowed to focus the window); `gsdfPointOf` (An event's location is in WINDOW coordinates and has to be converted into the view); `gsdfDragPoint` (Where a DRAG is, in the view's coordinates); `gsdfModifiers` (NSEventModifierFlags: shift 1<<17, control 1<<18, option 1<<19); `gsdfCommandHeld` (Command held (NSEventModifierFlagCommand, 1 << 20): the command modifier a mouse event reports apart from Control (MouseEvent::commandDown)); `gsdfViewRightMouseDown` (The right button, and on the Mac also Control-click); `gsdfViewOtherMouseDown` (The other buttons: number 2 is the middle one (NSEvent buttonNumber), which pans a map (MouseRouter::middleDown); the rest are not used); `gsdfViewMouseMoved` (Dragged and moved are separate methods on macOS and both are needed); `gsdfViewMagnify` (A trackpad pinch (NSResponder magnifyWithEvent:): `magnification` is the change since the last event, so 1 plus it is the factor asked for); `gsdfViewAcceptsFirstResponder` (So the view can be first responder at all); `gsdfKeyPressOf` (A key); `gsdfPassKeyOn` (A key nobody here used goes on up the responder chain -- to the host's window, where the spacebar is transport); `gsdfViewValidAttributes` (None: the composition is drawn with the field's own underline, and an input method's attributes (clause segments, colours) would be read by nobody); `gsdfKeyPressForCommand` (An editing command from the key bindings: deleteBackward:, insertNewline:, moveLeft:, cancelOperation: and the rest); `gsdfDraggedFiles` (The paths on a dragging pasteboard); `gsdfViewDraggingEntered` (NSDragOperationCopy(1) if anything will take them, NSDragOperationNone(0) otherwise); `gsdfViewTabletProximity` (Which end of the pen is down -- Cocoa says so only here); `gsdfViewFollowFrame` (The view's frame, in points, as its size now is); `gsdfViewFrameChanged` (NSViewFrameDidChangeNotification: the host resized the view (autoresizing, or setFrame: from an AU host)); `gsdfViewBackingChanged` (The backing scale changed -- the window moved between a Retina display and one that is not); `gsdfMenuWindowCanBecomeKey` (canBecomeKeyWindow for the menu window class: YES, so a borderless menu can be key and resign it -- its only way to learn of a click elsewhere)
 
 ### window_uikit.h
 
@@ -1581,6 +1591,14 @@ The X11 window, so the native UI is not a Windows-only thing
 `sdk/include/gsdf/gfx/window_x11.h`
 
 XlibApi, XdndAtoms, NativeWindowX11
+
+### zoom.h
+
+Zoom: a whole editor scaled to its window, and a zoomable, pannable canvas
+
+`sdk/include/gsdf/gfx/zoom.h`
+
+ZoomFrame, ZoomCanvas
 
 ### granular.h
 

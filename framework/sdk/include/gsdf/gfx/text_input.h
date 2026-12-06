@@ -603,8 +603,9 @@ inline bool focusedCaretInRoot(const MouseRouter* router, Rect* out) {
   if (!focused) return false;
   Rect caret;
   if (!focused->caretBounds(&caret)) return false;
-  const Point origin = focused->localToRoot({caret.x, caret.y});
-  *out = Rect(origin.x, origin.y, caret.w, caret.h);
+  // The whole rectangle through every zoom above the field, so a caret in a
+  // zoomed field is as tall as it is drawn.
+  *out = focused->localAreaToRoot(caret);
   return true;
 }
 

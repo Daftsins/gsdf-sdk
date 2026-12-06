@@ -544,6 +544,17 @@ public:
     renderIfDirty();
   }
 
+  void handleMiddleDown(Point p, bool shift, bool ctrl, bool alt) {
+    if (!router_) return;
+    router_->middleDown(p, shift, ctrl, alt);
+    renderIfDirty();
+  }
+  void handleMiddleUp(Point p, bool shift, bool ctrl, bool alt) {
+    if (!router_) return;
+    router_->middleUp(p, shift, ctrl, alt);
+    renderIfDirty();
+  }
+
   void handleMouseUp(Point p, bool shift, bool ctrl, bool alt) {
     if (!router_) return;
     router_->mouseUp(p, shift, ctrl, alt);
@@ -602,15 +613,24 @@ public:
     renderIfDirty();
   }
 
-  /** Points of trackpad travel not yet worth a notch, carried between events. */
-  double preciseScroll = 0.0;
 
   /** The view's frame or backing scale changed under it (POINTS). */
   void handleFrameChange(int width, int height) { resized(width, height); }
 
-  void handleWheel(Point p, float delta, bool shift, bool ctrl, bool alt) {
+  /** A scroll, both axes (Component::mouseScroll gives the units). The
+   *  router turns a trackpad's points into notches for a component that
+   *  takes only those. */
+  void handleScroll(Point p, float dx, float dy, bool precise, bool shift, bool ctrl, bool alt,
+                    bool command) {
     if (!router_) return;
-    router_->mouseWheel(p, delta, shift, ctrl, alt);
+    router_->mouseScroll(p, dx, dy, precise, shift, ctrl, alt, command);
+    renderIfDirty();
+  }
+
+  /** A pinch: `factor` is 1 plus magnifyWithEvent:'s magnification. */
+  void handleMagnify(Point p, float factor, bool shift, bool ctrl, bool alt, bool command) {
+    if (!router_) return;
+    router_->mouseMagnify(p, factor, shift, ctrl, alt, command);
     renderIfDirty();
   }
 
@@ -784,8 +804,8 @@ public:
     if (!target || !field || !content_ || !TextInputSession::firstRect(*target, range, &local, actual) ||
         !nsax::viewOnScreen(view_, &frame))
       return out;
-    const Point topLeft = field->localToRoot({local.x, local.y});
-    const Rect inView(topLeft.x + content_->bounds().x, topLeft.y + content_->bounds().y, local.w, local.h);
+    const Rect inRoot = field->localAreaToRoot(local);
+    const Rect inView(inRoot.x + content_->bounds().x, inRoot.y + content_->bounds().y, inRoot.w, inRoot.h);
     const Rect onScreen = detail::flippedViewRectToScreen(frame, inView);
     out.origin = {(double) onScreen.x, (double) onScreen.y};
     out.size = {(double) onScreen.w, (double) onScreen.h};
@@ -1291,6 +1311,13 @@ inline void gsdfModifiers(id event, bool* shift, bool* ctrl, bool* alt) {
   *alt = (flags & (1ul << 19)) != 0;
 }
 
+/** Command held (NSEventModifierFlagCommand, 1 << 20): the command modifier
+ *  a mouse event reports apart from Control (MouseEvent::commandDown). */
+inline bool gsdfCommandHeld(id event) {
+  const unsigned long flags = cocoa::msg<unsigned long>(event, sel_registerName("modifierFlags"));
+  return (flags & (1ul << 20)) != 0;
+}
+
 inline void gsdfViewMouseDown(id self, SEL, id event) {
   NativeWindowCocoa* peer = peerOfView(self);
   if (!peer) return;
@@ -1328,6 +1355,24 @@ inline void gsdfViewRightMouseDown(id self, SEL, id event) {
   peer->handleMouseDown(gsdfPointOf(self, event), 1, shift, ctrl, alt, /*rightButton=*/true);
 }
 
+/** The other buttons: number 2 is the middle one (NSEvent buttonNumber), which
+ *  pans a map (MouseRouter::middleDown); the rest are not used. Its drags
+ *  arrive as otherMouseDragged:, which is a move like any other. */
+inline void gsdfViewOtherMouseDown(id self, SEL, id event) {
+  NativeWindowCocoa* peer = peerOfView(self);
+  if (!peer || cocoa::msg<long>(event, sel_registerName("buttonNumber")) != 2) return;
+  bool shift = false, ctrl = false, alt = false;
+  gsdfModifiers(event, &shift, &ctrl, &alt);
+  peer->handleMiddleDown(gsdfPointOf(self, event), shift, ctrl, alt);
+}
+inline void gsdfViewOtherMouseUp(id self, SEL, id event) {
+  NativeWindowCocoa* peer = peerOfView(self);
+  if (!peer || cocoa::msg<long>(event, sel_registerName("buttonNumber")) != 2) return;
+  bool shift = false, ctrl = false, alt = false;
+  gsdfModifiers(event, &shift, &ctrl, &alt);
+  peer->handleMiddleUp(gsdfPointOf(self, event), shift, ctrl, alt);
+}
+
 inline void gsdfViewMouseUp(id self, SEL, id event) {
   NativeWindowCocoa* peer = peerOfView(self);
   if (!peer) return;
@@ -1362,33 +1407,41 @@ inline void gsdfViewScrollWheel(id self, SEL, id event) {
   bool shift = false, ctrl = false, alt = false;
   gsdfModifiers(event, &shift, &ctrl, &alt);
   using DeltaFn = double (*)(id, SEL);
+  const double dx =
+      reinterpret_cast<DeltaFn>(objc_msgSend)(event, sel_registerName("scrollingDeltaX"));
   const double dy =
       reinterpret_cast<DeltaFn>(objc_msgSend)(event, sel_registerName("scrollingDeltaY"));
-  if (dy == 0.0) return;
-  // Normalised to notches, because a trackpad reports continuous deltas many
-  // times a second and a knob driven by the raw value would fly across its
-  // whole range on one flick. But a notch PER EVENT was the same flight by
-  // another route: a single flick, momentum included, is dozens of events.
-  // A precise device (trackpad, Magic Mouse) reports points, so points are
-  // accumulated and a notch goes out per kPointsPerNotch of travel; a wheel
-  // mouse reports lines, one event per click, and keeps a notch per event.
+  if (dx == 0.0 && dy == 0.0) return;
+  // A precise device (trackpad, Magic Mouse) reports points, many events a
+  // second, and they go to the router as points: a component that wants
+  // them (a canvas panning) takes them, and for one that takes only notches
+  // the router accumulates them, a notch per MouseRouter::kPointsPerNotch of
+  // travel -- a notch PER EVENT made a knob fly across its range on one
+  // flick. A wheel mouse reports lines, one event per click: a notch per
+  // event on each axis, its sign, as it always was.
   using PreciseFn = BOOL (*)(id, SEL);
   const bool precise = reinterpret_cast<PreciseFn>(objc_msgSend)(
                            event, sel_registerName("hasPreciseScrollingDeltas")) != NO;
+  const bool command = gsdfCommandHeld(event);
   if (!precise) {
-    peer->handleWheel(gsdfPointOf(self, event), dy > 0.0 ? 1.0f : -1.0f, shift, ctrl, alt);
+    auto notch = [](double v) { return v > 0.0 ? 1.0f : (v < 0.0 ? -1.0f : 0.0f); };
+    peer->handleScroll(gsdfPointOf(self, event), notch(dx), notch(dy), false, shift, ctrl, alt, command);
     return;
   }
-  constexpr double kPointsPerNotch = 12.0;
-  peer->preciseScroll += dy;
-  while (peer->preciseScroll >= kPointsPerNotch) {
-    peer->preciseScroll -= kPointsPerNotch;
-    peer->handleWheel(gsdfPointOf(self, event), 1.0f, shift, ctrl, alt);
-  }
-  while (peer->preciseScroll <= -kPointsPerNotch) {
-    peer->preciseScroll += kPointsPerNotch;
-    peer->handleWheel(gsdfPointOf(self, event), -1.0f, shift, ctrl, alt);
-  }
+  peer->handleScroll(gsdfPointOf(self, event), (float) dx, (float) dy, true, shift, ctrl, alt, command);
+}
+
+/** A trackpad pinch (NSResponder magnifyWithEvent:): `magnification` is the
+ *  change since the last event, so 1 plus it is the factor asked for. */
+inline void gsdfViewMagnify(id self, SEL, id event) {
+  NativeWindowCocoa* peer = peerOfView(self);
+  if (!peer) return;
+  bool shift = false, ctrl = false, alt = false;
+  gsdfModifiers(event, &shift, &ctrl, &alt);
+  using DeltaFn = double (*)(id, SEL);
+  const double m = reinterpret_cast<DeltaFn>(objc_msgSend)(event, sel_registerName("magnification"));
+  if (m == 0.0) return;
+  peer->handleMagnify(gsdfPointOf(self, event), (float) (1.0 + m), shift, ctrl, alt, gsdfCommandHeld(event));
 }
 
 /** So the view can be first responder at all. A view that answers NO to this
@@ -1833,10 +1886,14 @@ inline Class NativeWindowCocoa::registeredViewClass() {
     // MouseRouter, which already knows whether a button is down.
     class_addMethod(c, sel_registerName("mouseDragged:"), (IMP) gsdfViewMouseMoved, "v@:@");
     class_addMethod(c, sel_registerName("mouseMoved:"), (IMP) gsdfViewMouseMoved, "v@:@");
+    class_addMethod(c, sel_registerName("otherMouseDown:"), (IMP) gsdfViewOtherMouseDown, "v@:@");
+    class_addMethod(c, sel_registerName("otherMouseUp:"), (IMP) gsdfViewOtherMouseUp, "v@:@");
+    class_addMethod(c, sel_registerName("otherMouseDragged:"), (IMP) gsdfViewMouseMoved, "v@:@");
     class_addMethod(c, sel_registerName("tabletProximity:"), (IMP) gsdfViewTabletProximity,
                     "v@:@");
     class_addMethod(c, sel_registerName("mouseExited:"), (IMP) gsdfViewMouseExited, "v@:@");
     class_addMethod(c, sel_registerName("scrollWheel:"), (IMP) gsdfViewScrollWheel, "v@:@");
+    class_addMethod(c, sel_registerName("magnifyWithEvent:"), (IMP) gsdfViewMagnify, "v@:@");
     class_addMethod(c, sel_registerName("acceptsFirstResponder"),
                     (IMP) gsdfViewAcceptsFirstResponder, "c@:");
     class_addMethod(c, sel_registerName("keyDown:"), (IMP) gsdfViewKeyDown, "v@:@");

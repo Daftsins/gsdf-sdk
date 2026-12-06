@@ -79,9 +79,10 @@ struct NativeEmbedPlacement {
 
 inline NativeEmbedPlacement nativeEmbedPlacement(const Component& component) {
   NativeEmbedPlacement placement;
-  const Point origin = component.localToRoot(Point{0.0f, 0.0f});
   const Rect& bounds = component.bounds();
-  placement.frame = Rect(origin.x, origin.y, bounds.w, bounds.h);
+  // Where it is drawn: its bounds through every zoom above it.
+  placement.frame = component.parent() ? component.parent()->localAreaToRoot(bounds)
+                                       : Rect(0.0f, 0.0f, bounds.w, bounds.h);
   placement.visible = component.isShowing() && bounds.w > 0.0f && bounds.h > 0.0f;
   return placement;
 }

@@ -1131,10 +1131,7 @@ public:
   /** Where the toolbar is, in this overlay's coordinates: not dimmed, and not
    *  in the way of the mouse, because it is where things are dropped. */
   Rect hole() const {
-    const Rect b = toolbar_.localBounds();
-    const Point p = toolbar_.localToRoot({0.0f, 0.0f});
-    const Point o = localToRoot({0.0f, 0.0f});
-    return {p.x - o.x, p.y - o.y, b.w, b.h};
+    return rootAreaToLocal(toolbar_.localAreaToRoot(toolbar_.localBounds()));
   }
 
   Rect panelBounds() const {

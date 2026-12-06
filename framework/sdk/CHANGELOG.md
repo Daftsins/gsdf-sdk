@@ -3,6 +3,100 @@
 The GSDF SDK's own versions. What came before 2.0.0 is the Sonore SDK's history,
 kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 
+## 2.5.0 — 2026-12-06
+
+Blocks can be wired as any graph, and both test plugins, the `.gsdf` file and GSDF Bench now run on one; every
+render is bit for bit as before (render hashes, the Bench's hashes of every format-1 file, reference recordings and
+null checks unchanged). The parallel is retired: still there, deprecated, out of the block list.
+
+- `gsdf::BlockGraph` (`<gsdf/block_graph.h>`): any graph of blocks built in code, between fixed ends `in` (with
+  `in.sidechain`, the host's key) and `out`. A second wire out of an output splits it; wires meeting at one input are
+  summed in wire order (the first copied, the rest added). `prepare` runs the blocks in signal order (ties in add
+  order), skips every block with no path to `out`, and lines up every meeting by delaying each wire to the latest
+  arrival at its block; the graph's latency is the latest arrival at `out`. Per-block bypass keeps the block's
+  latency, so nothing downstream moves. Settings and bypass live in atomic slots; `process` never allocates, locks
+  or touches a file.
+- `gsdf::graphWireProblem`, `gsdf::graphBlockIdProblem` (`<gsdf/block_graph.h>`): why a wire or a block id is
+  refused (a wire into `in` or out of `out`, a block or input that is not there, the same wire twice, a loop named
+  block by block in signal order; an id `in`, `out`, with a dot or used already). `BlockGraph` and a file reader
+  share them.
+- `gsdf::blocks::DryWet` (`<gsdf/blocks.h>`, id `dry_wet`): two inputs, `dry` and `wet`, met on
+  `gsdf::FaderDryWetMix`'s equal-power faders; its row is `Parallel`'s, so a parallel converts with its setting
+  unchanged. It is fourth in `gsdf::blockList`, before every registered type.
+- `gsdf::BlockType` input ports (`inputs`, `numInputs`, after `create`, defaulting to `in` plus `key` when keyed;
+  `gsdf::inputsOf`) and `alignsMainInput` (the block delays its first input itself, `BlockRuntime::prepareAligned`).
+  `gsdf::blockListProblem` also refuses an input unnamed, with a dot, or twice.
+- `gsdf::BlockIo::second`: a two-input block's second input, lined up and writable (default null).
+- GSDF Test and GSDF Test Instrument run on `gsdf::BlockGraph` (the instrument's output gain as a one-block graph),
+  with every render unchanged.
+- `.gsdf` format 2 (`<gsdf/chain_file.h>`, `gsdf::kChainFormat` is 2): a graph, `{"format": 2, "blocks": [{"id",
+  "block", "settings", "bypass"}], "wires": [{"from", "to"}]}`. `bypass` is written only when true; a wire goes from
+  `in`, `in.sidechain` or a block to `<id>` (its first input), `<id>.<port>` or `out`, and wires keep their order (the
+  sum order). `gsdf::ChainFile` is now `blocks` (`gsdf::ChainBlock`: `id`, `block`, `settings`, `bypass`) and `wires`
+  (`gsdf::ChainWire`); its `chain` and a block's `wet` are gone. `readChain` refuses every bad wire on its line in
+  `graphWireProblem`'s words (an unknown port, into `in`, out of `out`, twice, a missing block, a loop naming its
+  blocks) and an id the graph reserves; `chainFileProblem` checks a model the same way; `chainText` writes the fixed
+  form. `gsdf::chainFileOf(graph)`: a `BlockGraph` built in code as the file it would be saved as.
+- Format 1 is still read and converted by one walk: each block wired from the one before (a keyed block's key from
+  `in.sidechain`), a parallel P fed by X becoming X -> its wet chain -> P.wet and X -> P.dry with P a `dry_wet` at
+  P's mix. An id the graph cannot hold (`in`, `out`, one with a dot) becomes the first unused `<id>_2`, `<id>_3`...;
+  `gsdf::ChainRead::renamed` lists them. A converted file sounds bit for bit as format 1 did and is saved as format 2.
+- `gsdf::BlockChain` (`<gsdf/block_chain.h>`) runs a file's graph on a `gsdf::BlockGraph` (blocks in file order,
+  wires connected in order); `settings()` returns the graph as a `ChainFile`. `gsdf::LiveChain` is unchanged.
+- The parallel retired: `gsdf::blocks::Parallel` is marked `GSDF_DEPRECATED` ("wire a dry_wet block in a
+  gsdf::BlockGraph") and is out of `gsdf::blockList` (now gain, tanh_saturator, ducker, dry_wet). Old plugin code
+  that wires it still builds.
+- GSDF Bench edits graphs: open a format-1 or format-2 file, add a block wired to nothing, insert one after another
+  (it takes over every wire the other fed), connect, disconnect (`wireProblem` says why a wire would be refused,
+  changing nothing), bypass, remove a block with its wires, move a setting. Every change crosses over in 10 ms with
+  nothing on the audio thread's allocator; a refused file or wire names the reason and the old sound plays on. Save
+  and Save As write format 2; a session saved by an older Bench (format-1 text) still loads. The window lists the
+  blocks in signal order; dragging to reorder is gone.
+- `gsdf::gfx::Component::setZoom` / `zoom()` (`<gsdf/gfx/component.h>`): a component draws its contents scaled, its
+  bounds still in its parent's units and its local size `bounds / zoom`. Every mapping follows: `localToParent`,
+  `parentToLocal`, `localToRoot`, `rootToLocal`, the new `localAreaToParent` / `parentAreaToLocal` /
+  `localAreaToRoot` / `rootAreaToLocal`, hit testing, painting (text rasterised at its drawn size), `repaint` and
+  cached images, internal and file drops, the input method's caret, popup anchors, native views and GL surfaces,
+  toolbars' customise overlay, menus placed on the desktop and accessibility bounds. A root's zoom takes effect once
+  it is in a parent. Nothing changes at zoom 1.
+- `Component::mouseScroll(e, dx, dy, precise)` and `Component::mouseMagnify(e, factor)`, routed like the wheel
+  (`MouseRouter::mouseScroll`, `MouseRouter::mouseMagnify`), and `MouseEvent::commandDown` (Cmd on macOS, Ctrl
+  elsewhere) on them. A component that does not take a scroll gets the vertical axis as `mouseWheel` notches exactly
+  as before; the trackpad's notch accumulation (`MouseRouter::kPointsPerNotch`, 12 points) moved from the Cocoa peer
+  into the router. Peers: Cocoa sends `scrollingDeltaX/Y` with `hasPreciseScrollingDeltas` and `magnifyWithEvent:`;
+  Win32 adds `WM_MOUSEHWHEEL`; X11 buttons 6 and 7 as horizontal notches.
+- `gsdf::gfx::ZoomFrame` (`<gsdf/gfx/zoom.h>`): a whole editor laid out once at its design size and zoomed to fit
+  its window, centred, nothing clipped at any size. The zoom follows the logical window size; host display scale is
+  unchanged.
+- `gsdf::zoomedEditorLimits(designW, designH, smallestTextPx, minimumTextPx)` (`<gsdf/plugin.h>`): an
+  `EditorConstraints` keeping the design's aspect, its minimum the design scaled so the smallest text is never under
+  the floor (rounded up), its maximum the 8192 ceiling brought to the aspect.
+- `gsdf::gfx::ZoomCanvas` (`<gsdf/gfx/zoom.h>`): a zoomable, pannable view of one content component. Mod+wheel and
+  a pinch zoom around the pointer; Mod+= / Mod+- step by 2^(1/4) (four steps double) between 25 % and 400 %, the low
+  end reaching down to what fits the content; Mod+0 is 100 %, Mod+1 fits every child; dragging empty space,
+  scrolling (both axes, Shift+wheel sideways) and Alt+arrows pan. Controls inside keep working at any zoom.
+- GSDF Bench is a node map that zooms with its window: the whole window is a `ZoomFrame` (a corner drag or a host
+  resize grows and shrinks everything together, kept in proportion, never under 9 px text), and its body is a
+  `ZoomCanvas` map of fixed `in` (ports `main`, `sidechain`) and `out` and a box per block with its label, a bypass
+  switch and its settings inside as bars with number boxes. Wires are dragged from an output to an input (a loop or
+  a repeat is refused, the reason on the hint line), clicked to select and deleted; blocks are dragged in from the
+  list or double clicked in after the selected one, moved by their title, deleted, bypassed with Mod+B. Positions
+  and the view are kept in the version's `<name>.extras.json` (a `map` section, every other section kept as
+  written; notes of a block the format-1 reader renamed move to its new id) and in the session (`bench.map`); a
+  file or session with none is laid out left to right along the signal. The settings column is gone.
+- `gsdf::gfx::ComponentDragger` moves a component by the pointer's travel in its parent's units, so a drag inside a
+  zoomed component (`Component::setZoom`) follows the pointer; unchanged at zoom 1.
+
+- `gfx::ZoomFrame::Fill` (`<gsdf/gfx/zoom.h>`) and `zoomedEditorLimits(..., keepAspect = false)`
+  (`<gsdf/plugin.h>`): an editor that zooms with its window in any shape. The zoom is the tighter axis's; the content
+  is the whole window, its logical size told to the editor through `onLayout`, so the extra room on the other axis
+  goes to whatever can use it. GSDF Bench uses it and opens at 626 x 520.
+- The middle mouse button (`<gsdf/gfx/component.h>`): `Component::middleDown` / `middleDrag` / `middleUp` and
+  `MouseRouter::middleDown` / `middleUp`. A press asks the component under the pointer, then each parent, and the
+  first that takes it has the gesture until the release; the left button's capture, focus and drags are untouched.
+  The Cocoa (`otherMouse*`, button 2), Win32 (`WM_MBUTTON*`) and X11 (`Button2`) peers deliver it.
+  `gfx::ZoomCanvas` takes it and pans, over a child too.
+
 ## 2.4.0 — 2026-12-05
 
 New features, nothing removed. Every stage that shapes a test plugin's sound is now an SDK block, and GSDF Test's

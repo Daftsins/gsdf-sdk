@@ -40,6 +40,14 @@
 // which every Windows process already has loaded.
 #include <shellapi.h>
 
+// The horizontal wheel's message, 0x020E (Win32 docs, WM_MOUSEHWHEEL): an SDK
+// that targets Windows before Vista leaves it undefined.
+#if defined(WM_MOUSEHWHEEL)
+#define GSDF_WM_MOUSEHWHEEL WM_MOUSEHWHEEL
+#else
+#define GSDF_WM_MOUSEHWHEEL 0x020E
+#endif
+
 #include <string>
 #include <vector>
 
@@ -1022,6 +1030,18 @@ private:
         self->renderIfDirty();
         return 0;
       }
+      case WM_MBUTTONDOWN:
+        // The middle button pans a map (MouseRouter::middleDown). Captured like
+        // the left one, so a pan that leaves the window keeps arriving.
+        SetCapture(hwnd);
+        self->router_->middleDown(self->pointOf(lp), shiftHeld(), ctrlHeld(), altHeld());
+        self->renderIfDirty();
+        return 0;
+      case WM_MBUTTONUP:
+        self->router_->middleUp(self->pointOf(lp), shiftHeld(), ctrlHeld(), altHeld());
+        if (!self->router_->captured()) ReleaseCapture();
+        self->renderIfDirty();
+        return 0;
       case WM_MOUSEMOVE:
         self->lastMouse_ = self->pointOf(lp);
         self->armMouseLeave();
@@ -1060,9 +1080,26 @@ private:
         // that spot on the desktop, which inside a host is another plugin.
         POINT p{(short) LOWORD(lp), (short) HIWORD(lp)};
         ScreenToClient(hwnd, &p);
+        // A notch is WHEEL_DELTA (120, Win32 docs); a fine wheel sends less.
+        // Through mouseScroll as notches, not precise: a component that takes
+        // only mouseWheel gets exactly this delta, as it always did. Ctrl is
+        // the command modifier here (MouseEvent::commandDown).
         const float delta = (float) GET_WHEEL_DELTA_WPARAM(wp) / (float) WHEEL_DELTA;
-        self->router_->mouseWheel(self->backing_.toLogical(p.x, p.y), delta, shiftHeld(),
-                                  ctrlHeld(), altHeld());
+        self->router_->mouseScroll(self->backing_.toLogical(p.x, p.y), 0.0f, delta, false, shiftHeld(),
+                                   ctrlHeld(), altHeld(), ctrlHeld());
+        self->renderIfDirty();
+        return 0;
+      }
+      case GSDF_WM_MOUSEHWHEEL: {
+        // The horizontal wheel (a tilt wheel, a touchpad's sideways swipe):
+        // screen coordinates like WM_MOUSEWHEEL, positive for a turn to the
+        // RIGHT (Win32 docs) -- the content moves left, so dx is negated to
+        // mouseScroll's sign.
+        POINT p{(short) LOWORD(lp), (short) HIWORD(lp)};
+        ScreenToClient(hwnd, &p);
+        const float delta = (float) GET_WHEEL_DELTA_WPARAM(wp) / (float) WHEEL_DELTA;
+        self->router_->mouseScroll(self->backing_.toLogical(p.x, p.y), -delta, 0.0f, false, shiftHeld(),
+                                   ctrlHeld(), altHeld(), ctrlHeld());
         self->renderIfDirty();
         return 0;
       }

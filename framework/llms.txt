@@ -9,7 +9,7 @@
 
 This file exists for language models and coding agents. It is generated from the
 headers by `scripts/llms-txt.mjs`, so it cannot describe an API the code does
-not have. 297 headers, 873 public types.
+not have. 299 headers, 880 public types.
 
 Two things are worth knowing before writing any code against it. Every claim in
 this repository has a measurement behind it in `sdk/tests`, so if you are
@@ -125,11 +125,12 @@ built binaries as a host, and compiles the same DSP to WebAssembly.
 - [auv3_wrapper.h](sdk/include/gsdf/auv3_wrapper.h): the Audio Unit v3 format wrapper (AUAudioUnit), for macOS and iOS
 - [bench_extras.h](sdk/include/gsdf/bench_extras.h): the one hook a private Bench plugs into
 - [bigint.h](sdk/include/gsdf/bigint.h): BigInteger: signed integers of any size
-- [block_chain.h](sdk/include/gsdf/block_chain.h): a chain of blocks built at run time from a .gsdf, and the swap of one running chain for another
+- [block_chain.h](sdk/include/gsdf/block_chain.h): a graph of blocks built at run time from a .gsdf, and the swap of one running graph for another
+- [block_graph.h](sdk/include/gsdf/block_graph.h): any graph of blocks (<gsdf/blocks.h>), built in code, run in signal order with every meeting lined up
 - [blocks.h](sdk/include/gsdf/blocks.h): the block list: every sound-shaping stage a plugin is built from, a DSP class plus its setting rows
 - [bluetooth_midi.h](sdk/include/gsdf/bluetooth_midi.h): Pairing a Bluetooth LE MIDI device: the system's own dialogue, where there is
 - [broadcaster.h](sdk/include/gsdf/broadcaster.h): "Something changed": told to whoever asked, without either side knowing the
-- [chain_file.h](sdk/include/gsdf/chain_file.h): the .gsdf chain file: a chain of blocks from the block list, as a text file a person can read and diff
+- [chain_file.h](sdk/include/gsdf/chain_file.h): the .gsdf file: a graph of blocks from the block list, as a text file a person can read and diff
 - [channel_matrix.h](sdk/include/gsdf/channel_matrix.h): mixing between channel layouts
 - [circuit.h](sdk/include/gsdf/circuit.h): a nodal circuit engine (the DK method)
 - [clap_wrapper.h](sdk/include/gsdf/clap_wrapper.h): the CLAP format wrapper
@@ -391,6 +392,7 @@ built binaries as a host, and compiles the same DSP to WebAssembly.
 - [window_uikit.h](sdk/include/gsdf/gfx/window_uikit.h): The UIKit window, so the native UI runs on an iPhone and an iPad -- in a
 - [window_win32.h](sdk/include/gsdf/gfx/window_win32.h): The Win32 window a native editor lives in: the platform peer for a
 - [window_x11.h](sdk/include/gsdf/gfx/window_x11.h): The X11 window, so the native UI is not a Windows-only thing
+- [zoom.h](sdk/include/gsdf/gfx/zoom.h): Zoom: a whole editor scaled to its window, and a zoomable, pannable canvas
 
 ## Optional
 

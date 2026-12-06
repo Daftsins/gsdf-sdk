@@ -534,6 +534,60 @@ inline void applyEditorConstraints(const EditorConstraints& limits, uint32_t nat
   }
 }
 
+/**
+ * The limits for an editor that zooms as a whole (gfx::ZoomFrame, gfx/zoom.h):
+ * laid out once at `designWidth` x `designHeight` and drawn at whatever size
+ * the window is, its proportions kept.
+ *
+ * - aspectRatio is designWidth / designHeight, so every size a host or the
+ *   corner grip settles on shows the whole design with under a unit to spare.
+ * - The minimum is the design scaled by minimumTextPx / smallestTextPx and
+ *   rounded UP, so at the smallest window the smallest text on the design
+ *   (smallestTextPx at the design size) is still drawn at least
+ *   minimumTextPx high. A ratio above 1 makes the design size itself too
+ *   small, and the minimum is bigger than the design.
+ * - The maximum is EditorConstraints' own (kEditorSizeCeiling on both axes)
+ *   brought to the aspect: the long side at the ceiling, the other side
+ *   rounded down from it.
+ * - Resizable both ways.
+ *
+ * The caller says where both text sizes come from: the smallest is a fact of
+ * its design, the minimum a legibility floor with a source. A text size that
+ * is not positive leaves the minimum at the design size.
+ *
+ * keepAspect = false is for a gfx::ZoomFrame in Fill mode: no aspect is kept,
+ * the minimum is the same, and the maximum is the ceiling on both axes (the
+ * frame zooms by the tighter axis and gives the other the extra room).
+ */
+constexpr EditorConstraints zoomedEditorLimits(uint32_t designWidth, uint32_t designHeight,
+                                               float smallestTextPx, float minimumTextPx, bool keepAspect = true) {
+  EditorConstraints c{};
+  if (designWidth == 0 || designHeight == 0) return c;
+  const double aspect = (double) designWidth / (double) designHeight;
+  c.aspectRatio = keepAspect ? (float) aspect : 0.0f;
+  const double ratio =
+      smallestTextPx > 0.0f && minimumTextPx > 0.0f ? (double) minimumTextPx / (double) smallestTextPx : 1.0;
+  // Rounded up: a minimum rounded down would draw the smallest text a
+  // fraction of a pixel under the floor.
+  const double minW = (double) designWidth * ratio, minH = (double) designHeight * ratio;
+  const uint32_t wholeW = (uint32_t) minW, wholeH = (uint32_t) minH;
+  c.minWidth = (double) wholeW < minW ? wholeW + 1 : wholeW;
+  c.minHeight = (double) wholeH < minH ? wholeH + 1 : wholeH;
+  if (!keepAspect) {
+    c.maxWidth = kEditorSizeCeiling;
+    c.maxHeight = kEditorSizeCeiling;
+  } else if (aspect >= 1.0) {
+    c.maxWidth = kEditorSizeCeiling;
+    c.maxHeight = (uint32_t) ((double) kEditorSizeCeiling / aspect);
+  } else {
+    c.maxHeight = kEditorSizeCeiling;
+    c.maxWidth = (uint32_t) ((double) kEditorSizeCeiling * aspect);
+  }
+  c.resizableHorizontally = true;
+  c.resizableVertically = true;
+  return c;
+}
+
 struct Preset; // presets.h
 
 /** One extra output bus. A drum sampler routes pads to their own channels, a

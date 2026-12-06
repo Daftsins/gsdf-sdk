@@ -1,0 +1,509 @@
+{
+ "renders": {
+  "bench/apply_version/44100/1/live": {
+   "latency": 28,
+   "sha256": "0c77c72b26be485778627850f3fdc4b479e665f439a31cef764c47d4b4d7f4ca"
+  },
+  "bench/apply_version/44100/1/offline": {
+   "latency": 28,
+   "sha256": "7c3a23f002d1f0c577ecc1873cfbdb975e04fa861797368c3a68b4d6d66ff455"
+  },
+  "bench/apply_version/44100/37/live": {
+   "latency": 28,
+   "sha256": "0c77c72b26be485778627850f3fdc4b479e665f439a31cef764c47d4b4d7f4ca"
+  },
+  "bench/apply_version/44100/37/offline": {
+   "latency": 28,
+   "sha256": "7c3a23f002d1f0c577ecc1873cfbdb975e04fa861797368c3a68b4d6d66ff455"
+  },
+  "bench/apply_version/44100/8192/live": {
+   "latency": 28,
+   "sha256": "0c77c72b26be485778627850f3fdc4b479e665f439a31cef764c47d4b4d7f4ca"
+  },
+  "bench/apply_version/44100/8192/offline": {
+   "latency": 28,
+   "sha256": "7c3a23f002d1f0c577ecc1873cfbdb975e04fa861797368c3a68b4d6d66ff455"
+  },
+  "bench/apply_version/48000/1/live": {
+   "latency": 28,
+   "sha256": "a2cafc8ed8001207099d3a4ec96b10917de5716ec94380875e86f629968e5c3f"
+  },
+  "bench/apply_version/48000/1/offline": {
+   "latency": 28,
+   "sha256": "a5266914394ac59cc04a1bdca1466e24254c30627420fba8ffa90547f143d39a"
+  },
+  "bench/apply_version/48000/37/live": {
+   "latency": 28,
+   "sha256": "a2cafc8ed8001207099d3a4ec96b10917de5716ec94380875e86f629968e5c3f"
+  },
+  "bench/apply_version/48000/37/offline": {
+   "latency": 28,
+   "sha256": "a5266914394ac59cc04a1bdca1466e24254c30627420fba8ffa90547f143d39a"
+  },
+  "bench/apply_version/48000/8192/live": {
+   "latency": 28,
+   "sha256": "a2cafc8ed8001207099d3a4ec96b10917de5716ec94380875e86f629968e5c3f"
+  },
+  "bench/apply_version/48000/8192/offline": {
+   "latency": 28,
+   "sha256": "a5266914394ac59cc04a1bdca1466e24254c30627420fba8ffa90547f143d39a"
+  },
+  "bench/apply_version/96000/1/live": {
+   "latency": 28,
+   "sha256": "69157603fe8327cee1e28e9ad11801fd5a875939fba2b2336e43222540f1ca48"
+  },
+  "bench/apply_version/96000/1/offline": {
+   "latency": 28,
+   "sha256": "23ed069ab5842c62ed532a3d5090a0b80100039fc04fcf5e41b99a2969fd67a1"
+  },
+  "bench/apply_version/96000/37/live": {
+   "latency": 28,
+   "sha256": "69157603fe8327cee1e28e9ad11801fd5a875939fba2b2336e43222540f1ca48"
+  },
+  "bench/apply_version/96000/37/offline": {
+   "latency": 28,
+   "sha256": "23ed069ab5842c62ed532a3d5090a0b80100039fc04fcf5e41b99a2969fd67a1"
+  },
+  "bench/apply_version/96000/8192/live": {
+   "latency": 28,
+   "sha256": "69157603fe8327cee1e28e9ad11801fd5a875939fba2b2336e43222540f1ca48"
+  },
+  "bench/apply_version/96000/8192/offline": {
+   "latency": 28,
+   "sha256": "23ed069ab5842c62ed532a3d5090a0b80100039fc04fcf5e41b99a2969fd67a1"
+  },
+  "bench/instrument_current/44100/1/live": {
+   "latency": 0,
+   "sha256": "183e5b2aa4aa7098e042a92f355af29865747d85c7a92e950cb65fca6caabfdb"
+  },
+  "bench/instrument_current/44100/1/offline": {
+   "latency": 0,
+   "sha256": "183e5b2aa4aa7098e042a92f355af29865747d85c7a92e950cb65fca6caabfdb"
+  },
+  "bench/instrument_current/44100/37/live": {
+   "latency": 0,
+   "sha256": "183e5b2aa4aa7098e042a92f355af29865747d85c7a92e950cb65fca6caabfdb"
+  },
+  "bench/instrument_current/44100/37/offline": {
+   "latency": 0,
+   "sha256": "183e5b2aa4aa7098e042a92f355af29865747d85c7a92e950cb65fca6caabfdb"
+  },
+  "bench/instrument_current/44100/8192/live": {
+   "latency": 0,
+   "sha256": "183e5b2aa4aa7098e042a92f355af29865747d85c7a92e950cb65fca6caabfdb"
+  },
+  "bench/instrument_current/44100/8192/offline": {
+   "latency": 0,
+   "sha256": "183e5b2aa4aa7098e042a92f355af29865747d85c7a92e950cb65fca6caabfdb"
+  },
+  "bench/instrument_current/48000/1/live": {
+   "latency": 0,
+   "sha256": "5d2cc52cddf8bd2bd19e9cfd11feb29ca08f7e3fa7bf4697fcac57826af2b053"
+  },
+  "bench/instrument_current/48000/1/offline": {
+   "latency": 0,
+   "sha256": "5d2cc52cddf8bd2bd19e9cfd11feb29ca08f7e3fa7bf4697fcac57826af2b053"
+  },
+  "bench/instrument_current/48000/37/live": {
+   "latency": 0,
+   "sha256": "5d2cc52cddf8bd2bd19e9cfd11feb29ca08f7e3fa7bf4697fcac57826af2b053"
+  },
+  "bench/instrument_current/48000/37/offline": {
+   "latency": 0,
+   "sha256": "5d2cc52cddf8bd2bd19e9cfd11feb29ca08f7e3fa7bf4697fcac57826af2b053"
+  },
+  "bench/instrument_current/48000/8192/live": {
+   "latency": 0,
+   "sha256": "5d2cc52cddf8bd2bd19e9cfd11feb29ca08f7e3fa7bf4697fcac57826af2b053"
+  },
+  "bench/instrument_current/48000/8192/offline": {
+   "latency": 0,
+   "sha256": "5d2cc52cddf8bd2bd19e9cfd11feb29ca08f7e3fa7bf4697fcac57826af2b053"
+  },
+  "bench/instrument_current/96000/1/live": {
+   "latency": 0,
+   "sha256": "d6c18ab183b06115a615aef37596f4839793c2b3a0a34361b2832dbb83487c69"
+  },
+  "bench/instrument_current/96000/1/offline": {
+   "latency": 0,
+   "sha256": "d6c18ab183b06115a615aef37596f4839793c2b3a0a34361b2832dbb83487c69"
+  },
+  "bench/instrument_current/96000/37/live": {
+   "latency": 0,
+   "sha256": "d6c18ab183b06115a615aef37596f4839793c2b3a0a34361b2832dbb83487c69"
+  },
+  "bench/instrument_current/96000/37/offline": {
+   "latency": 0,
+   "sha256": "d6c18ab183b06115a615aef37596f4839793c2b3a0a34361b2832dbb83487c69"
+  },
+  "bench/instrument_current/96000/8192/live": {
+   "latency": 0,
+   "sha256": "d6c18ab183b06115a615aef37596f4839793c2b3a0a34361b2832dbb83487c69"
+  },
+  "bench/instrument_current/96000/8192/offline": {
+   "latency": 0,
+   "sha256": "d6c18ab183b06115a615aef37596f4839793c2b3a0a34361b2832dbb83487c69"
+  },
+  "bench/moved/44100/1/live": {
+   "latency": 28,
+   "sha256": "657c8ef58cb5cc09ab5c86d9dfd6694c98480ee95d1250c22e85911f84fcb67a"
+  },
+  "bench/moved/44100/1/offline": {
+   "latency": 28,
+   "sha256": "888451983b1d5ec10c214dc281fc926a68d7323693110e9cc7f6ff4001a29440"
+  },
+  "bench/moved/44100/37/live": {
+   "latency": 28,
+   "sha256": "657c8ef58cb5cc09ab5c86d9dfd6694c98480ee95d1250c22e85911f84fcb67a"
+  },
+  "bench/moved/44100/37/offline": {
+   "latency": 28,
+   "sha256": "888451983b1d5ec10c214dc281fc926a68d7323693110e9cc7f6ff4001a29440"
+  },
+  "bench/moved/44100/8192/live": {
+   "latency": 28,
+   "sha256": "657c8ef58cb5cc09ab5c86d9dfd6694c98480ee95d1250c22e85911f84fcb67a"
+  },
+  "bench/moved/44100/8192/offline": {
+   "latency": 28,
+   "sha256": "888451983b1d5ec10c214dc281fc926a68d7323693110e9cc7f6ff4001a29440"
+  },
+  "bench/moved/48000/1/live": {
+   "latency": 28,
+   "sha256": "34ad141ab320669c00f53862ce2ebeebc5fbd095a75c8d7171ca1ad17ea44a37"
+  },
+  "bench/moved/48000/1/offline": {
+   "latency": 28,
+   "sha256": "e02820a41b8d463009592b6f8b048e913dd5f520e3219aa066f32e0a784ea1d0"
+  },
+  "bench/moved/48000/37/live": {
+   "latency": 28,
+   "sha256": "34ad141ab320669c00f53862ce2ebeebc5fbd095a75c8d7171ca1ad17ea44a37"
+  },
+  "bench/moved/48000/37/offline": {
+   "latency": 28,
+   "sha256": "e02820a41b8d463009592b6f8b048e913dd5f520e3219aa066f32e0a784ea1d0"
+  },
+  "bench/moved/48000/8192/live": {
+   "latency": 28,
+   "sha256": "34ad141ab320669c00f53862ce2ebeebc5fbd095a75c8d7171ca1ad17ea44a37"
+  },
+  "bench/moved/48000/8192/offline": {
+   "latency": 28,
+   "sha256": "e02820a41b8d463009592b6f8b048e913dd5f520e3219aa066f32e0a784ea1d0"
+  },
+  "bench/moved/96000/1/live": {
+   "latency": 28,
+   "sha256": "b68cad8d0ae640e413379e1a3235b7e81dac910995e578031df24dba8ae43c36"
+  },
+  "bench/moved/96000/1/offline": {
+   "latency": 28,
+   "sha256": "9f81dbb29092cea8c522333f33d4722718275d93667aebaf5ffe482dfc2f1a01"
+  },
+  "bench/moved/96000/37/live": {
+   "latency": 28,
+   "sha256": "b68cad8d0ae640e413379e1a3235b7e81dac910995e578031df24dba8ae43c36"
+  },
+  "bench/moved/96000/37/offline": {
+   "latency": 28,
+   "sha256": "9f81dbb29092cea8c522333f33d4722718275d93667aebaf5ffe482dfc2f1a01"
+  },
+  "bench/moved/96000/8192/live": {
+   "latency": 28,
+   "sha256": "b68cad8d0ae640e413379e1a3235b7e81dac910995e578031df24dba8ae43c36"
+  },
+  "bench/moved/96000/8192/offline": {
+   "latency": 28,
+   "sha256": "9f81dbb29092cea8c522333f33d4722718275d93667aebaf5ffe482dfc2f1a01"
+  },
+  "bench/nested/44100/1/live": {
+   "latency": 28,
+   "sha256": "bd1d7ec5c632590c6b5629e64e117d0d729839d522d8c3b68ee2393f25882f27"
+  },
+  "bench/nested/44100/1/offline": {
+   "latency": 28,
+   "sha256": "2a0c3d73aae99456713bba7f3a8b1cbea1f5c81f5a2df96c574c8af31075eac0"
+  },
+  "bench/nested/44100/37/live": {
+   "latency": 28,
+   "sha256": "bd1d7ec5c632590c6b5629e64e117d0d729839d522d8c3b68ee2393f25882f27"
+  },
+  "bench/nested/44100/37/offline": {
+   "latency": 28,
+   "sha256": "2a0c3d73aae99456713bba7f3a8b1cbea1f5c81f5a2df96c574c8af31075eac0"
+  },
+  "bench/nested/44100/8192/live": {
+   "latency": 28,
+   "sha256": "bd1d7ec5c632590c6b5629e64e117d0d729839d522d8c3b68ee2393f25882f27"
+  },
+  "bench/nested/44100/8192/offline": {
+   "latency": 28,
+   "sha256": "2a0c3d73aae99456713bba7f3a8b1cbea1f5c81f5a2df96c574c8af31075eac0"
+  },
+  "bench/nested/48000/1/live": {
+   "latency": 28,
+   "sha256": "0ca4b6a6d416436c821400b1249fcbeb9cd9d0a056003ad625f79ab579f40345"
+  },
+  "bench/nested/48000/1/offline": {
+   "latency": 28,
+   "sha256": "1c031c702f4dd6b4573cd2b69c036430eeab1eecf14c3d7b2d3ec7fb8a17814c"
+  },
+  "bench/nested/48000/37/live": {
+   "latency": 28,
+   "sha256": "0ca4b6a6d416436c821400b1249fcbeb9cd9d0a056003ad625f79ab579f40345"
+  },
+  "bench/nested/48000/37/offline": {
+   "latency": 28,
+   "sha256": "1c031c702f4dd6b4573cd2b69c036430eeab1eecf14c3d7b2d3ec7fb8a17814c"
+  },
+  "bench/nested/48000/8192/live": {
+   "latency": 28,
+   "sha256": "0ca4b6a6d416436c821400b1249fcbeb9cd9d0a056003ad625f79ab579f40345"
+  },
+  "bench/nested/48000/8192/offline": {
+   "latency": 28,
+   "sha256": "1c031c702f4dd6b4573cd2b69c036430eeab1eecf14c3d7b2d3ec7fb8a17814c"
+  },
+  "bench/nested/96000/1/live": {
+   "latency": 28,
+   "sha256": "59694cb6435ce6a9f4d9401e7c62eb3f8c08c1b22bee049a39eb3102e59c18c3"
+  },
+  "bench/nested/96000/1/offline": {
+   "latency": 28,
+   "sha256": "915306d361244783cfe40fd275de60545798f8faec5224afebc055384a445f11"
+  },
+  "bench/nested/96000/37/live": {
+   "latency": 28,
+   "sha256": "59694cb6435ce6a9f4d9401e7c62eb3f8c08c1b22bee049a39eb3102e59c18c3"
+  },
+  "bench/nested/96000/37/offline": {
+   "latency": 28,
+   "sha256": "915306d361244783cfe40fd275de60545798f8faec5224afebc055384a445f11"
+  },
+  "bench/nested/96000/8192/live": {
+   "latency": 28,
+   "sha256": "59694cb6435ce6a9f4d9401e7c62eb3f8c08c1b22bee049a39eb3102e59c18c3"
+  },
+  "bench/nested/96000/8192/offline": {
+   "latency": 28,
+   "sha256": "915306d361244783cfe40fd275de60545798f8faec5224afebc055384a445f11"
+  },
+  "bench/test_chain/44100/1/live": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "bench/test_chain/44100/1/offline": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "bench/test_chain/44100/37/live": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "bench/test_chain/44100/37/offline": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "bench/test_chain/44100/8192/live": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "bench/test_chain/44100/8192/offline": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "bench/test_chain/48000/1/live": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "bench/test_chain/48000/1/offline": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "bench/test_chain/48000/37/live": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "bench/test_chain/48000/37/offline": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "bench/test_chain/48000/8192/live": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "bench/test_chain/48000/8192/offline": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "bench/test_chain/96000/1/live": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "bench/test_chain/96000/1/offline": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "bench/test_chain/96000/37/live": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "bench/test_chain/96000/37/offline": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "bench/test_chain/96000/8192/live": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "bench/test_chain/96000/8192/offline": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "bench/test_current/44100/1/live": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "bench/test_current/44100/1/offline": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "bench/test_current/44100/37/live": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "bench/test_current/44100/37/offline": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "bench/test_current/44100/8192/live": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "bench/test_current/44100/8192/offline": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "bench/test_current/48000/1/live": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "bench/test_current/48000/1/offline": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "bench/test_current/48000/37/live": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "bench/test_current/48000/37/offline": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "bench/test_current/48000/8192/live": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "bench/test_current/48000/8192/offline": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "bench/test_current/96000/1/live": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "bench/test_current/96000/1/offline": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "bench/test_current/96000/37/live": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "bench/test_current/96000/37/offline": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "bench/test_current/96000/8192/live": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "bench/test_current/96000/8192/offline": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "bench/with_notes/44100/1/live": {
+   "latency": 28,
+   "sha256": "fb5974bc4202063d78f9458f843457b4e87a66a3a9ad76725b2d75aa1409f3bb"
+  },
+  "bench/with_notes/44100/1/offline": {
+   "latency": 28,
+   "sha256": "63201f3b76f2652996cf6d50c10ef6140dc5518d108da03aa40291468b7bc0f4"
+  },
+  "bench/with_notes/44100/37/live": {
+   "latency": 28,
+   "sha256": "fb5974bc4202063d78f9458f843457b4e87a66a3a9ad76725b2d75aa1409f3bb"
+  },
+  "bench/with_notes/44100/37/offline": {
+   "latency": 28,
+   "sha256": "63201f3b76f2652996cf6d50c10ef6140dc5518d108da03aa40291468b7bc0f4"
+  },
+  "bench/with_notes/44100/8192/live": {
+   "latency": 28,
+   "sha256": "fb5974bc4202063d78f9458f843457b4e87a66a3a9ad76725b2d75aa1409f3bb"
+  },
+  "bench/with_notes/44100/8192/offline": {
+   "latency": 28,
+   "sha256": "63201f3b76f2652996cf6d50c10ef6140dc5518d108da03aa40291468b7bc0f4"
+  },
+  "bench/with_notes/48000/1/live": {
+   "latency": 28,
+   "sha256": "2787519a151b6e2cb3ce518d1c8959c01283b7aae82605918e04562b15335e78"
+  },
+  "bench/with_notes/48000/1/offline": {
+   "latency": 28,
+   "sha256": "4678eaec8f7e6c5867b78e8dd7f4f695a530c666b622fd2e4c1c7db64e67047c"
+  },
+  "bench/with_notes/48000/37/live": {
+   "latency": 28,
+   "sha256": "2787519a151b6e2cb3ce518d1c8959c01283b7aae82605918e04562b15335e78"
+  },
+  "bench/with_notes/48000/37/offline": {
+   "latency": 28,
+   "sha256": "4678eaec8f7e6c5867b78e8dd7f4f695a530c666b622fd2e4c1c7db64e67047c"
+  },
+  "bench/with_notes/48000/8192/live": {
+   "latency": 28,
+   "sha256": "2787519a151b6e2cb3ce518d1c8959c01283b7aae82605918e04562b15335e78"
+  },
+  "bench/with_notes/48000/8192/offline": {
+   "latency": 28,
+   "sha256": "4678eaec8f7e6c5867b78e8dd7f4f695a530c666b622fd2e4c1c7db64e67047c"
+  },
+  "bench/with_notes/96000/1/live": {
+   "latency": 28,
+   "sha256": "d26a98e1a2d098d8ddba1ef33e0d9698edf8843f967d0e9130a469727c222a35"
+  },
+  "bench/with_notes/96000/1/offline": {
+   "latency": 28,
+   "sha256": "f57cb68b6b20db7182cdd598da2c7137b230108d712b0d8fa8e951cb6b15cebe"
+  },
+  "bench/with_notes/96000/37/live": {
+   "latency": 28,
+   "sha256": "d26a98e1a2d098d8ddba1ef33e0d9698edf8843f967d0e9130a469727c222a35"
+  },
+  "bench/with_notes/96000/37/offline": {
+   "latency": 28,
+   "sha256": "f57cb68b6b20db7182cdd598da2c7137b230108d712b0d8fa8e951cb6b15cebe"
+  },
+  "bench/with_notes/96000/8192/live": {
+   "latency": 28,
+   "sha256": "d26a98e1a2d098d8ddba1ef33e0d9698edf8843f967d0e9130a469727c222a35"
+  },
+  "bench/with_notes/96000/8192/offline": {
+   "latency": 28,
+   "sha256": "f57cb68b6b20db7182cdd598da2c7137b230108d712b0d8fa8e951cb6b15cebe"
+  }
+ },
+ "seconds": 1.0
+}

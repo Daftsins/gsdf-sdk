@@ -10,7 +10,10 @@
 //   reset()                [audio-thread] history cleared
 //   latencySamples()       what the block delays its signal by
 //
-// A plugin wires the structs directly; a runtime chain reaches them by id through blockList(), the four SDK types
+// A block has named input ports: "in", plus "key" for a keyed block, unless its type names its own (DryWet: "dry",
+// "wet"). The first input is the one process() runs on in place; BlockIo carries the key and a second input.
+//
+// A plugin wires the structs directly; a runtime graph reaches them by id through blockList(), the four SDK types
 // and then every type registered from outside the SDK (registerBlocks, from a static initialiser: the
 // self-registration pattern of <gsdf/license_slot.h>; nothing in the SDK names a registrant). Blocks are effects
 // only: nothing here carries MIDI. Header-only, no platform headers.
@@ -22,6 +25,7 @@
 #include <gsdf/plugin.h>
 #include <gsdf/shaping.h>
 #include <gsdf/tanh_saturator.h>
+#include <gsdf/version.h>
 
 #include <algorithm>
 #include <cstring>
@@ -33,10 +37,12 @@
 namespace gsdf {
 
 /** What a block's process() is told besides its audio: the key, already delayed to line up with the block's
- *  input (null: no key), and whether this is an offline render. */
+ *  input (null: no key), whether this is an offline render, and the second input of a two-input block (DryWet's wet),
+ *  lined up with the first and writable: the block may process it in place (null: none). */
 struct BlockIo {
   const AudioBlock<float>* key = nullptr;
   bool offline = false;
+  AudioBlock<float>* second = nullptr;
 };
 
 namespace blocks {
@@ -129,11 +135,13 @@ private:
   }
 };
 
-/** A parallel: the input split into a dry path and a wet chain, met again on equal-power dB faders with the dry
- *  path delayed by the wet chain's latency (gsdf::FaderDryWetMix). Row: GSDF Test's Mix row, 0..100 %, default 0.
- *  With a wet chain: set, beginWet, the wet chain on the block it returns, then process(io, wet). process(io,
- *  blockIo) is the same with an empty wet chain. */
-struct Parallel {
+/** RETIRED in 2.5.0, out of blockList(): wire a DryWet in a gsdf::BlockGraph instead (in -> wet blocks -> mix.wet,
+ *  in -> mix.dry), which the graph lines up itself; a format-1 .gsdf's parallel is read as exactly that. Kept so old
+ *  plugin code still builds, and still what it was: the input split into a dry path and a wet chain, met again on
+ *  equal-power dB faders with the dry path delayed by the wet chain's latency (gsdf::FaderDryWetMix). Row: GSDF
+ *  Test's Mix row, 0..100 %, default 0. With a wet chain: set, beginWet, the wet chain on the block it returns, then
+ *  process(io, wet). process(io, blockIo) is the same with an empty wet chain. */
+struct GSDF_DEPRECATED("2.5: wire a dry_wet block in a gsdf::BlockGraph") Parallel {
   static constexpr const char* kId = "parallel";
   static constexpr const char* kLabel = "Parallel";
   static constexpr ParamInfo kSettings[] = {{"mix", "Mix", "%", 0.0f, 100.0f, 0.0f}};
@@ -167,6 +175,61 @@ private:
   int maxBlock_ = 128;  // until prepare(): ProcessSpec's default block
 };
 
+/** Two inputs met on equal-power dB faders: Parallel's law (gsdf::FaderDryWetMix) with the wet path wired from
+ *  anywhere. Inputs "dry" and "wet"; the row is Parallel's, the same id, range and default, so a parallel becomes a
+ *  dry_wet with its setting unchanged. The dry fader runs BEFORE the dry path is delayed (FaderDryWetMix::process),
+ *  so the delay that lines the dry input up with the wet one is the block's own: prepare's `dryDelay`, which a graph
+ *  hands it (alignsMainInput). process(io, {.., second = &wet}) is FaderDryWetMix::process(io, wet) exactly, in
+ *  slices of at most maximumBlockSize; with no second input the wet path is silence. */
+struct DryWet {
+  static constexpr const char* kId = "dry_wet";
+  static constexpr const char* kLabel = "Dry/Wet";
+  static constexpr ParamInfo kSettings[] = {{"mix", "Mix", "%", 0.0f, 100.0f, 0.0f}};
+  static constexpr int kNumSettings = 1;
+  static constexpr bool kKeyed = false, kHoldsWetChain = false;
+  static constexpr const char* kInputs[] = {"dry", "wet"};
+  static constexpr int kNumInputs = 2;
+  static constexpr bool kAlignsMainInput = true;
+
+  FaderDryWetMix dsp;
+
+  /** `dryDelay`: samples the dry input arrives before the wet one, delayed after the dry fader. */
+  void prepare(const ProcessSpec& spec, const float* start, int dryDelay = 0) {
+    dsp.prepare(spec, detail::clampToRow(start[0], kSettings[0]), dryDelay);
+    maxBlock_ = std::max(1, (int) spec.maximumBlockSize);
+  }
+  void set(const float* v) { dsp.setMix(detail::clampToRow(v[0], kSettings[0])); }
+  void process(AudioBlock<float>& io, const BlockIo& b) {
+    const size_t total = io.getNumSamples();
+    if (b.second && total <= (size_t) maxBlock_) {
+      dsp.process(io, *b.second);
+      return;
+    }
+    for (size_t pos = 0; pos < total;) {
+      const size_t n = std::min(total - pos, (size_t) maxBlock_);
+      AudioBlock<float> piece = io.getSubBlock(pos, n);
+      AudioBlock<float>& wet = dsp.beginWet(piece);
+      if (b.second) {
+        const size_t ch = std::min(wet.getNumChannels(), b.second->getNumChannels());
+        for (size_t c = 0; c < wet.getNumChannels(); ++c) {
+          float* w = wet.getChannelPointer(c);
+          if (c < ch) std::copy(b.second->getChannelPointer(c) + pos, b.second->getChannelPointer(c) + pos + n, w);
+          else std::fill(w, w + n, 0.0f);
+        }
+      } else {
+        wet.clear();
+      }
+      dsp.process(piece, wet);
+      pos += n;
+    }
+  }
+  void reset() { dsp.reset(); }
+  int latencySamples() const { return dsp.latencySamples(); }
+
+private:
+  int maxBlock_ = 128;  // until prepare(): ProcessSpec's default block
+};
+
 }  // namespace blocks
 
 class BlockRuntime;
@@ -180,7 +243,22 @@ struct BlockType {
   bool keyed;                   ///< reads BlockIo's key
   bool holdsWetChain;           ///< a parallel: beginWet / process(io, wet)
   std::unique_ptr<BlockRuntime> (*create)();  ///< a new instance (main thread: allocates)
+  /** The input ports' names, in order (the first is the one process() runs on). Null / 0: {"in"}, plus "key" when
+   *  `keyed`. A block reads at most its first input, a second (BlockIo::second) and, keyed, "key". */
+  const char* const* inputs = nullptr;
+  int numInputs = 0;
+  /** The block delays its first input itself, to line it up with the others: a graph prepares it with that delay
+   *  (BlockRuntime::prepareAligned) instead of delaying the wire. */
+  bool alignsMainInput = false;
 };
+
+/** The effective input port names of `t`: its own, or {"in"} plus "key" when keyed. */
+inline std::vector<const char*> inputsOf(const BlockType& t) {
+  if (t.inputs && t.numInputs > 0) return std::vector<const char*>(t.inputs, t.inputs + t.numInputs);
+  std::vector<const char*> v = {"in"};
+  if (t.keyed) v.push_back("key");
+  return v;
+}
 
 /** One block behind a virtual interface, for a chain built at run time. The same calls as the structs. */
 class BlockRuntime {
@@ -197,6 +275,12 @@ public:
   virtual void process(AudioBlock<float>& io, AudioBlock<float>& wet) { (void) io; (void) wet; }
   virtual void reset() = 0;
   virtual int latencySamples() const = 0;
+  /** A type that alignsMainInput: prepared with `mainDelay`, the samples its first input arrives before the latest
+   *  of its others, which the block delays itself. Any other type: prepare(spec, start, 0). */
+  virtual void prepareAligned(const ProcessSpec& spec, const float* start, int mainDelay) {
+    (void) mainDelay;
+    prepare(spec, start, 0);
+  }
 };
 
 namespace detail {
@@ -222,17 +306,41 @@ public:
   }
   void reset() override { b_.reset(); }
   int latencySamples() const override { return b_.latencySamples(); }
+  void prepareAligned(const ProcessSpec& spec, const float* start, int mainDelay) override {
+    if constexpr (alignsOf<B>()) b_.prepare(spec, start, mainDelay);
+    else prepare(spec, start, mainDelay);
+  }
+
+  // B::kAlignsMainInput, false for a struct without it.
+  template <class T>
+  static constexpr auto alignsOf(int) -> decltype(T::kAlignsMainInput, bool()) { return T::kAlignsMainInput; }
+  template <class T>
+  static constexpr bool alignsOf(long) { return false; }
+  template <class T = B>
+  static constexpr bool alignsOf() { return alignsOf<T>(0); }
 
 private:
   const BlockType& type_;
   B b_;
 };
 
-/** The BlockType of a gsdf::blocks struct (or any struct with the same members). */
+// B::kInputs and B::kNumInputs, or null / 0 (the default ports) for a struct without them.
+template <class B>
+constexpr auto inputsOfStruct(int) -> decltype(B::kInputs, (const char* const*) nullptr) { return B::kInputs; }
+template <class B>
+constexpr const char* const* inputsOfStruct(long) { return nullptr; }
+template <class B>
+constexpr auto numInputsOfStruct(int) -> decltype(B::kNumInputs, 0) { return B::kNumInputs; }
+template <class B>
+constexpr int numInputsOfStruct(long) { return 0; }
+
+/** The BlockType of a gsdf::blocks struct (or any struct with the same members; kInputs, kNumInputs and
+ *  kAlignsMainInput are optional). */
 template <class B>
 const BlockType& blockTypeOf() {
   static const BlockType t = {B::kId, B::kLabel, B::kSettings, B::kNumSettings, B::kKeyed, B::kHoldsWetChain,
-                              [] { return std::unique_ptr<BlockRuntime>(new BlockRuntimeOf<B>(blockTypeOf<B>())); }};
+                              [] { return std::unique_ptr<BlockRuntime>(new BlockRuntimeOf<B>(blockTypeOf<B>())); },
+                              inputsOfStruct<B>(0), numInputsOfStruct<B>(0), BlockRuntimeOf<B>::alignsOf()};
   return t;
 }
 
@@ -258,11 +366,11 @@ inline bool registerBlocks(const BlockType* types, int n) {
   return true;
 }
 
-/** Every block type: gain, tanh_saturator, ducker, parallel, then every registered one in registration order.
- *  Main thread. */
+/** Every block type: gain, tanh_saturator, ducker, dry_wet, then every registered one in registration order (the
+ *  retired parallel is not one: a graph wires a dry_wet). Main thread. */
 inline std::vector<const BlockType*> blockList() {
   std::vector<const BlockType*> list = {&detail::blockTypeOf<blocks::Gain>(), &detail::blockTypeOf<blocks::TanhSaturator>(),
-                                        &detail::blockTypeOf<blocks::Ducker>(), &detail::blockTypeOf<blocks::Parallel>()};
+                                        &detail::blockTypeOf<blocks::Ducker>(), &detail::blockTypeOf<blocks::DryWet>()};
   detail::BlockRegistry& r = detail::blockRegistry();
   std::lock_guard<std::mutex> g(r.lock);
   list.insert(list.end(), r.types.begin(), r.types.end());
@@ -270,7 +378,8 @@ inline std::vector<const BlockType*> blockList() {
 }
 
 /** Empty when every type of `list` is good; else the first problem, naming the block (and the setting): a null
- *  or nameless type, a block id twice, a setting id twice in one block, or a row paramInfoProblem rejects. */
+ *  or nameless type, a block id twice, a setting id twice in one block, a row paramInfoProblem rejects, or an input
+ *  port unnamed, with a dot, or twice. */
 inline std::string blockListProblem(const std::vector<const BlockType*>& list) {
   for (size_t i = 0; i < list.size(); ++i) {
     const BlockType* t = list[i];
@@ -281,6 +390,15 @@ inline std::string blockListProblem(const std::vector<const BlockType*>& list) {
     if (!t->label || !t->label[0]) return name + ": an empty label";
     if (!t->create) return name + ": nothing to create it";
     if (t->numSettings < 0 || (t->numSettings > 0 && !t->settings)) return name + ": settings missing for its count";
+    if (t->numInputs < 0 || (t->numInputs > 0 && !t->inputs)) return name + ": inputs missing for their count";
+    const std::vector<const char*> ports = inputsOf(*t);
+    for (size_t p = 0; p < ports.size(); ++p) {
+      // A port is named in a file as <block>.<port>: never empty, never with a dot of its own.
+      if (!ports[p] || !ports[p][0] || std::strchr(ports[p], '.'))
+        return name + ": input " + std::to_string(p) + " needs a name without a dot";
+      for (size_t q = 0; q < p; ++q)
+        if (std::strcmp(ports[q], ports[p]) == 0) return name + ": input \"" + ports[p] + "\" twice";
+    }
     for (size_t j = 0; j < i; ++j)
       if (list[j] && list[j]->id && std::strcmp(list[j]->id, t->id) == 0)
         return name + ": its id is used twice (blocks " + std::to_string(j) + " and " + std::to_string(i) + ")";

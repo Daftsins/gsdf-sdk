@@ -140,11 +140,13 @@ struct Placement {
 
 inline Placement placementOf(Component& c, float scale) {
   Placement p;
-  const Point origin = c.localToRoot(Point(0.0f, 0.0f));
-  p.x = (int) std::lround(origin.x * scale);
-  p.y = (int) std::lround(origin.y * scale);
-  p.w = (std::max)(0, (int) std::lround(c.bounds().w * scale));
-  p.h = (std::max)(0, (int) std::lround(c.bounds().h * scale));
+  // Where it is drawn: its bounds through every zoom above it.
+  const Rect drawn = c.parent() ? c.parent()->localAreaToRoot(c.bounds())
+                                : Rect(0.0f, 0.0f, c.bounds().w, c.bounds().h);
+  p.x = (int) std::lround(drawn.x * scale);
+  p.y = (int) std::lround(drawn.y * scale);
+  p.w = (std::max)(0, (int) std::lround(drawn.w * scale));
+  p.h = (std::max)(0, (int) std::lround(drawn.h * scale));
   p.visible = c.isShowing() && p.w > 0 && p.h > 0;
   return p;
 }

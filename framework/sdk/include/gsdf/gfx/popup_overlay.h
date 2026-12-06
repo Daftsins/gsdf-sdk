@@ -133,8 +133,7 @@ public:
     else toFront();
     coverParent();
 
-    const Point topLeft = owner.localToRoot({anchor.x, anchor.y});
-    anchor_ = Rect(topLeft.x, topLeft.y, anchor.w, anchor.h);
+    anchor_ = owner.localAreaToRoot(anchor);
     placeMenu(placement);
     if (highlightFirst) moveHighlight(+1, -1);
     setVisible(true);

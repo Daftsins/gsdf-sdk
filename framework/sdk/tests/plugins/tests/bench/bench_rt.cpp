@@ -1,6 +1,6 @@
 // GSDF Bench under the audio-thread guard (plan 02-03). An audio thread plays moved.gsdf through the real CLAP
 // wrapper continuously, the guard armed only around the [audio-thread] call, while the main thread makes 50 edits
-// (open, move, add, remove, set) and collects what the audio thread let go. Every rate x block of the grid. The guard
+// (open, insert after, connect, disconnect, bypass, add, set, remove) and collects what the audio thread let go. Every rate x block of the grid. The guard
 // counts every allocation, free, lock and file call on the audio thread: all must be 0.
 //
 //   bench_rt <thresholds.json> <fixtures dir>           expect RTGUARD PASSED
@@ -33,17 +33,22 @@ gsdf_rt_counts snapshot() {
 
 GsdfDsp& dspOf(ClapTestHost& h) { return gsdf::clapwrap::self(h.plugin())->dsp; }
 
-// Edit `i` of the 50: an open, a move, an add, a remove and a setting, in turn. Every one changes the chain (or
-// the file), so each crosses over or reaches the playing chain's slots.
+// Edit `i` of the 50, in turns of ten on moved.gsdf's or test_chain.gsdf's graph (the same ids: tanh_saturator,
+// parallel, gain, ducker): an open, an insert after, a disconnect, a connect, a bypass, an add, a wire from it, a
+// setting, a remove, the bypass taken off. Every one changes the graph (or the file), so each crosses over or reaches
+// the playing graph's slots.
 bool editNumber(GsdfDsp& d, int i, const std::string& moved, const std::string& testChain) {
-  const std::vector<gsdf::ChainBlock>& chain = d.model().chain;
-  switch (i % 5) {
-    case 0: return d.openFile((i / 5) % 2 ? testChain : moved).empty();
-    case 1: return chain.size() > 1 && d.moveBlock(chain.front().id, chain.size() - 1);
-    case 2: return !d.addBlock("gain", "", chain.size()).empty();
-    case 3: return !chain.empty() && d.removeBlock(chain.back().id);
-    default: return !chain.empty() && d.model().chain.front().settings.size() > 0 &&
-                    d.setSetting(chain.front().id, 0, chain.front().settings[0] * 0.5f);
+  switch (i % 10) {
+    case 0: return d.openFile((i / 10) % 2 ? testChain : moved).empty();
+    case 1: return d.insertAfter("gain", "tanh_saturator") == "gain_2";
+    case 2: return d.disconnect("parallel", "gain");
+    case 3: return d.connect("parallel", "ducker").empty();
+    case 4: return d.setBypass("tanh_saturator", true);
+    case 5: return d.addBlock("gain") == "gain_3";
+    case 6: return d.connect("gain_3", "out").empty();
+    case 7: return d.setSetting("gain", 0, bench::findBlock(d.model(), "gain")->settings[0] * 0.5f);
+    case 8: return d.removeBlock("gain_2");
+    default: return d.setBypass("tanh_saturator", false);
   }
 }
 }  // namespace

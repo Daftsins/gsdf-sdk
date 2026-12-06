@@ -1,28 +1,27 @@
 {
-  "format": 1,
-  "chain": [
+  "format": 2,
+  "blocks": [
     {
-      "id": "out",
+      "id": "pre",
       "block": "gain",
       "settings": {
-        "gain": -3
+        "gain": -2
+      },
+      "bypass": true
+    },
+    {
+      "id": "drive",
+      "block": "tanh_saturator",
+      "settings": {
+        "drive": 6
       }
     },
     {
       "id": "mix",
-      "block": "parallel",
+      "block": "dry_wet",
       "settings": {
         "mix": 30
-      },
-      "wet": [
-        {
-          "id": "drive",
-          "block": "tanh_saturator",
-          "settings": {
-            "drive": 6
-          }
-        }
-      ]
+      }
     },
     {
       "id": "duck",
@@ -32,6 +31,24 @@
         "attack": 2,
         "release": 200
       }
+    },
+    {
+      "id": "tone",
+      "block": "gain",
+      "settings": {
+        "gain": -12
+      }
     }
+  ],
+  "wires": [
+    {"from": "in", "to": "pre"},
+    {"from": "pre", "to": "drive"},
+    {"from": "drive", "to": "mix.wet"},
+    {"from": "pre", "to": "mix.dry"},
+    {"from": "mix", "to": "duck"},
+    {"from": "in.sidechain", "to": "duck.key"},
+    {"from": "pre", "to": "tone"},
+    {"from": "duck", "to": "out"},
+    {"from": "tone", "to": "out"}
   ]
 }
