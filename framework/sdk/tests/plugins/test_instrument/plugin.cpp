@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // GSDF Test Instrument: a saw synth and a sampler layered, written as one plugin.cpp that calls the SDK's DSP
-// directly (gsdf::SawLadderSynth, gsdf::PolySampler, gsdf::Gain).
+// directly (gsdf::SawLadderSynth, gsdf::PolySampler, gsdf::Gain) and its output gain block (gsdf::blocks::Gain).
 //
 // Two players share the keyboard: a saw synth through a ladder filter, and a sampler that plays a built-in tone (or a
 // sample file handed to it) across the keys. Each goes through its own level, and both meet in the output gain. The
-// Blend knob moves between them: 0 % is all synth, 100 % all sampler. Each sounds 8 notes at once.
+// Blend knob moves between them: 0 % is all synth, 100 % all sampler. Each sounds 8 notes at once. The voices are
+// not blocks (blocks are effects only); what follows them is.
 //
 // This plugin never includes <gsdf/license_slot.h>: it shows that a plugin which never names the licensing slot is
 // untouched by it.
@@ -19,7 +20,9 @@
 #include <cmath>
 #include <string>
 
+#include <gsdf/blocks.h>
 #include <gsdf/dsp.h>
+#include <gsdf/fader_mix.h>
 #include <gsdf/instruments.h>
 #include <gsdf/shaping.h>
 #include <gsdf/state_bag.h>
@@ -32,9 +35,10 @@ namespace {
 constexpr int kGain = 0, kBlend = 1, kAttack = 2, kRelease = 3, kCutoff = 4, kBendRange = 5;
 
 // The ranges of the targets the controls drive: a driven value is clamped to its target's own row, as the patch
-// engine did. Gain stages (gain/v1, gain/v2 rows): -60..12 dB. Synth and sampler (the Settings docs of
-// <gsdf/instruments.h>): attack 0.001..2 s, release 0.01..4 s, bend range 1..24 st; the synth's cutoff 80..16000 Hz.
-constexpr float kGainMinDb = -60.0f, kGainMaxDb = 12.0f;
+// engine did. The levels' silent end: -60 dB, the bottom of the gain stages' rows (gain/v1, gain/v2: -60..12 dB).
+// Synth and sampler (the Settings docs of <gsdf/instruments.h>): attack 0.001..2 s, release 0.01..4 s, bend range
+// 1..24 st; the synth's cutoff 80..16000 Hz.
+constexpr float kGainMinDb = -60.0f;
 constexpr float kAttackMin = 0.001f, kAttackMax = 2.0f;
 constexpr float kReleaseMin = 0.01f, kReleaseMax = 4.0f;
 constexpr float kCutoffMin = 80.0f, kCutoffMax = 16000.0f;
@@ -42,42 +46,20 @@ constexpr float kBendMin = 1.0f, kBendMax = 24.0f;
 // Notes at once per player, fixed by the first release's patch (test_instrument.gsdf `tuned`): 8.
 constexpr float kVoices = 8.0f;
 
-// Blend 0..100 % runs the synth and sampler levels in dB along an equal-power law: 20*log10 of cos and sin
-// (pi/2 * position), rounded to 0.01 dB (the same law as GSDF Test's Mix). -60 is the silent end of the faders.
-// The synth takes the first curve, the sampler the second.
-struct CurvePoint { double x, y; };
-constexpr CurvePoint kSynthCurve[] = {{0, 0}, {25, -0.69}, {50, -3.01}, {75, -8.34}, {100, -60}};
-constexpr CurvePoint kSamplerCurve[] = {{0, -60}, {25, -8.34}, {50, -3.01}, {75, -0.69}, {100, 0}};
-
-// A control through a curve between its points, interpolated in double, cast to float and clamped to the target's
-// range. Beyond the first or last point the curve holds its end value.
-template <size_t N>
-float throughCurve(float control, const CurvePoint (&pts)[N], float lo, float hi) {
-  const double x = control;
-  double v;
-  if (x <= pts[0].x) v = pts[0].y;
-  else if (x >= pts[N - 1].x) v = pts[N - 1].y;
-  else {
-    size_t k = 1;
-    while (pts[k].x < x) ++k;
-    const double t = (x - pts[k - 1].x) / (pts[k].x - pts[k - 1].x);
-    v = pts[k - 1].y + t * (pts[k].y - pts[k - 1].y);
-  }
-  return std::min(std::max((float) v, lo), hi);
-}
-
 float clampTo(float v, float lo, float hi) { return std::min(std::max(v, lo), hi); }
 
-// What the six controls set on the players and levels.
+// What the six controls set on the players and levels. Blend 0..100 % runs the synth and sampler levels in dB along
+// the equal-power law of GSDF Test's Mix (gsdf::equalPowerFaderDb): the synth takes the dry curve, the sampler the
+// wet one. The output gain is its block's settings (gsdf::blocks::Gain, which clamps them to its row).
 struct Targets {
-  float synthDb, samplerDb, outDb, attack, release, cutoff, bend;
+  float synthDb, samplerDb, outDb[1], attack, release, cutoff, bend;
 };
 
 Targets targetsFrom(const float* p) {
   Targets t;
-  t.outDb = clampTo(p[kGain], kGainMinDb, kGainMaxDb);
-  t.synthDb = throughCurve(p[kBlend], kSynthCurve, kGainMinDb, kGainMaxDb);
-  t.samplerDb = throughCurve(p[kBlend], kSamplerCurve, kGainMinDb, kGainMaxDb);
+  t.outDb[0] = p[kGain];
+  t.synthDb = gsdf::equalPowerFaderDb(p[kBlend], false);
+  t.samplerDb = gsdf::equalPowerFaderDb(p[kBlend], true);
   t.attack = clampTo(p[kAttack], kAttackMin, kAttackMax);
   t.release = clampTo(p[kRelease], kReleaseMin, kReleaseMax);
   t.cutoff = clampTo(p[kCutoff], kCutoffMin, kCutoffMax);
@@ -112,7 +94,7 @@ struct GsdfDsp {
     keysLevel_.prepare(spec);
     keysLevel_.setFaderDecibels(t.samplerDb, kGainMinDb);
     keysLevel_.reset();
-    out_.prepare(spec);
+    out_.prepare(spec, t.outDb);
     keysBuf_.assign((size_t) nch_ * (size_t) maxBlock_, 0.0f);
     keysPtr_.assign((size_t) nch_, nullptr);
     for (int c = 0; c < nch_; ++c) keysPtr_[(size_t) c] = keysBuf_.data() + (size_t) c * (size_t) maxBlock_;
@@ -156,6 +138,31 @@ struct GsdfDsp {
   }
 
   void process(gsdf::ProcessContext& ctx, const float* p) {
+    processVoices(ctx, p);
+    processEffects(ctx.main, p);
+
+    // Anything NaN, Inf or beyond outputLimit() resets every stage: everything is downstream of the players, so
+    // nothing stale can circulate. The SDK's guard then silences the block itself.
+    gsdf::AudioBlock<float>& io = ctx.main;
+    const size_t n = io.getNumSamples();
+    const size_t ch = std::min(io.getNumChannels(), (size_t) nch_);
+    bool bad = false;
+    for (size_t c = 0; c < ch && !bad; ++c) {
+      const float* d = io.getChannelPointer(c);
+      for (size_t i = 0; i < n; ++i)
+        if (!(std::fabs(d[i]) <= outputLimit())) { bad = true; break; }
+    }
+    if (bad) reset();
+  }
+
+  // +60 dBFS: 48 dB above the hottest legitimate output (0 dBFS through the +12 dB gain), the engine's limit
+  // (engine.h kBlowUpLinear). The SDK's guard silences a finite blow-up beyond this in every format.
+  float outputLimit() const { return 1000.0f; }
+
+  // The players, each through its level, meeting in the output block: 0 + synth + keys. Public so the null check
+  // (tests/render/render_plugin.cpp, GSDF_RENDER_VOICES) can render the voices alone and feed their sum to GSDF Bench
+  // running tuning/current.gsdf, the effects that follow them.
+  void processVoices(gsdf::ProcessContext& ctx, const float* p) {
     gsdf::AudioBlock<float>& io = ctx.main;
     const size_t n = io.getNumSamples();
     const size_t ch = std::min(io.getNumChannels(), (size_t) nch_);
@@ -180,25 +187,16 @@ struct GsdfDsp {
       const float* k = keysBlock.getChannelPointer(c);
       for (size_t i = 0; i < n; ++i) d[i] = 0.0f + d[i] + k[i];
     }
-    out_.setGainDecibels(t.outDb);
-    out_.process(io);
-
-    // Anything NaN, Inf or beyond outputLimit() resets every stage: everything is downstream of the players, so
-    // nothing stale can circulate. The SDK's guard then silences the block itself.
-    bool bad = false;
-    for (size_t c = 0; c < ch && !bad; ++c) {
-      const float* d = io.getChannelPointer(c);
-      for (size_t i = 0; i < n; ++i)
-        if (!(std::fabs(d[i]) <= outputLimit())) { bad = true; break; }
-    }
-    if (bad) reset();
   }
 
-  // +60 dBFS: 48 dB above the hottest legitimate output (0 dBFS through the +12 dB gain), the engine's limit
-  // (engine.h kBlowUpLinear). The SDK's guard silences a finite blow-up beyond this in every format.
-  float outputLimit() const { return 1000.0f; }
-
 private:
+  // What follows the voices: the output gain block.
+  void processEffects(gsdf::AudioBlock<float>& io, const float* p) {
+    const Targets t = targetsFrom(p);
+    out_.set(t.outDb);
+    out_.process(io, gsdf::BlockIo{});
+  }
+
   static gsdf::SawLadderSynth::Settings synthSettings(const Targets& t) {
     gsdf::SawLadderSynth::Settings s;  // decay, sustain, resonance and level stay at the player's own defaults
     s.voices = kVoices;
@@ -219,7 +217,8 @@ private:
 
   gsdf::SawLadderSynth synth_;
   gsdf::PolySampler keys_;
-  gsdf::Gain synthLevel_, keysLevel_, out_;
+  gsdf::Gain synthLevel_, keysLevel_;
+  gsdf::blocks::Gain out_;
   std::vector<float> keysBuf_;
   std::vector<float*> keysPtr_;
   std::atomic<bool> stateDirty_{false};

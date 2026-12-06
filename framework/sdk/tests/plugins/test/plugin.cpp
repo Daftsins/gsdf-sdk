@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// GSDF Test: a dry/wet saturator with a sidechain ducker, written as one plugin.cpp that calls the SDK's DSP
-// directly (gsdf::Gain, OversampledTanhSaturator, SidechainDucker, IntegerDelayLine).
+// GSDF Test: a dry/wet saturator with a sidechain ducker, written as one plugin.cpp wired from the SDK's blocks
+// (<gsdf/blocks.h>: Parallel, TanhSaturator, Gain, Ducker) and its key delay (gsdf::SidechainKeyDelay).
 //
-// Signal flow: the input goes to a dry gain and, as a copy, through the oversampled saturator to a wet gain;
-// the two meet in the output gain, and a ducker listens to the sidechain and pushes the finished sound down.
-// Mix runs the dry and wet gains along an equal-power law. The saturator adds 28 samples of latency, so the dry
-// path and the sidechain key are delayed by the same 28 samples to line up with it.
+// Signal flow: a parallel splits the input into a dry path and a wet chain, the oversampled saturator; the two meet
+// on the parallel's equal-power faders (Mix), then the output gain, and a ducker listens to the sidechain and pushes
+// the finished sound down. The saturator adds 28 samples of latency: the parallel delays its dry path by its wet
+// chain's latency, and the key is delayed by the latency upstream of the ducker, so everything lines up.
 //
 // How it is built: tests/plugins/test/CMakeLists.txt makes the CLAP, VST3, AU and the standalone app from this one
 // file (gsdf_add_plugin, gsdf_add_standalone), and a real-time audit target (gsdf_add_rt_test).
@@ -15,12 +15,11 @@
 #include <cmath>
 #include <vector>
 
+#include <gsdf/blocks.h>
 #include <gsdf/dsp.h>
-#include <gsdf/ducker.h>
 #include <gsdf/license_slot.h>
-#include <gsdf/shaping.h>
+#include <gsdf/sidechain_key.h>
 #include <gsdf/state_bag.h>
-#include <gsdf/tanh_saturator.h>
 #include <gsdf/user_presets.h>
 
 namespace {
@@ -29,53 +28,24 @@ namespace {
 // saved session and preset, so rows are only ever appended (frozen saved identity).
 constexpr int kGain = 0, kMix = 1, kDrive = 2, kDuck = 3;
 
-// The range of the gain stages' own parameter (gain/v1 and gain/v2 rows, "Gain", -60..12 dB): a driven target is
-// clamped to the target's row, as the patch engine did.
-constexpr float kGainMinDb = -60.0f, kGainMaxDb = 12.0f;
-// The saturator's drive row (shape/v1, "Drive", 1..20 x) and the ducker's amount row (duck/v1, "Amount", 0..100 %).
-constexpr float kDriveMin = 1.0f, kDriveMax = 20.0f;
-constexpr float kAmountMin = 0.0f, kAmountMax = 100.0f;
 // The ducker's attack and release, fixed by the first release's patch (test.gsdf `tuned`): a quick 5 ms dip and a
 // 120 ms return.
 constexpr float kDuckAttackMs = 5.0f, kDuckReleaseMs = 120.0f;
 
-// Mix 0..100 % runs the dry and wet gains in dB along an equal-power law: 20*log10 of cos and sin (pi/2 * mix),
-// rounded to 0.01 dB (test.gsdf). -60 is the silent end of the faders.
-struct CurvePoint { double x, y; };
-constexpr CurvePoint kDryCurve[] = {{0, 0}, {25, -0.69}, {50, -3.01}, {75, -8.34}, {100, -60}};
-constexpr CurvePoint kWetCurve[] = {{0, -60}, {25, -8.34}, {50, -3.01}, {75, -0.69}, {100, 0}};
-
-// A control through a curve between its points, interpolated in double, cast to float and clamped to the target's
-// range. Beyond the first or last point the curve holds its end value.
-template <size_t N>
-float throughCurve(float control, const CurvePoint (&pts)[N], float lo, float hi) {
-  const double x = control;
-  double v;
-  if (x <= pts[0].x) v = pts[0].y;
-  else if (x >= pts[N - 1].x) v = pts[N - 1].y;
-  else {
-    size_t k = 1;
-    while (pts[k].x < x) ++k;
-    const double t = (x - pts[k - 1].x) / (pts[k].x - pts[k - 1].x);
-    v = pts[k - 1].y + t * (pts[k].y - pts[k - 1].y);
-  }
-  return std::min(std::max((float) v, lo), hi);
-}
-
-float clampTo(float v, float lo, float hi) { return std::min(std::max(v, lo), hi); }
-
-// What the four controls set on the stages.
+// What the four controls set on the blocks, each as the block's settings in its row order (gsdf::blocks::*
+// kSettings); every block clamps them to its own rows. Mix runs the parallel's faders along equalPowerFaderDb.
 struct Targets {
-  float dryDb, wetDb, outDb, drive, duckPercent;
+  float mix[1], outDb[1], drive[1], duck[3];
 };
 
 Targets targetsFrom(const float* p) {
   Targets t;
-  t.outDb = clampTo(p[kGain], kGainMinDb, kGainMaxDb);
-  t.dryDb = throughCurve(p[kMix], kDryCurve, kGainMinDb, kGainMaxDb);
-  t.wetDb = throughCurve(p[kMix], kWetCurve, kGainMinDb, kGainMaxDb);
-  t.drive = clampTo(p[kDrive], kDriveMin, kDriveMax);
-  t.duckPercent = clampTo(p[kDuck], kAmountMin, kAmountMax);
+  t.mix[0] = p[kMix];
+  t.outDb[0] = p[kGain];
+  t.drive[0] = p[kDrive];
+  t.duck[0] = p[kDuck];
+  t.duck[1] = kDuckAttackMs;
+  t.duck[2] = kDuckReleaseMs;
   return t;
 }
 
@@ -95,47 +65,27 @@ struct GsdfDsp {
 
   void prepare(const gsdf::ProcessSpec& spec) {
     nch_ = (int) spec.numChannels;
-    keyW_ = std::max(nch_, kKeyChannels);
     maxBlock_ = std::max(1, (int) spec.maximumBlockSize);
-    offline_ = spec.offline;
-    // The stages start where the control DEFAULTS put them, not where the current values are.
-    float defaults[GSDF_NUM_PARAMS] = {};
-    for (int i = 0; i < GSDF_NUM_PARAMS; ++i) defaults[i] = kDefaults[i];
-    const Targets t = targetsFrom(defaults);
-    // A fader that starts at its target jumps there, with no 10 ms ramp from unity (a wet gain starting at silence
-    // would otherwise be heard for those 10 ms).
-    dry_.prepare(spec);
-    dry_.setFaderDecibels(t.dryDb, kGainMinDb);
-    dry_.reset();
-    wet_.prepare(spec);
-    wet_.setFaderDecibels(t.wetDb, kGainMinDb);
-    wet_.reset();
-    out_.prepare(spec);
-    sat_.prepare(spec);
-    sat_.setOffline(offline_);
-    duck_.prepare(spec, {t.duckPercent, kDuckAttackMs, kDuckReleaseMs});
-    dryDelay_.prepare(nch_, gsdf::OversampledTanhSaturator::latencySamples());
-    keyDelay_.prepare(keyW_, gsdf::OversampledTanhSaturator::latencySamples());
-    wetBuf_.assign((size_t) nch_ * (size_t) maxBlock_, 0.0f);
-    keyBuf_.assign((size_t) keyW_ * (size_t) maxBlock_, 0.0f);
+    // The blocks start where the control DEFAULTS put them, not where the current values are.
+    const Targets t = targetsFrom(kDefaults);
+    drive_.prepare(spec, t.drive);
+    mix_.prepare(spec, t.mix, drive_.latencySamples());
+    out_.prepare(spec, t.outDb);
+    duck_.prepare(spec, t.duck);
+    // The ducker's key, delayed by the latency upstream of the ducker: the parallel's, which is its wet chain's.
+    key_.prepare(nch_, maxBlock_, drive_.latencySamples());
     ioPtr_.assign((size_t) nch_, nullptr);
-    wetPtr_.assign((size_t) nch_, nullptr);
-    keyPtr_.assign((size_t) keyW_, nullptr);
-    for (int c = 0; c < nch_; ++c) wetPtr_[(size_t) c] = wetBuf_.data() + (size_t) c * (size_t) maxBlock_;
-    for (int c = 0; c < keyW_; ++c) keyPtr_[(size_t) c] = keyBuf_.data() + (size_t) c * (size_t) maxBlock_;
   }
 
   void reset() {
-    dry_.reset();
-    wet_.reset();
+    mix_.reset();
+    drive_.reset();
     out_.reset();
-    sat_.reset();
     duck_.reset();
-    dryDelay_.reset();
-    keyDelay_.reset();
+    key_.reset();
   }
 
-  int latencySamples() const { return gsdf::OversampledTanhSaturator::latencySamples(); }
+  int latencySamples() const { return drive_.latencySamples(); }
 
   // The plugin's own state beyond its parameters: the format and what built each stage, as the first release saved
   // them (frozen saved identity: what an old loader reads). Nothing is read back; the values live in the SDK blob.
@@ -170,66 +120,38 @@ struct GsdfDsp {
   static constexpr float kDefaults[GSDF_NUM_PARAMS] = {0.0f, 0.0f, 2.0f, 0.0f};
 
 private:
-  // The key is at most this wide (the engine's kKeyChannels: a stereo key; a wider main bus widens it).
-  static constexpr int kKeyChannels = 2;
-
   void run(gsdf::AudioBlock<float>& io, const gsdf::AudioBlock<float>* key, const float* p, bool offline) {
     const size_t total = io.getNumSamples();
     const int ioCh = std::min((int) io.getNumChannels(), nch_);
-    if (offline != offline_) {
-      offline_ = offline;
-      sat_.setOffline(offline);
-    }
     for (size_t pos = 0; pos < total;) {
       const size_t n = std::min(total - pos, (size_t) maxBlock_);
       for (int c = 0; c < ioCh; ++c) ioPtr_[(size_t) c] = io.getChannelPointer((size_t) c) + pos;
       gsdf::AudioBlock<float> s(ioPtr_.data(), (size_t) ioCh, n);
-      runSlice(s, key, pos, p);
+      runSlice(s, key, pos, p, offline);
       pos += n;
     }
   }
 
-  void runSlice(gsdf::AudioBlock<float>& s, const gsdf::AudioBlock<float>* key, size_t keyOff, const float* p) {
+  void runSlice(gsdf::AudioBlock<float>& s, const gsdf::AudioBlock<float>* key, size_t keyOff, const float* p,
+                bool offline) {
     const size_t n = s.getNumSamples();
     const size_t ch = s.getNumChannels();
     const Targets t = targetsFrom(p);
 
-    // The wet path: a copy of the input, saturated, then its gain.
-    for (size_t c = 0; c < ch; ++c) std::copy(s.getChannelPointer(c), s.getChannelPointer(c) + n, wetPtr_[c]);
-    gsdf::AudioBlock<float> wet(wetPtr_.data(), ch, n);
-    sat_.setDrive(t.drive);
-    sat_.process(wet);
-    wet_.setFaderDecibels(t.wetDb, kGainMinDb);
-    wet_.process(wet);
+    // The parallel: its wet chain (the saturator) on a copy of the input, then dry and wet meet on its faders.
+    mix_.set(t.mix);
+    gsdf::AudioBlock<float>& wet = mix_.beginWet(s);
+    drive_.set(t.drive);
+    drive_.process(wet, gsdf::BlockIo{nullptr, offline});
+    mix_.process(s, wet);
 
-    // The dry path: its gain, then the saturator's latency so it lines up with the wet path.
-    dry_.setFaderDecibels(t.dryDb, kGainMinDb);
-    dry_.process(s);
-    dryDelay_.process(s, gsdf::OversampledTanhSaturator::latencySamples());
+    out_.set(t.outDb);
+    out_.process(s, gsdf::BlockIo{nullptr, offline});
 
-    // The two meet: 0 + dry + wet, in that order.
-    for (size_t c = 0; c < ch; ++c) {
-      float* d = s.getChannelPointer(c);
-      const float* w = wet.getChannelPointer(c);
-      for (size_t i = 0; i < n; ++i) d[i] = 0.0f + d[i] + w[i];
-    }
-    out_.setGainDecibels(t.outDb);
-    out_.process(s);
-
-    // The ducker's key: the host's when it covers the block, else silence, delayed like the dry path. A key is as
-    // wide as its own channels (at most keyW_); silence is keyW_ wide.
-    size_t kc = 0;
-    if (key && key->getNumSamples() >= keyOff + n) kc = std::min(key->getNumChannels(), (size_t) keyW_);
-    const size_t kw = kc > 0 ? kc : (size_t) keyW_;
-    for (size_t c = 0; c < kw; ++c) {
-      float* d = keyPtr_[c];
-      if (c < kc) std::copy(key->getChannelPointer(c) + keyOff, key->getChannelPointer(c) + keyOff + n, d);
-      else std::fill(d, d + n, 0.0f);
-    }
-    gsdf::AudioBlock<float> k(keyPtr_.data(), kw, n);
-    keyDelay_.process(k, gsdf::OversampledTanhSaturator::latencySamples());
-    duck_.set({t.duckPercent, kDuckAttackMs, kDuckReleaseMs});
-    duck_.process(s, k);
+    // The ducker, keyed by the host's key delayed to line up with its input.
+    const gsdf::AudioBlock<float>& k = key_.process(key, keyOff, n);
+    duck_.set(t.duck);
+    duck_.process(s, gsdf::BlockIo{&k, offline});
 
     // Anything NaN, Inf or beyond outputLimit() resets every stage and delay line: everything is downstream of the
     // input, so nothing stale can circulate. The SDK's guard then silences the block itself.
@@ -242,14 +164,14 @@ private:
     if (bad) reset();
   }
 
-  gsdf::Gain dry_, wet_, out_;
-  gsdf::OversampledTanhSaturator sat_;
-  gsdf::SidechainDucker duck_;
-  gsdf::IntegerDelayLine dryDelay_, keyDelay_;
-  std::vector<float> wetBuf_, keyBuf_;
-  std::vector<float*> ioPtr_, wetPtr_, keyPtr_;
-  int nch_ = 2, keyW_ = 2, maxBlock_ = 128;
-  bool offline_ = false, lastOffline_ = false;
+  gsdf::blocks::Parallel mix_;
+  gsdf::blocks::TanhSaturator drive_;  // the parallel's wet chain
+  gsdf::blocks::Gain out_;
+  gsdf::blocks::Ducker duck_;
+  gsdf::SidechainKeyDelay key_;
+  std::vector<float*> ioPtr_;
+  int nch_ = 2, maxBlock_ = 128;  // until prepare(): ProcessSpec's own defaults
+  bool lastOffline_ = false;
 };
 
 #include <gsdf/plugin.h>

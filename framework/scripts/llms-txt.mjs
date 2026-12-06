@@ -526,6 +526,49 @@ existing CMake project instead, see Building below.
 
 ${SHAPE}
 
+## Tuning in the Bench
+
+A plugin is one plain \`plugin.cpp\`. Its stages are the blocks of
+\`<gsdf/blocks.h>\` (\`gsdf::blocks::Gain\`, \`TanhSaturator\`, \`Ducker\`,
+\`Parallel\`, and any a private core registers), driven the way
+\`gsdf::BlockChain\` drives them. \`<plugin dir>/tuning/current.gsdf\` is the
+plugin's effect chain as \`plugin.cpp\` runs it, with every control at its
+default. The owner opens it in GSDF Bench, tunes by ear, and saves versions
+beside it (\`<name>.gsdf\`, notes in \`<name>.extras.json\`: \`notes.overall\`,
+\`notes.blocks.<id>\`). You apply the version the owner names into
+\`plugin.cpp\`. The shipped plugin never reads a \`.gsdf\`, and the release
+bakes nothing in.
+
+1. **Write or refresh \`tuning/current.gsdf\` whenever you build or change a
+   plugin.** One block per stage, its id the stage's member name (\`mix_\` is
+   \`mix\`), each setting what the stage runs at with every control at its
+   default, a parallel's wet chain inside it. An instrument's file holds the
+   effects after its voices. Write it with \`gsdf::writeChainFile\` (or
+   GSDF Bench's Save As), so it is in \`gsdf::chainText\`'s form, without
+   comments: the Bench's first save would drop them.
+2. **Build every stage from \`gsdf::blocks::*\` and wire them as
+   \`gsdf::BlockChain\` does.** \`prepare(spec, start)\` with the settings the
+   control defaults give (never the current values), then every block in order,
+   in slices of at most \`maximumBlockSize\`: \`set(values)\` then
+   \`process(io, gsdf::BlockIo{key, offline})\`. A parallel:
+   \`set\`, \`beginWet(io)\`, its wet chain on the block \`beginWet\` returned,
+   then \`process(io, wet)\`; prepare it with its wet chain's latency. A keyed
+   block (the ducker) gets the host's key through its own
+   \`gsdf::SidechainKeyDelay\`, prepared with the latency upstream of the block.
+   A stage the block list lacks goes into \`<gsdf/blocks.h>\` in the same change,
+   so the Bench can play it.
+3. **Apply a version \`<name>.gsdf\`.** Read it and \`<name>.extras.json\`.
+   Rewire \`plugin.cpp\` to its order and its fixed settings, with a comment
+   naming the version. Keep every setting a control drives at what the control
+   gives at its default: when the file wants another value there, tell the
+   owner and leave the shipped default alone (\`gsdf::paramLockProblem\`
+   refuses a moved default). Then refresh \`tuning/current.gsdf\` and run the
+   null check (the plugin's render against the Bench running
+   \`current.gsdf\`, every sample).
+4. **A plugin never includes \`<gsdf/chain_file.h>\` or
+   \`<gsdf/block_chain.h>\`** and never ships a \`.gsdf\`: GSDF Bench is their
+   one reader.
+
 ## Rules that are not guessable from the API
 
 ${RULES.map(([t, b]) => `- **${t}** ${b}`).join("\n")}
@@ -536,6 +579,10 @@ ${RULES.map(([t, b]) => `- **${t}** ${b}`).join("\n")}
 add_subdirectory(sdk)
 gsdf_add_plugin(MyPlugin SOURCES plugin.cpp)   # CLAP, VST3, AU, LV2, standalone
 \`\`\`
+
+A private core registered with \`gsdf core set\` is picked up by
+\`gsdf_add_plugin\` (its headers) and \`gsdf_add_bench\` (its blocks and Bench
+extras) with nothing named in the project: see \`sdk/cmake/GsdfSDKHelpers.cmake\`.
 
 ## Done means built and validated
 

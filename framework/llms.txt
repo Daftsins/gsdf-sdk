@@ -9,7 +9,7 @@
 
 This file exists for language models and coding agents. It is generated from the
 headers by `scripts/llms-txt.mjs`, so it cannot describe an API the code does
-not have. 291 headers, 857 public types.
+not have. 297 headers, 873 public types.
 
 Two things are worth knowing before writing any code against it. Every claim in
 this repository has a measurement behind it in `sdk/tests`, so if you are
@@ -123,9 +123,13 @@ built binaries as a host, and compiles the same DSP to WebAssembly.
 - [audiofile_codecs.h](sdk/include/gsdf/audiofile_codecs.h): the lossy decoders, vendored
 - [audiostream.h](sdk/include/gsdf/audiostream.h): reading an audio file without holding all of it
 - [auv3_wrapper.h](sdk/include/gsdf/auv3_wrapper.h): the Audio Unit v3 format wrapper (AUAudioUnit), for macOS and iOS
+- [bench_extras.h](sdk/include/gsdf/bench_extras.h): the one hook a private Bench plugs into
 - [bigint.h](sdk/include/gsdf/bigint.h): BigInteger: signed integers of any size
+- [block_chain.h](sdk/include/gsdf/block_chain.h): a chain of blocks built at run time from a .gsdf, and the swap of one running chain for another
+- [blocks.h](sdk/include/gsdf/blocks.h): the block list: every sound-shaping stage a plugin is built from, a DSP class plus its setting rows
 - [bluetooth_midi.h](sdk/include/gsdf/bluetooth_midi.h): Pairing a Bluetooth LE MIDI device: the system's own dialogue, where there is
 - [broadcaster.h](sdk/include/gsdf/broadcaster.h): "Something changed": told to whoever asked, without either side knowing the
+- [chain_file.h](sdk/include/gsdf/chain_file.h): the .gsdf chain file: a chain of blocks from the block list, as a text file a person can read and diff
 - [channel_matrix.h](sdk/include/gsdf/channel_matrix.h): mixing between channel layouts
 - [circuit.h](sdk/include/gsdf/circuit.h): a nodal circuit engine (the DK method)
 - [clap_wrapper.h](sdk/include/gsdf/clap_wrapper.h): the CLAP format wrapper
@@ -145,6 +149,7 @@ built binaries as a host, and compiles the same DSP to WebAssembly.
 - [effects.h](sdk/include/gsdf/effects.h): composite effects
 - [eq.h](sdk/include/gsdf/eq.h): the parametric equaliser, as a machine
 - [expression.h](sdk/include/gsdf/expression.h): arithmetic parsed from text, with named symbols, evaluated at
+- [fader_mix.h](sdk/include/gsdf/fader_mix.h): a parallel dry/wet mix on two dB faders, the dry path delayed to line up with the wet one
 - [fast_math.h](sdk/include/gsdf/fast_math.h): Cheap approximations of the expensive functions
 - [fdn.h](sdk/include/gsdf/fdn.h): a feedback delay network reverb
 - [fft.h](sdk/include/gsdf/fft.h): frequency domain
@@ -225,6 +230,7 @@ built binaries as a host, and compiles the same DSP to WebAssembly.
 - [scope_buffer.h](sdk/include/gsdf/scope_buffer.h): The scope's buffer, with no user interface anywhere near it
 - [screamer.h](sdk/include/gsdf/screamer.h): the Tube Screamer's clipping stage, as its circuit
 - [shaping.h](sdk/include/gsdf/shaping.h): waveshaping, lookup tables, ballistics and chain composition
+- [sidechain_key.h](sdk/include/gsdf/sidechain_key.h): a sidechain key, delayed to line up with the signal it keys
 - [simd.h](sdk/include/gsdf/simd.h): SIMD
 - [special.h](sdk/include/gsdf/special.h): the handful of functions the standard library does not carry
 - [spectrum_feed.h](sdk/include/gsdf/spectrum_feed.h): The spectrum a plugin's interface draws, measured where the audio is

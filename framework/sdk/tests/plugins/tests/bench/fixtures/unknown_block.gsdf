@@ -1,0 +1,7 @@
+// One block the Bench's block list does not have: the Bench refuses the file and names it.
+{
+  "format": 1,
+  "chain": [
+    {"id": "mystery", "block": "nosuchblock", "settings": {}}
+  ]
+}

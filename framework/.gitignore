@@ -6,7 +6,9 @@ node_modules/
 # clap-validator from free-audio/clap-validator releases,
 # pluginval from Tracktion/pluginval releases. verify:sdk skips
 # LOUDLY when they are absent, so a fresh clone still runs green.
-sdk/tools/
+# sdk/tools/bench/ is GSDF Bench's source (gsdf_add_bench), and is kept.
+sdk/tools/*
+!sdk/tools/bench/
 
 # Steinberg's ASIO SDK is NOT redistributable, and the SDK does not need it
 # (gsdf/audio_asio.h declares the driver interface itself). Kept ignored so

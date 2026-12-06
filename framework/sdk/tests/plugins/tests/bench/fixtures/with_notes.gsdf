@@ -1,0 +1,15 @@
+// A chain with a companion with_notes.extras.json beside it (notes, and a private Bench's own section).
+{
+  "format": 1,
+  "chain": [
+    {
+      "id": "parallel",
+      "block": "parallel",
+      "settings": {"mix": 30},
+      "wet": [
+        {"id": "tanh_saturator", "block": "tanh_saturator", "settings": {"drive": 4}}
+      ]
+    },
+    {"id": "gain", "block": "gain", "settings": {"gain": -3}}
+  ]
+}

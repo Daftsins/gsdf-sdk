@@ -14,7 +14,7 @@
 cmake_minimum_required(VERSION 3.21)
 # 2.0.0: the first GSDF SDK. The SDK it derives from (ORIGIN) was 1.0.0; the
 # rename to gsdf breaks every name, so the major moves (CHANGELOG.md).
-project(GsdfSDK VERSION 2.3.0 LANGUAGES CXX)
+project(GsdfSDK VERSION 2.4.0 LANGUAGES CXX)
 # Threads::Threads rather than a literal -lpthread: on Android the threads
 # are in libc, and there is no libpthread to find.
 find_package(Threads REQUIRED)

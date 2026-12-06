@@ -1,0 +1,293 @@
+{
+ "renders": {
+  "instrument/defaults/44100/1/live": {
+   "latency": 0,
+   "sha256": "d132e4172f0b1890cb41048fd7c64d6ea352108b4b170fa390bc5b8bb72e2e13"
+  },
+  "instrument/defaults/44100/1/offline": {
+   "latency": 0,
+   "sha256": "d132e4172f0b1890cb41048fd7c64d6ea352108b4b170fa390bc5b8bb72e2e13"
+  },
+  "instrument/defaults/44100/37/live": {
+   "latency": 0,
+   "sha256": "d132e4172f0b1890cb41048fd7c64d6ea352108b4b170fa390bc5b8bb72e2e13"
+  },
+  "instrument/defaults/44100/37/offline": {
+   "latency": 0,
+   "sha256": "d132e4172f0b1890cb41048fd7c64d6ea352108b4b170fa390bc5b8bb72e2e13"
+  },
+  "instrument/defaults/44100/8192/live": {
+   "latency": 0,
+   "sha256": "d132e4172f0b1890cb41048fd7c64d6ea352108b4b170fa390bc5b8bb72e2e13"
+  },
+  "instrument/defaults/44100/8192/offline": {
+   "latency": 0,
+   "sha256": "d132e4172f0b1890cb41048fd7c64d6ea352108b4b170fa390bc5b8bb72e2e13"
+  },
+  "instrument/defaults/48000/1/live": {
+   "latency": 0,
+   "sha256": "4a3448ec272c326312e91027aee578862eb460f0f7a5c1b37881d8c4c3c38317"
+  },
+  "instrument/defaults/48000/1/offline": {
+   "latency": 0,
+   "sha256": "4a3448ec272c326312e91027aee578862eb460f0f7a5c1b37881d8c4c3c38317"
+  },
+  "instrument/defaults/48000/37/live": {
+   "latency": 0,
+   "sha256": "4a3448ec272c326312e91027aee578862eb460f0f7a5c1b37881d8c4c3c38317"
+  },
+  "instrument/defaults/48000/37/offline": {
+   "latency": 0,
+   "sha256": "4a3448ec272c326312e91027aee578862eb460f0f7a5c1b37881d8c4c3c38317"
+  },
+  "instrument/defaults/48000/8192/live": {
+   "latency": 0,
+   "sha256": "4a3448ec272c326312e91027aee578862eb460f0f7a5c1b37881d8c4c3c38317"
+  },
+  "instrument/defaults/48000/8192/offline": {
+   "latency": 0,
+   "sha256": "4a3448ec272c326312e91027aee578862eb460f0f7a5c1b37881d8c4c3c38317"
+  },
+  "instrument/defaults/96000/1/live": {
+   "latency": 0,
+   "sha256": "d11e88cca8cec0956e7e551f9e13bdb2bcf50887fb9571b13402274a88f967e8"
+  },
+  "instrument/defaults/96000/1/offline": {
+   "latency": 0,
+   "sha256": "d11e88cca8cec0956e7e551f9e13bdb2bcf50887fb9571b13402274a88f967e8"
+  },
+  "instrument/defaults/96000/37/live": {
+   "latency": 0,
+   "sha256": "d11e88cca8cec0956e7e551f9e13bdb2bcf50887fb9571b13402274a88f967e8"
+  },
+  "instrument/defaults/96000/37/offline": {
+   "latency": 0,
+   "sha256": "d11e88cca8cec0956e7e551f9e13bdb2bcf50887fb9571b13402274a88f967e8"
+  },
+  "instrument/defaults/96000/8192/live": {
+   "latency": 0,
+   "sha256": "d11e88cca8cec0956e7e551f9e13bdb2bcf50887fb9571b13402274a88f967e8"
+  },
+  "instrument/defaults/96000/8192/offline": {
+   "latency": 0,
+   "sha256": "d11e88cca8cec0956e7e551f9e13bdb2bcf50887fb9571b13402274a88f967e8"
+  },
+  "instrument/moved/44100/1/live": {
+   "latency": 0,
+   "sha256": "269b00a9495f108f7196d1c7188c7fa822bdf1293d7977ebf484309bf2e2a0a8"
+  },
+  "instrument/moved/44100/1/offline": {
+   "latency": 0,
+   "sha256": "269b00a9495f108f7196d1c7188c7fa822bdf1293d7977ebf484309bf2e2a0a8"
+  },
+  "instrument/moved/44100/37/live": {
+   "latency": 0,
+   "sha256": "269b00a9495f108f7196d1c7188c7fa822bdf1293d7977ebf484309bf2e2a0a8"
+  },
+  "instrument/moved/44100/37/offline": {
+   "latency": 0,
+   "sha256": "269b00a9495f108f7196d1c7188c7fa822bdf1293d7977ebf484309bf2e2a0a8"
+  },
+  "instrument/moved/44100/8192/live": {
+   "latency": 0,
+   "sha256": "269b00a9495f108f7196d1c7188c7fa822bdf1293d7977ebf484309bf2e2a0a8"
+  },
+  "instrument/moved/44100/8192/offline": {
+   "latency": 0,
+   "sha256": "269b00a9495f108f7196d1c7188c7fa822bdf1293d7977ebf484309bf2e2a0a8"
+  },
+  "instrument/moved/48000/1/live": {
+   "latency": 0,
+   "sha256": "939233a9842f91680355498f1f90d5b389c1285aaa3120156b7d7c33bbb981f8"
+  },
+  "instrument/moved/48000/1/offline": {
+   "latency": 0,
+   "sha256": "939233a9842f91680355498f1f90d5b389c1285aaa3120156b7d7c33bbb981f8"
+  },
+  "instrument/moved/48000/37/live": {
+   "latency": 0,
+   "sha256": "939233a9842f91680355498f1f90d5b389c1285aaa3120156b7d7c33bbb981f8"
+  },
+  "instrument/moved/48000/37/offline": {
+   "latency": 0,
+   "sha256": "939233a9842f91680355498f1f90d5b389c1285aaa3120156b7d7c33bbb981f8"
+  },
+  "instrument/moved/48000/8192/live": {
+   "latency": 0,
+   "sha256": "939233a9842f91680355498f1f90d5b389c1285aaa3120156b7d7c33bbb981f8"
+  },
+  "instrument/moved/48000/8192/offline": {
+   "latency": 0,
+   "sha256": "939233a9842f91680355498f1f90d5b389c1285aaa3120156b7d7c33bbb981f8"
+  },
+  "instrument/moved/96000/1/live": {
+   "latency": 0,
+   "sha256": "84c58d7995363e35892b66c150fad8a2a95e96c0668fd7f039fc0bc6a2767933"
+  },
+  "instrument/moved/96000/1/offline": {
+   "latency": 0,
+   "sha256": "84c58d7995363e35892b66c150fad8a2a95e96c0668fd7f039fc0bc6a2767933"
+  },
+  "instrument/moved/96000/37/live": {
+   "latency": 0,
+   "sha256": "84c58d7995363e35892b66c150fad8a2a95e96c0668fd7f039fc0bc6a2767933"
+  },
+  "instrument/moved/96000/37/offline": {
+   "latency": 0,
+   "sha256": "84c58d7995363e35892b66c150fad8a2a95e96c0668fd7f039fc0bc6a2767933"
+  },
+  "instrument/moved/96000/8192/live": {
+   "latency": 0,
+   "sha256": "84c58d7995363e35892b66c150fad8a2a95e96c0668fd7f039fc0bc6a2767933"
+  },
+  "instrument/moved/96000/8192/offline": {
+   "latency": 0,
+   "sha256": "84c58d7995363e35892b66c150fad8a2a95e96c0668fd7f039fc0bc6a2767933"
+  },
+  "test/defaults/44100/1/live": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "test/defaults/44100/1/offline": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "test/defaults/44100/37/live": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "test/defaults/44100/37/offline": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "test/defaults/44100/8192/live": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "test/defaults/44100/8192/offline": {
+   "latency": 28,
+   "sha256": "5f81d1e5a8bfab6f4012302af88873078d11cc1248d8a6a88c93331a8944063b"
+  },
+  "test/defaults/48000/1/live": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "test/defaults/48000/1/offline": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "test/defaults/48000/37/live": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "test/defaults/48000/37/offline": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "test/defaults/48000/8192/live": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "test/defaults/48000/8192/offline": {
+   "latency": 28,
+   "sha256": "61b231def4589574273cf76e44c0b45ea0c8b7ad6886ba20b3d90b8ef400ae6b"
+  },
+  "test/defaults/96000/1/live": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "test/defaults/96000/1/offline": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "test/defaults/96000/37/live": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "test/defaults/96000/37/offline": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "test/defaults/96000/8192/live": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "test/defaults/96000/8192/offline": {
+   "latency": 28,
+   "sha256": "61fe0ed90a0490eaf0234bee7815a088331b6aea7d78cf76e2ff7ce1d63e83c4"
+  },
+  "test/moved/44100/1/live": {
+   "latency": 28,
+   "sha256": "8626f751dc9a272a92b876b7410c75f4704937d363eea6777297757271f4e8cd"
+  },
+  "test/moved/44100/1/offline": {
+   "latency": 28,
+   "sha256": "3f2c8b3ac135850a6cdb4766fdee5d378d34fc87b5fd021b6102db29fb9a4331"
+  },
+  "test/moved/44100/37/live": {
+   "latency": 28,
+   "sha256": "8626f751dc9a272a92b876b7410c75f4704937d363eea6777297757271f4e8cd"
+  },
+  "test/moved/44100/37/offline": {
+   "latency": 28,
+   "sha256": "3f2c8b3ac135850a6cdb4766fdee5d378d34fc87b5fd021b6102db29fb9a4331"
+  },
+  "test/moved/44100/8192/live": {
+   "latency": 28,
+   "sha256": "8626f751dc9a272a92b876b7410c75f4704937d363eea6777297757271f4e8cd"
+  },
+  "test/moved/44100/8192/offline": {
+   "latency": 28,
+   "sha256": "3f2c8b3ac135850a6cdb4766fdee5d378d34fc87b5fd021b6102db29fb9a4331"
+  },
+  "test/moved/48000/1/live": {
+   "latency": 28,
+   "sha256": "ae2f06252ceddc026856aca42c76454f5d187e6140c8178a08bdfdae4569968c"
+  },
+  "test/moved/48000/1/offline": {
+   "latency": 28,
+   "sha256": "87669cf6c33a7e0664ac6b4128e778612f309d102e8ba82dad06671c4997a558"
+  },
+  "test/moved/48000/37/live": {
+   "latency": 28,
+   "sha256": "ae2f06252ceddc026856aca42c76454f5d187e6140c8178a08bdfdae4569968c"
+  },
+  "test/moved/48000/37/offline": {
+   "latency": 28,
+   "sha256": "87669cf6c33a7e0664ac6b4128e778612f309d102e8ba82dad06671c4997a558"
+  },
+  "test/moved/48000/8192/live": {
+   "latency": 28,
+   "sha256": "ae2f06252ceddc026856aca42c76454f5d187e6140c8178a08bdfdae4569968c"
+  },
+  "test/moved/48000/8192/offline": {
+   "latency": 28,
+   "sha256": "87669cf6c33a7e0664ac6b4128e778612f309d102e8ba82dad06671c4997a558"
+  },
+  "test/moved/96000/1/live": {
+   "latency": 28,
+   "sha256": "990148cc008ed83097255187d8b66a93d8b97d0706100ca96604486b90eb814e"
+  },
+  "test/moved/96000/1/offline": {
+   "latency": 28,
+   "sha256": "12db14a77604e86109601812b9ea852d794542716c6670df97689d7fe46255ae"
+  },
+  "test/moved/96000/37/live": {
+   "latency": 28,
+   "sha256": "990148cc008ed83097255187d8b66a93d8b97d0706100ca96604486b90eb814e"
+  },
+  "test/moved/96000/37/offline": {
+   "latency": 28,
+   "sha256": "12db14a77604e86109601812b9ea852d794542716c6670df97689d7fe46255ae"
+  },
+  "test/moved/96000/8192/live": {
+   "latency": 28,
+   "sha256": "990148cc008ed83097255187d8b66a93d8b97d0706100ca96604486b90eb814e"
+  },
+  "test/moved/96000/8192/offline": {
+   "latency": 28,
+   "sha256": "12db14a77604e86109601812b9ea852d794542716c6670df97689d7fe46255ae"
+  }
+ },
+ "seconds": 1.0
+}

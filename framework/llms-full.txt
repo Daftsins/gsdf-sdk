@@ -9,7 +9,7 @@
 
 This file exists for language models and coding agents. It is generated from the
 headers by `scripts/llms-txt.mjs`, so it cannot describe an API the code does
-not have. 291 headers, 857 public types.
+not have. 297 headers, 873 public types.
 
 Two things are worth knowing before writing any code against it. Every claim in
 this repository has a measurement behind it in `sdk/tests`, so if you are
@@ -380,6 +380,16 @@ EventHeader, ParameterEvent, MidiEvent, UmpPacket, UmpEventList, MidiEventListEv
 
 Free functions: `callBlock` (Call a block: its invoke function, with the block itself first); `string` (An autoreleased NSString, through CF (toll-free bridged)); `setError` (Write `status` into an NSError** the caller may have passed); `announce` (A key-value notification, both halves: how a host learns a property an AU owns has moved (latency, every parameter at once)); `onMainThread` (Run `fn(context)` on the main thread, later); `copyBlock` (Copy a block a host handed over, so it outlives the call that gave it); `unitFor` (The unit enum a host draws a parameter with; the same choice AUv2 makes (au_wrapper.h), restated because an iOS build has no AUv2 to borrow from); `flagsFor` (AudioUnitParameterOptions, read as AUv2 reads ParamInfo (see au_wrapper.h for why automatable and hidden have no AU spelling)); `publishingHere` (Set while this thread is pushing the plugin's own values into its parameters: setValue: calls the observer back synchronously, and the value it hands over may already be older than one the render thread has applied since -- written back, it would undo that one); `observeValue` ([any thread] The host, or its generic editor, set a value); `provideValue` ([any thread] The value the host reads); `stringFromValue` ([any thread] The text a host shows: the same text every format shows); `valueFromString` ([any thread] A value typed into the host's field); `buildParameterTree` (The tree, built once at init: one AUParameter per descriptor entry, its address the index, in the descriptor's groups); `tellHost` ([main-thread] Tell the host one parameter moved because the PLUGIN moved it -- an editor's knob -- with the gesture phase AUv3 lets us say); `publishParameters` ([main-thread] Every value the plugin moved itself, into its AUParameter, which is what a host reads (see Unit::published)); `announceAllParameters` ([main-thread] Every parameter moved at once -- a preset, a restored state -- and the host wrote none of them: each pushed into its AUParameter, and AUv3's one notification for the lot); `applyFactoryPreset` ([main-thread] Factory preset `index`, as AUv2's PresentPreset applies one: the whole set in one step, through the bounded helper); `buildState` (The state as AUv2's ClassInfo dictionary: the identity fields a host checks, the preset's name, and the same versioned SNRS blob every format writes); `applyState` (Apply a dictionary buildState() wrote -- or AUv2's ClassInfo, which is the same layout); `housekeepingTick` ([main-thread] What render could only record, told to the host: the latency and tail (key-value notifications a host re-reads them on), the output guard's report, and state no parameter carries); `ownStateLoaded` (The plugin changed its own state from its editor (a preset, an undo)); `readTransport` ([audio-thread] The host's timeline, from the two blocks it may have set); `advanceTransport` (`info` moved on by `frames`, for a piece that starts later in the block); `eventOffset` (Where in this block an event falls, 0..frames-1); `pieceEnd` (Where the piece starting at `start` ends: the next parameter change at least `granularity` frames in, as clapwrap::pieceEnd cuts a CLAP block); `applyEvent` ([audio-thread] One render event into the block: a parameter written, a MIDI message queued at its offset within the piece); `drainUiEvents` ([audio-thread] What the editors queued, applied before the block); `renderPiece` ([audio-thread] One piece of the block through the DSP: frames [start, start + len) of every bus, with the MIDI already queued for it); `render` (The render block's invoke function: AUInternalRenderBlock); `makeBus` (A bus at `channels` deinterleaved floats: AVAudioFormat's standard format); `auInit` (-initWithComponentDescription:options:error:); `teardownUnit` ([main-thread] What only the main thread may take down: the clock and an open editor); `auDealloc` (-dealloc); `auAllocate` (-allocateRenderResourcesAndReturnError:); `auChannelCapabilities` (Pairs of input/output channel counts: N in, N out for every N the DSP handles; an instrument has no input (0)); `auSetShouldBypass` (The bypass is ours, not the superclass's: the shared crossfade, with the dry path delayed by the latency, as every other format bypasses); `auSetContextName` (The track's name, which a host sets on the unit: the DSP is told, as every format with a way to say it tells it); `auShouldChangeToFormat` (A host proposing a bus format: refused when the DSP cannot run at it, before it is set rather than at allocation); `addOverride` (An override, registered with the encoding of the method it replaces); `audioUnitClass` (The AUAudioUnit subclass, registered once per image); `createUnit` (Make one unit, as the extension's factory or an in-process host does); `editorMessage` ([main-thread] A message from the web editor: an edit is told to the host through its AUParameter, with the gesture AUv3 has words for); `makeEditorHost` (The native editor's host, with every edit also told to the AU host); `editorTick` ([main-thread] The web page's clock: what moved since the page last heard); `openEditor` ([main-thread] The editor, into `container`: native or web, by the same choice every format makes); `attachIfReady` ([main-thread] When both halves exist -- the unit and the view, which a host may ask for in either order -- the editor goes into the view); `vcCreateAudioUnit` (-createAudioUnitWithComponentDescription:error: (AUAudioUnitFactory)); `vcLoadView` (-loadView: the container the editor is drawn into); `vcViewDidLayout` (-viewDidLayoutSubviews (UIKit) / -viewDidLayout (AppKit): the host resized the editor's view; a native editor lays itself out to it, as a web page does by itself); `factoryProtocol` (The protocol the extension point checks its principal class for); `viewControllerClass` (The extension's principal class: an AUViewController that is also the unit factory)
 
+### bench_extras.h
+
+the one hook a private Bench plugs into
+
+`sdk/include/gsdf/bench_extras.h`
+
+BenchView, BenchExtras
+
+Free functions: `registerBenchExtras` (Registers the extras benchExtras() returns); `benchExtras` (The registered extras, or null when none are)
+
 ### bigint.h
 
 BigInteger: signed integers of any size
@@ -387,6 +397,24 @@ BigInteger: signed integers of any size
 `sdk/include/gsdf/bigint.h`
 
 BigInteger
+
+### block_chain.h
+
+a chain of blocks built at run time from a .gsdf, and the swap of one running chain for another
+
+`sdk/include/gsdf/block_chain.h`
+
+BlockChain, LiveChain
+
+### blocks.h
+
+the block list: every sound-shaping stage a plugin is built from, a DSP class plus its setting rows
+
+`sdk/include/gsdf/blocks.h`
+
+BlockIo, Gain, TanhSaturator, Ducker, Parallel, BlockType, BlockRuntime
+
+Free functions: `registerBlocks` (Adds `n` block types from outside the SDK to blockList(), after the SDK's own); `blockList` (Every block type: gain, tanh_saturator, ducker, parallel, then every registered one in registration order); `blockListProblem` (Empty when every type of `list` is good; else the first problem, naming the block (and the setting): a null or nameless type, a block id twice, a setting id twice in one block, or a row paramInfoProblem rejects)
 
 ### bluetooth_midi.h
 
@@ -403,6 +431,16 @@ BluetoothMidiDevicePairingDialogue
 `sdk/include/gsdf/broadcaster.h`
 
 ChangeListener, ChangeBroadcaster, LambdaChangeListener
+
+### chain_file.h
+
+the .gsdf chain file: a chain of blocks from the block list, as a text file a person can read and diff
+
+`sdk/include/gsdf/chain_file.h`
+
+ChainBlock, ChainFile, ChainRead
+
+Free functions: `readChain` (The chain in `text`, judged against the block types of `list` (blockList())); `readChainFile` (readChain on the file at `path` (UTF-8)); `chainFileProblem` (Empty when `file` is a chain readChain would accept from its text: the current format, every type in `list`, one setting per row of its type and each inside its row, a wet chain only on a type that holds one, every id non-empty and used once); `chainText` (`file` as .gsdf text: plain JSON, 2-space indent, keys in the order format, chain / id, block, settings, wet, settings in row order, each number the shortest of %.1g..%.9g that reads back as the same float, and a trailing newline); `writeChainFile` (Writes `file` to `path` (UTF-8) as chainText, atomically (detail::writeFileAtomically: a temporary and a rename, so a failed write leaves the old file whole))
 
 ### channel_matrix.h
 
@@ -561,6 +599,16 @@ arithmetic parsed from text, with named symbols, evaluated at
 `sdk/include/gsdf/expression.h`
 
 Expression
+
+### fader_mix.h
+
+a parallel dry/wet mix on two dB faders, the dry path delayed to line up with the wet one
+
+`sdk/include/gsdf/fader_mix.h`
+
+FaderDryWetMix
+
+Free functions: `equalPowerFaderDb` (A mix position (0..100 %) as the dB of its dry (`wet` false) or wet fader: the points 0, 25, 50, 75, 100 % give dry 0, -0.69, -3.01, -8.34, -60 dB and wet the mirror)
 
 ### fast_math.h
 
@@ -2127,6 +2175,14 @@ waveshaping, lookup tables, ballistics and chain composition
 LookupTableT, LookupTable, WaveShaperT, WaveShaper, BallisticsFilterT, BallisticsFilter, ProcessorChain, ProcessorDuplicator, GainT, Gain, BiasT, Bias, SampleStage, LogSmoothT, LogSmooth
 
 Free functions: `linear` (Two points, straight line); `lagrange3` (Third-order Lagrange: the polynomial through all four points); `catmullRom` (Catmull-Rom spline: matches Lagrange's smoothness but passes through the points with continuous slope, which is what keeps a swept delay from clicking as it crosses sample boundaries)
+
+### sidechain_key.h
+
+a sidechain key, delayed to line up with the signal it keys
+
+`sdk/include/gsdf/sidechain_key.h`
+
+SidechainKeyDelay
 
 ### simd.h
 

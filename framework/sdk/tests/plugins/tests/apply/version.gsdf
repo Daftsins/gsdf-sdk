@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "chain": [
+    {
+      "id": "out",
+      "block": "gain",
+      "settings": {
+        "gain": -3
+      }
+    },
+    {
+      "id": "mix",
+      "block": "parallel",
+      "settings": {
+        "mix": 30
+      },
+      "wet": [
+        {
+          "id": "drive",
+          "block": "tanh_saturator",
+          "settings": {
+            "drive": 6
+          }
+        }
+      ]
+    },
+    {
+      "id": "duck",
+      "block": "ducker",
+      "settings": {
+        "amount": 50,
+        "attack": 2,
+        "release": 200
+      }
+    }
+  ]
+}

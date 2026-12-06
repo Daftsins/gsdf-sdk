@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "notes": {
+    "overall": "the gain trimmed first, more drive under a 30 % mix, and a ducker you can hear on every kick",
+    "blocks": {
+      "duck": "half way down, a quick 2 ms dip and a slower 200 ms return"
+    }
+  }
+}

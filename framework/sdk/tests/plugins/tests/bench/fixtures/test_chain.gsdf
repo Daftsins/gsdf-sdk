@@ -1,0 +1,17 @@
+// GSDF Test's chain at its control defaults (tests/plugins/test/plugin.cpp: Mix 0 %, Drive 2 x, Gain 0 dB,
+// Duck 0 % with its fixed 5 ms attack and 120 ms release). Each block's id is its type.
+{
+  "format": 1,
+  "chain": [
+    {
+      "id": "parallel",
+      "block": "parallel",
+      "settings": {"mix": 0},
+      "wet": [
+        {"id": "tanh_saturator", "block": "tanh_saturator", "settings": {"drive": 2}}
+      ]
+    },
+    {"id": "gain", "block": "gain", "settings": {"gain": 0}},
+    {"id": "ducker", "block": "ducker", "settings": {"amount": 0, "attack": 5, "release": 120}}
+  ]
+}

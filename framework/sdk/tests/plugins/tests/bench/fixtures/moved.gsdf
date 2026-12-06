@@ -1,0 +1,16 @@
+// test_chain.gsdf with every block audible: half wet, driven hard, 12 dB down, ducking 60 %.
+{
+  "format": 1,
+  "chain": [
+    {
+      "id": "parallel",
+      "block": "parallel",
+      "settings": {"mix": 50},
+      "wet": [
+        {"id": "tanh_saturator", "block": "tanh_saturator", "settings": {"drive": 10}}
+      ]
+    },
+    {"id": "gain", "block": "gain", "settings": {"gain": -12}},
+    {"id": "ducker", "block": "ducker", "settings": {"amount": 60, "attack": 5, "release": 120}}
+  ]
+}

@@ -3,6 +3,51 @@
 The GSDF SDK's own versions. What came before 2.0.0 is the Sonore SDK's history,
 kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 
+## 2.4.0 — 2026-12-05
+
+New features, nothing removed. Every stage that shapes a test plugin's sound is now an SDK block, and GSDF Test's
+mix law, dry-path delay compensation and sidechain-key delay left its `plugin.cpp` for plain SDK classes; both test
+plugins render bit for bit as before (render hashes in `tests/plugins/tests/render/`, every rate, block size and
+quality).
+
+- `gsdf::equalPowerFaderDb` (`<gsdf/fader_mix.h>`): a mix position (0..100 %) as the dB of its dry or wet fader on
+  the equal-power law, its points rounded to 0.01 dB and -60 dB as the silent end.
+- `gsdf::FaderDryWetMix` (`<gsdf/fader_mix.h>`): a parallel dry/wet mix on two dB faders that start at their curve
+  values and ramp 10 ms, the dry path delayed by the wet chain's latency; the caller runs the wet chain between
+  `beginWet` and `process`.
+- `gsdf::SidechainKeyDelay` (`<gsdf/sidechain_key.h>`): the host's sidechain key (silence when it does not cover the
+  block), at least stereo, delayed by the latency upstream of what it keys.
+- `gsdf::blocks::Gain`, `TanhSaturator`, `Ducker`, `Parallel` (`<gsdf/blocks.h>`): the sound-shaping blocks, each an
+  SDK DSP class plus its setting rows, with the same `prepare`/`set`/`process`/`reset`/`latencySamples` calls.
+- `gsdf::blockList`, `gsdf::BlockType`, `gsdf::BlockRuntime`, `gsdf::BlockIo` (`<gsdf/blocks.h>`): the block types by
+  id, the four SDK ones then every registered one, each able to make a runtime instance.
+- `gsdf::registerBlocks` (`<gsdf/blocks.h>`): adds block types from outside the SDK, from a static initialiser.
+- `gsdf::blockListProblem` (`<gsdf/blocks.h>`): the first thing wrong with a block list (an id twice, a setting id
+  twice in one block, a bad row), naming the block and the setting.
+- `gsdf::readChain`, `gsdf::chainText`, `gsdf::writeChainFile` (`<gsdf/chain_file.h>`): the `.gsdf` chain file,
+  read with comments and written back bit-exact (each number the shortest text that reads back as the same float);
+  a broken file is refused with its line and what broke, an unknown block by name; a failed write leaves the old
+  file whole.
+- `gsdf::BlockChain` (`<gsdf/block_chain.h>`): a chain built from a `.gsdf` out of the block list, making the same
+  calls in the same order as a `plugin.cpp` wired from the same blocks (bit for bit alike, sidechain key aligned),
+  its settings in atomic slots the editor writes.
+- `gsdf::LiveChain` (`<gsdf/block_chain.h>`): swaps one running chain for another while playing, the new one warmed
+  for its latency and crossed over linearly in 10 ms, nothing allocated on the audio thread.
+- `gsdf::BenchExtras`, `gsdf::registerBenchExtras`, `gsdf::benchExtras` (`<gsdf/bench_extras.h>`): the one hook a
+  private Bench plugs into; first registration wins, none registered is null.
+- `gsdf_add_bench()` (`cmake/GsdfSDKHelpers.cmake`) and GSDF Bench (`tools/bench/plugin.cpp`): the one effect
+  plugin, CLAP, VST3 and AU with no standalone, that opens a `.gsdf`, plays it, tunes its settings, moves, adds and
+  removes its blocks (each change crossing over in 10 ms, nothing allocated on the audio thread) and saves it or a
+  version beside it with its `.extras.json` carried along untouched; with nothing open it passes audio through bit
+  for bit. Built once per build, versioned with the SDK, part of no product's release.
+- A private core, with nothing named (`cmake/GsdfSDKHelpers.cmake`): the folder `GSDF_CORE_DIR`, or the `path` that
+  `gsdf core set` records (`$GSDF_CORE_FILE`, else `~/.claude/gsdf/core.json`, a configure dependency), holds
+  `gsdf-core.cmake`, which defines the INTERFACE target `gsdf_core` and may set `GSDF_CORE_BENCH_SOURCES`.
+  `gsdf_add_plugin`, `gsdf_add_standalone` and `gsdf_add_rt_test` link `gsdf_core`, so `plugin.cpp` includes the
+  core's headers like the SDK's; `gsdf_add_bench` compiles the Bench sources in, whose static initialisers register
+  the core's blocks and its one Bench extra. A folder without `gsdf-core.cmake`, or one defining no `gsdf_core`,
+  stops the configure naming the file; with no core nothing changes.
+
 ## 2.3.0 — 2026-12-05
 
 New features, nothing removed. The DSP the GSDF test plugins play is now part of the SDK, each piece moved
