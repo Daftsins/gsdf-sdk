@@ -9,7 +9,7 @@ target_link_libraries(gsdftest_bench PRIVATE gsdf_test_plugins_common)
 gsdf_use_test_host(gsdftest_bench)
 
 foreach(_mode passthrough open setting click click_selftest refuse wire_refuse bypass latency session session_format1
-    saveas format1_save map_save map_layout map_session map_bad_companion map_renamed)
+    saveas format1_save map_save map_layout map_session map_bad_companion map_renamed undo_steps undo_limit undo_reset tidy copy_paste paste_refuse duplicate cut note_save note_session note_undo)
   add_test(NAME bench_${_mode} COMMAND gsdftest_bench ${_mode} "${_thr}" "${_fix}")
 endforeach()
 # The same harness with the hard cut passed as the edit: it must report the step over the bound.
@@ -36,3 +36,8 @@ target_link_libraries(gsdftest_bench_editor PRIVATE gsdf_test_plugins_common)
 gsdf_use_test_host(gsdftest_bench_editor)
 add_test(NAME bench_editor COMMAND gsdftest_bench_editor "${_fix}"
     "${CMAKE_CURRENT_LIST_DIR}/../../test/tuning/current.gsdf" "${CMAKE_BINARY_DIR}/bench_shot")
+
+# Every command in the map's table reached by the mouse (a right-click menu item, or the block's switch) and doing what
+# its key does: the test reads the table itself, so a command added without a menu item fails it.
+add_test(NAME bench_commands COMMAND gsdftest_bench_editor "${_fix}"
+    "${CMAKE_CURRENT_LIST_DIR}/../../test/tuning/current.gsdf" "${CMAKE_BINARY_DIR}/bench_shot_commands" commands)

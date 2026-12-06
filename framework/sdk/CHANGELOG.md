@@ -3,6 +3,37 @@
 The GSDF SDK's own versions. What came before 2.0.0 is the Sonore SDK's history,
 kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 
+## 2.6.0 — 2026-12-06
+
+GSDF Bench's map gains editing comforts; the sound of an unedited file is unchanged.
+
+- GSDF Bench: undo and redo of every change to the map (add, insert, remove, move, wire, unwire, rewire, splice,
+  a setting, bypass, tidy): Mod+Z and Mod+Shift+Z, 64 steps, a gesture (a bar drag, several boxes moved, a delete of
+  a selection) one step, a fresh history for each file or session opened; the map and the sound step together,
+  crossed over like any edit. O, and "tidy" in the right-click menu, lay the boxes out left to right along the
+  signal as one step. The map's keys come from one `gsdf::CommandManager` table, and the right-click menu on empty
+  map offers tidy, undo, redo, fit all and the minimap.
+- GSDF Bench: Shift-click and a Shift-drag selection box add to the selection (a plain drag still pans), Mod+A
+  selects every block. Mod+C, Mod+X and Mod+V copy, cut and paste blocks with their settings, bypass and the wires
+  among them as format-2 text on the clipboard (a `// gsdf bench:` comment line keeps the boxes' places; the text is
+  still a valid `.gsdf`), also from one Bench into another, with fresh ids at the pointer. Mod+D duplicates the
+  selection below itself, fed from the same places and silent until it is wired out. Each is one undo step and has a
+  right-click item; the block menu's bypass and remove now act on the whole selection.
+- GSDF Bench: sticky notes on the map. "add note" in the right-click menu drops a note at the click; a double click
+  writes in it over several lines (Escape or a click away keeps the words), its edge moves it, its corner resizes it,
+  Delete removes it. Notes are kept in the version's `<name>.extras.json`, in `map.notes` (`id`, `x`, `y`, `w`, `h`,
+  `text`; the map stays format 1 and a map without `notes` has none) and in the session; every other section of the
+  companion stays byte for byte and Save As carries the notes. Each change is one undo step. The `gsdf-sdk` skill's
+  apply step tells Claude to read every `map.notes[].text` and tell the owner each note by its words and what it did
+  about it; a note's place and size are layout only and never go into code.
+- GSDF Bench: N over the map opens a search box at the pointer. Typing narrows the block types (those whose name or id
+  starts with the text first, then those containing it), Return adds the top match there as a drop would (into the
+  wire under it), a click on a listed row adds that one, Escape or a click elsewhere closes it; "search blocks..." in
+  the empty map's right-click menu opens it at the click. Every command in the map's table now has a right-click item
+  (or the block's own switch for bypass) as well as its key, so a host that keeps keys for itself loses nothing; the
+  new ctest `bench_commands` reads the table itself and checks each one reaches the same result by menu as by key, so a
+  command added without a menu item fails it.
+
 ## 2.5.0 — 2026-12-06
 
 Blocks can be wired as any graph, and both test plugins, the `.gsdf` file and GSDF Bench now run on one; every

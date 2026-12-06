@@ -156,7 +156,8 @@ in wire order; the graph lines every meeting up itself.
 with every control at its default. The owner opens it in GSDF Bench, tunes by
 ear (adds, inserts, rewires, bypasses), and saves versions beside it
 (`<name>.gsdf`, notes in `<name>.extras.json`: `notes.overall`,
-`notes.blocks.<id>`). You apply the version the owner names into
+`notes.blocks.<id>`, and the owner's sticky notes on the map, their words in
+`map.notes[].text`). You apply the version the owner names into
 `plugin.cpp`. The shipped plugin never reads a `.gsdf`, and the release
 bakes nothing in.
 
@@ -179,9 +180,11 @@ bakes nothing in.
    (`setSetting(index, row, value)`), then `process(io, key, offline)`. A
    stage the block list lacks goes into `<gsdf/blocks.h>` in the same change,
    so the Bench can play it.
-3. **Apply a version `<name>.gsdf`.** Read it and `<name>.extras.json` (its
-   notes; a `map` section there is the Bench's layout only and never goes into
-   code). Rebuild the graph to the version's blocks, wires (in its order) and
+3. **Apply a version `<name>.gsdf`.** Read it and `<name>.extras.json`: its
+   `notes` and the words of every sticky note, `map.notes[].text`. Tell the
+   owner each note by its words and what you did about it (or why you did not
+   act on it). A note's place and size, like the rest of `map`, are the
+   Bench's layout only and never go into code. Rebuild the graph to the version's blocks, wires (in its order) and
    bypasses (`add(..., bypass)`), its fixed settings as constants with a
    comment naming the version. Keep every setting a control drives at what the
    control gives at its default: when the file wants another value there, tell

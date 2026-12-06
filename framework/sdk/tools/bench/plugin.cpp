@@ -14,7 +14,17 @@
 // section of it kept as it was written (Save As carries the companion along).
 //
 // The window is a node map that zooms as one piece with its window (gfx::ZoomFrame), the map itself zoomed and panned
-// inside it (gfx::ZoomCanvas).
+// inside it (gfx::ZoomCanvas). Every change to the map can be undone (Mod+Z) and redone (Mod+Shift+Z), 64 steps of
+// gsdf::UndoHistory, a gesture one step and a fresh history for each file or session opened; O (and "tidy" in the
+// right-click menu) lays the boxes out left to right along the signal as one step. The map's keys come from one
+// gsdf::CommandManager table. Shift-click and a Shift-drag box add to the selection and Mod+A selects every block;
+// Mod+C, Mod+X and Mod+V copy, cut and paste blocks (settings, bypass, the wires among them, their places in a leading
+// comment) as format-2 text on the clipboard, into this Bench or another, with fresh ids; Mod+D duplicates the selection
+// below itself, fed from the same places and silent until wired out. Each is one undo step and has a right-click item.
+// N over the map (or "search blocks..." in the empty map's menu) opens a search box at the pointer: typing narrows the
+// block types (those starting with the text first, then those containing it), Return adds the top match there as a drop
+// would, Escape closes. Every command in the table has a right-click item (or the block's switch) as well as its key, so
+// a host that keeps keys for itself loses nothing; the ctest bench_commands reads the table and checks each one.
 //
 // The graph's settings are not host parameters: the Bench has none, so the host keeps no automation lanes for a
 // graph that changes shape. The session carries the graph as text (bench.chain), its file (bench.path), the map
@@ -40,14 +50,17 @@
 #include <gsdf/block_chain.h>
 #include <gsdf/blocks.h>
 #include <gsdf/chain_file.h>
+#include <gsdf/commands.h>
 #include <gsdf/dsp.h>
 #include <gsdf/file_dialog.h>
 #include <gsdf/json.h>
 #include <gsdf/number_text.h>
 #include <gsdf/path_io.h>
 #include <gsdf/state_bag.h>
+#include <gsdf/undo.h>
 #include <gsdf/user_settings.h>
 #include <gsdf/version.h>
+#include <gsdf/gfx/clipboard.h>
 #include <gsdf/gfx/containers.h>
 #include <gsdf/gfx/font_match.h>
 #include <gsdf/gfx/path.h>
@@ -56,6 +69,7 @@
 #include <gsdf/gfx/popup_overlay.h>
 #include <gsdf/gfx/svg.h>
 #include <gsdf/gfx/system_font.h>
+#include <gsdf/gfx/text_area.h>
 #include <gsdf/gfx/value_box.h>
 #include <gsdf/gfx/zoom.h>
 
@@ -72,6 +86,9 @@ constexpr const char* kKeyMap = "bench.map";
 constexpr int kMapFormat = 1;
 // The newest session format this Bench writes and reads.
 constexpr int64_t kStateFormat = 1;
+// The first line of what Copy puts on the clipboard: a .gsdf comment (readChain skips it) holding each copied box's
+// place relative to the selection's top-left, as {"<id>": [dx, dy], ...}. Paste reads it back; text with none is laid out.
+constexpr const char* kClipTag = "// gsdf bench: ";
 
 // What the window asks the open and save dialogs for.
 inline std::vector<gsdf::FileFilter> chainFilters() { return {{"GSDF chain", "*.gsdf"}}; }
@@ -213,6 +230,12 @@ constexpr float boxHeight(int settings, int inputs) {
   return h < (float) inputs * kRowCtl ? (float) inputs * kRowCtl : h;
 }
 /** Where setting `i`'s label line starts in its box. */
+// A sticky note's smallest size: one box wide, and 2 * kRowCtl high -- a row's worth of grip beside the corner plus one
+// line of text under it.
+constexpr float kNoteMinW = kBoxW, kNoteMinH = 2.0f * kRowCtl;
+// A new note is the size of a one-setting block's box (its title row, one setting and the gap under it).
+constexpr float kNoteNewW = kBoxW;
+constexpr float noteNewH() { return boxHeight(1, 1); }
 constexpr float settingTop(int i) { return kRowCtl + kStackGap + (float) i * (kStackGap + 2.0f * kRowCtl); }
 /** The centre of port `i` down a box's edge: one per kRowCtl row, the first on the title row. */
 constexpr float portY(int i) { return kRowCtl * 0.5f + (float) i * kRowCtl; }
@@ -234,6 +257,12 @@ constexpr float kMiniW = kBoxW, kMiniH = kEndW;
 /** A node's place on the map: the top-left of its box, in map units (100 % zoom). */
 struct MapPoint {
   float x = 0.0f, y = 0.0f;
+};
+/** A sticky note on the map: its words, and its box (top-left and size) in map units. Its id is `note`, else the first
+ *  unused `note_2`, `note_3`... */
+struct Note {
+  std::string id, text;
+  float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
 };
 /** The map's view: its zoom and the map point at the view's top-left. `saved` is false until a view is set or read. */
 struct MapView {
@@ -448,7 +477,9 @@ struct GsdfDsp {
       refusal_.clear();
       renamed_.clear();
       positions_.clear();
+      notes_.clear();
       view_ = bench::MapView();
+      history_.reset(snapshot());
       ++serial_;
       ++openings_;
       collect();
@@ -471,12 +502,14 @@ struct GsdfDsp {
     open_ = true;
     refusal_.clear();
     // The session's map; an older session has none, and its graph is laid out.
+    notes_.clear();
     const gsdf::CommentedJson map = gsdf::parseCommentedJson(bag.getString(bench::kKeyMap));
     if (!map.ok || !readMap(map.root)) {
       view_ = bench::MapView();
       layOut();
     }
     live_.install(std::move(chain));
+    history_.reset(snapshot());
     ++serial_;
     ++openings_;
     collect();
@@ -506,6 +539,7 @@ struct GsdfDsp {
     refusal_.clear();
     readCompanionMap();
     live_.install(std::move(chain));
+    history_.reset(snapshot());
     ++serial_;
     ++openings_;
     dirty_.store(true, std::memory_order_release);
@@ -519,6 +553,7 @@ struct GsdfDsp {
   std::string addBlock(const std::string& type, const bench::MapPoint* at = nullptr) {
     const gsdf::BlockType* t = bench::typeOf(list_, type);
     if (!t) return std::string();
+    StepScope step(*this, "add " + bench::spoken(t->label));
     gsdf::ChainFile next = model_;
     const std::string id = newBlock(next, *t, next.blocks.size());
     if (!commit(next)) return std::string();
@@ -533,6 +568,7 @@ struct GsdfDsp {
   std::string insertAfter(const std::string& type, const std::string& afterId, const bench::MapPoint* place = nullptr) {
     const gsdf::BlockType* t = bench::typeOf(list_, type);
     if (!t || !bench::findBlock(model_, afterId)) return std::string();
+    StepScope step(*this, "insert " + bench::spoken(t->label));
     gsdf::ChainFile next = model_;
     size_t at = 0;
     while (next.blocks[at].id != afterId) ++at;
@@ -568,6 +604,7 @@ struct GsdfDsp {
                             const bench::MapPoint* place = nullptr) {
     const gsdf::BlockType* t = bench::typeOf(list_, type);
     if (!t) return std::string();
+    StepScope step(*this, "insert " + bench::spoken(t->label));
     gsdf::ChainFile next = model_;
     const std::string id = newBlock(next, *t, next.blocks.size());
     const std::vector<const char*> ports = gsdf::inputsOf(*t);
@@ -583,6 +620,7 @@ struct GsdfDsp {
   bool spliceBetween(const std::string& id, const std::string& from, const std::string& to) {
     const std::string in = mainInput(id);
     if (in.empty()) return false;
+    StepScope step(*this, "wire");
     gsdf::ChainFile next = model_;
     if (!splice(next, id, in, from, to)) return false;
     return commit(next);
@@ -591,6 +629,7 @@ struct GsdfDsp {
   /** The wire `from` -> `oldTo` moved to end at `newTo` (empty: taken away), in one crossover. Empty when it plays;
    *  otherwise why not (the model and the sound unchanged). */
   std::string moveWireEnd(const std::string& from, const std::string& oldTo, const std::string& newTo) {
+    StepScope step(*this, "rewire");
     gsdf::ChainFile next = model_;
     const long at = wireIndex(next, from, oldTo);
     if (at < 0) return refuse("there is no wire " + from + " \xE2\x86\x92 " + oldTo);
@@ -622,6 +661,7 @@ struct GsdfDsp {
   std::string connect(const std::string& from, const std::string& to) {
     const std::string why = wireProblem(from, to);
     if (!why.empty()) return refuse(why);
+    StepScope step(*this, "wire");
     gsdf::ChainFile next = model_;
     next.wires.push_back(gsdf::ChainWire{from, to});
     return commit(next) ? std::string() : refusal_;
@@ -634,6 +674,7 @@ struct GsdfDsp {
     int b = -1, p = -1;
     const std::string sink = gsdf::detail::blockgraph::sinkOf(refs, to, &b, &p);
     if (sink.empty()) return false;
+    StepScope step(*this, "unwire");
     gsdf::ChainFile next = model_;
     for (size_t i = 0; i < next.wires.size(); ++i) {
       int wb = -1, wp = -1;
@@ -649,6 +690,7 @@ struct GsdfDsp {
    *  nothing downstream moves in time. Crossed over like any edit. False when there is no such block or it is
    *  already that way. */
   bool setBypass(const std::string& id, bool on) {
+    StepScope step(*this, "bypass");
     gsdf::ChainFile next = model_;
     gsdf::ChainBlock* b = bench::findBlock(next, id);
     if (!b || b->bypass == on) return false;
@@ -658,6 +700,7 @@ struct GsdfDsp {
 
   /** Removes block `id` and every wire into or out of it. */
   bool removeBlock(const std::string& id) {
+    StepScope step(*this, "remove");
     gsdf::ChainFile next = model_;
     size_t at = 0;
     while (at < next.blocks.size() && next.blocks[at].id != id) ++at;
@@ -672,9 +715,163 @@ struct GsdfDsp {
     return true;
   }
 
+  // ── Copy, cut, paste and duplicate: each one undo step, one ChainFile edit through commit ──
+
+  /** The blocks among `ids` (in and out and unknown ids skipped) and the wires whose two ends are both among them, as
+   *  .gsdf text (chainText) under one comment line holding each box's place relative to the group's top-left (kClipTag).
+   *  Empty when no block is left. */
+  std::string copyText(const std::vector<std::string>& ids) const {
+    gsdf::ChainFile sub;
+    std::vector<std::string> kept;
+    for (const gsdf::ChainBlock& b : model_.blocks)
+      if (std::find(ids.begin(), ids.end(), b.id) != ids.end()) {
+        sub.blocks.push_back(b);
+        kept.push_back(b.id);
+      }
+    if (kept.empty()) return std::string();
+    auto among = [&](const std::string& id) { return std::find(kept.begin(), kept.end(), id) != kept.end(); };
+    for (const gsdf::ChainWire& w : model_.wires)
+      if (among(bench::nodeOfEnd(w.from)) && among(bench::blockOfSink(w.to))) sub.wires.push_back(w);
+    const bench::MapPoint corner = topLeftOf(kept);
+    std::string places;
+    for (const std::string& id : kept) {
+      const bench::MapPoint p = nodePosition(id);
+      places += std::string(places.empty() ? "" : ", ") + gsdf::detail::chainfile::quoted(id) + ": [" +
+                gsdf::detail::chainfile::number(p.x - corner.x) + ", " + gsdf::detail::chainfile::number(p.y - corner.y) + "]";
+    }
+    return std::string(bench::kClipTag) + "{" + places + "}\n" + gsdf::chainText(sub, list_);
+  }
+
+  /** Pastes the blocks `text` holds (a .gsdf, with or without Copy's comment) with fresh ids, the wires among them
+   *  renamed to match (wires to or from in and out are dropped); their boxes keep the places the comment gives, the
+   *  group's top-left at `at`, else they are laid out from `at`. Returns the new ids. Text that is not blocks changes
+   *  nothing and gives no ids: `why` (when given) is "can't paste: " and the reader's words, kept for the window too. */
+  std::vector<std::string> paste(const std::string& text, bench::MapPoint at, std::string* why = nullptr) {
+    if (why) why->clear();
+    auto fail = [&](const std::string& words) {
+      const std::string s = "can't paste: " + words;
+      refuse(s);
+      if (why) *why = s;
+      return std::vector<std::string>();
+    };
+    if (text.find_first_not_of(" \t\r\n") == std::string::npos) return fail("there is no text");
+    const gsdf::ChainRead r = gsdf::readChain(text, list_);
+    if (!r.ok) return fail(r.error);
+    if (r.file.blocks.empty()) return fail("there are no blocks in it");
+    if (!std::isfinite(at.x) || !std::isfinite(at.y)) at = bench::MapPoint();
+    StepScope step(*this, "paste");
+    gsdf::ChainFile next = model_;
+    std::map<std::string, std::string> fresh;  // the text's block id -> its id here
+    std::vector<std::string> made;
+    for (const gsdf::ChainBlock& b : r.file.blocks) {
+      gsdf::ChainBlock c = b;
+      c.id = freshId(next, b.id);
+      fresh[b.id] = c.id;
+      made.push_back(c.id);
+      next.blocks.push_back(std::move(c));
+    }
+    std::vector<gsdf::ChainWire> inner;
+    for (const gsdf::ChainWire& w : r.file.wires)
+      if (fresh.count(bench::nodeOfEnd(w.from)) && fresh.count(bench::blockOfSink(w.to)))
+        inner.push_back(gsdf::ChainWire{renamedEnd(w.from, fresh), renamedEnd(w.to, fresh)});
+    next.wires.insert(next.wires.end(), inner.begin(), inner.end());
+    if (!commit(next)) {
+      if (why) *why = "can't paste: " + refusal_;
+      return std::vector<std::string>();
+    }
+    std::map<std::string, bench::MapPoint> offset = placesIn(text);
+    bool every = !offset.empty();
+    for (const gsdf::ChainBlock& b : r.file.blocks) every = every && offset.count(b.id);
+    if (every) {
+      for (const gsdf::ChainBlock& b : r.file.blocks) {
+        const bench::MapPoint d = offset[b.id];
+        positions_[fresh[b.id]] = held(fresh[b.id], bench::MapPoint{at.x + d.x, at.y + d.y});
+      }
+    } else {
+      // No places given: the pasted blocks alone laid out as columns, their top-left at `at`.
+      gsdf::ChainFile group;
+      for (const gsdf::ChainBlock& b : next.blocks)
+        if (std::find(made.begin(), made.end(), b.id) != made.end()) group.blocks.push_back(b);
+      group.wires = inner;
+      const std::map<std::string, bench::MapPoint> laid = laidOutOf(group);
+      float x = 1e30f, y = 1e30f;
+      for (const std::string& id : made) x = std::min(x, laid.at(id).x), y = std::min(y, laid.at(id).y);
+      for (const std::string& id : made)
+        positions_[id] = held(id, bench::MapPoint{at.x + laid.at(id).x - x, at.y + laid.at(id).y - y});
+    }
+    placeMissing();
+    return made;
+  }
+
+  /** Copies of the blocks among `ids` (in and out skipped), below the originals' bounding box, kPad under it: with the
+   *  wires among the originals and every wire coming into an original from outside them (the same source, the same
+   *  port). A wire from an original to outside is not copied, so the copies add no sound until they are wired out.
+   *  Returns the new ids. */
+  std::vector<std::string> duplicate(const std::vector<std::string>& ids) {
+    std::vector<std::string> chosen;
+    for (const gsdf::ChainBlock& b : model_.blocks)
+      if (std::find(ids.begin(), ids.end(), b.id) != ids.end()) chosen.push_back(b.id);
+    if (chosen.empty()) return chosen;
+    StepScope step(*this, "duplicate");
+    gsdf::ChainFile next = model_;
+    std::map<std::string, std::string> fresh;
+    std::vector<std::string> made;
+    for (const std::string& id : chosen) {
+      gsdf::ChainBlock c = *bench::findBlock(model_, id);
+      c.id = freshId(next, id);
+      fresh[id] = c.id;
+      made.push_back(c.id);
+      next.blocks.push_back(std::move(c));
+    }
+    for (const gsdf::ChainWire& w : model_.wires)
+      if (fresh.count(bench::blockOfSink(w.to)))
+        next.wires.push_back(gsdf::ChainWire{renamedEnd(w.from, fresh), renamedEnd(w.to, fresh)});
+    if (!commit(next)) return std::vector<std::string>();
+    // Below the originals' bounding box: each copy at its original's place, moved down by the box's height and kPad.
+    float top = 1e30f, bottom = -1e30f;
+    for (const std::string& id : chosen) {
+      top = std::min(top, nodePosition(id).y);
+      bottom = std::max(bottom, nodePosition(id).y + bench::nodeSize(model_, list_, id).y);
+    }
+    for (const std::string& id : chosen) {
+      const bench::MapPoint p = nodePosition(id);
+      positions_[fresh[id]] = held(fresh[id], bench::MapPoint{p.x, p.y + (bottom - top) + bench::ui::kPad});
+    }
+    placeMissing();
+    return made;
+  }
+
+  /** Copies the blocks among `ids` to `text` (copyText) and removes them with their wires, as one step. Returns the ids
+   *  removed (none, and `text` empty, when no block is among them). */
+  std::vector<std::string> cut(const std::vector<std::string>& ids, std::string* text) {
+    const std::string copied = copyText(ids);
+    if (text) *text = copied;
+    std::vector<std::string> gone;
+    if (copied.empty()) return gone;
+    StepScope step(*this, "cut");
+    gsdf::ChainFile next = model_;
+    for (size_t i = 0; i < next.blocks.size();) {
+      if (std::find(ids.begin(), ids.end(), next.blocks[i].id) == ids.end()) {
+        ++i;
+        continue;
+      }
+      gone.push_back(next.blocks[i].id);
+      next.blocks.erase(next.blocks.begin() + (long) i);
+    }
+    auto goneId = [&](const std::string& id) { return std::find(gone.begin(), gone.end(), id) != gone.end(); };
+    std::vector<gsdf::ChainWire> kept;
+    for (const gsdf::ChainWire& w : next.wires)
+      if (!goneId(bench::nodeOfEnd(w.from)) && !goneId(bench::blockOfSink(w.to))) kept.push_back(w);
+    next.wires = kept;
+    if (!commit(next)) return std::vector<std::string>();
+    for (const std::string& id : gone) positions_.erase(id);
+    return gone;
+  }
+
   /** Setting `row` of block `id`, clamped to its row: into the model and the newest graph's slot, no rebuild, so it is
    *  heard from the next audio block. */
   bool setSetting(const std::string& id, int row, float value) {
+    StepScope step(*this, "setting");  // part of the open step when a bar's drag holds one
     gsdf::ChainBlock* b = bench::findBlock(model_, id);
     const gsdf::BlockType* t = b ? bench::typeOf(list_, b->block) : nullptr;
     if (!t || row < 0 || row >= t->numSettings || !(value == value)) return false;
@@ -747,10 +944,63 @@ struct GsdfDsp {
    *  that is not finite. */
   bool setNodePosition(const std::string& id, float x, float y) {
     if (!hasNode(id) || !std::isfinite(x) || !std::isfinite(y)) return false;
+    StepScope step(*this, "move");
     positions_[id] = held(id, bench::MapPoint{x, y});
     dirty_.store(true, std::memory_order_release);
     return true;
   }
+  // ── Sticky notes ─────────────────────────────────────────────────────────
+
+  const std::vector<bench::Note>& notes() const { return notes_; }
+  /** Adds an empty note of the new-note size with its top-left at `at` (held inside the map) as one step. Its id is
+   *  `note`, else the first unused `note_2`, `note_3`... Returns the id; empty when `at` is not finite or nothing is
+   *  open. */
+  std::string addNote(bench::MapPoint at) {
+    if (!open_ || !std::isfinite(at.x) || !std::isfinite(at.y)) return std::string();
+    StepScope step(*this, "add note");
+    bench::Note n;
+    n.id = "note";
+    for (int k = 2; findNote(n.id) >= 0; ++k) n.id = "note_" + std::to_string(k);
+    n.w = bench::ui::kNoteNewW;
+    n.h = bench::ui::noteNewH();
+    notes_.push_back(n);
+    heldNote(notes_.back(), at.x, at.y, n.w, n.h);
+    dirty_.store(true, std::memory_order_release);
+    return n.id;
+  }
+  /** Sets note `id`'s words as one step ("note text"). False for no such note. */
+  bool setNoteText(const std::string& id, const std::string& text) {
+    const long i = findNote(id);
+    if (i < 0) return false;
+    StepScope step(*this, "note text");
+    notes_[(size_t) i].text = text;
+    dirty_.store(true, std::memory_order_release);
+    return true;
+  }
+  /** Moves and sizes note `id`: the size is at least the smallest, the box held inside the map. One step, "resize
+   *  note" when the size changes, else "move note". False for no such note or a number that is not finite. */
+  bool setNoteBounds(const std::string& id, float x, float y, float w, float h) {
+    const long i = findNote(id);
+    if (i < 0 || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h)) return false;
+    bench::Note& n = notes_[(size_t) i];
+    // Named by the size the note will have, not the size asked for: past a limit only the place may change.
+    bench::Note held = n;
+    heldNote(held, x, y, w, h);
+    StepScope step(*this, held.w != n.w || held.h != n.h ? "resize note" : "move note");
+    n = held;
+    dirty_.store(true, std::memory_order_release);
+    return true;
+  }
+  /** Removes note `id` as one step ("remove note"). False for no such note. */
+  bool removeNote(const std::string& id) {
+    const long i = findNote(id);
+    if (i < 0) return false;
+    StepScope step(*this, "remove note");
+    notes_.erase(notes_.begin() + i);
+    dirty_.store(true, std::memory_order_release);
+    return true;
+  }
+
   const bench::MapView& mapView() const { return view_; }
   /** The view the window shows: its zoom and the map point at its top-left. Ignored unless finite and the zoom
    *  positive. Kept with the session and the companion; not an edit, so the host is not told. */
@@ -767,8 +1017,66 @@ struct GsdfDsp {
    *  and kColGap from the next; a row as high as the column's tallest box, kPad from the next. */
   void layOut() { positions_ = laidOut(); }
 
+  // ── Undo and redo ────────────────────────────────────────────────────────
+
+  /** Opens a step: the edits until the matching endStep() are one undo step named `label`. Steps nest by depth; only
+   *  the outermost takes the snapshot (the chain's text, a NUL byte, the map without its view) and names the step. */
+  void beginStep(const std::string& label) {
+    if (stepDepth_++ == 0) {
+      stepBefore_ = snapshot();
+      stepLabel_ = label;
+    }
+  }
+  /** Closes a step. The one that brings the depth back to 0 pushes the snapshot taken at its beginning when the
+   *  snapshot now differs, so a refused edit or a move to the same place leaves no step. */
+  void endStep() {
+    if (stepDepth_ == 0 || --stepDepth_ != 0) return;
+    if (snapshot() != stepBefore_) history_.push(stepBefore_, stepLabel_);
+    stepBefore_.clear();
+  }
+  /** Steps back one edit: the map and the sound together, crossed over like any edit. False (and nothing changes)
+   *  with nothing to undo, while a step is open, or when the older graph cannot be built. */
+  bool undo() {
+    if (stepDepth_ > 0 || !history_.canUndo()) return false;
+    const std::string now = snapshot();  // what redo returns to
+    if (!restore(history_.peekUndo())) return false;
+    history_.undo(now);
+    return true;
+  }
+  /** Steps forward again, as undo() steps back. */
+  bool redo() {
+    if (stepDepth_ > 0 || !history_.canRedo()) return false;
+    const std::string now = snapshot();  // what undo returns to
+    if (!restore(history_.peekRedo())) return false;
+    history_.redo(now);
+    return true;
+  }
+  bool canUndo() const { return history_.canUndo(); }
+  bool canRedo() const { return history_.canRedo(); }
+  std::string undoLabel() const { return history_.undoLabel(); }
+  std::string redoLabel() const { return history_.redoLabel(); }
+  /** How many edits can be undone now. */
+  size_t undoSteps() const { return history_.position(); }
+
+  /** Every node placed afresh as layOut() does, as one undo step named "tidy". The view stays where it is. */
+  void tidy() {
+    if (!open_) return;
+    StepScope step(*this, "tidy");
+    positions_ = laidOut();
+    dirty_.store(true, std::memory_order_release);
+  }
+
+  /** A step open for the scope of a block: beginStep now, endStep at the end. */
+  struct StepScope {
+    StepScope(GsdfDsp& d, const std::string& label) : dsp(d) { dsp.beginStep(label); }
+    ~StepScope() { dsp.endStep(); }
+    StepScope(const StepScope&) = delete;
+    StepScope& operator=(const StepScope&) = delete;
+    GsdfDsp& dsp;
+  };
+
   /** The map as the companion's "map" section and the session's bench.map hold it (format 1). */
-  std::string mapText() const {
+  std::string mapText(bool withView = true) const {
     auto num = [](float v) { return gsdf::detail::chainfile::number(v); };
     std::string s = "{\n  \"format\": " + std::to_string(bench::kMapFormat) + ",\n  \"nodes\": {";
     bool first = true;
@@ -779,7 +1087,17 @@ struct GsdfDsp {
       first = false;
     }
     s += "\n  }";
-    if (view_.saved)
+    if (!notes_.empty()) {
+      s += ",\n  \"notes\": [";
+      for (size_t i = 0; i < notes_.size(); ++i) {
+        const bench::Note& n = notes_[i];
+        s += std::string(i ? "," : "") + "\n    {\"id\": " + gsdf::JsonValue(n.id).toString() + ", \"x\": " +
+             num(n.x) + ", \"y\": " + num(n.y) + ", \"w\": " + num(n.w) + ", \"h\": " + num(n.h) +
+             ", \"text\": " + gsdf::JsonValue(n.text).toString() + "}";
+      }
+      s += "\n  ]";
+    }
+    if (withView && view_.saved)
       s += ",\n  \"view\": {\"zoom\": " + num(view_.zoom) + ", \"x\": " + num(view_.x) + ", \"y\": " +
            num(view_.y) + "}";
     return s + "\n}";
@@ -910,17 +1228,87 @@ private:
     return p;
   }
 
-  std::map<std::string, bench::MapPoint> laidOut() const {
+  long findNote(const std::string& id) const {
+    for (size_t i = 0; i < notes_.size(); ++i)
+      if (notes_[i].id == id) return (long) i;
+    return -1;
+  }
+
+  // Note `n` set to the box (x, y, w, h): at least the smallest size and at most the map, held inside the map.
+  static void heldNote(bench::Note& n, float x, float y, float w, float h) {
+    namespace ui = bench::ui;
+    n.w = std::max(ui::kNoteMinW, std::min(w, ui::kMapExtent));
+    n.h = std::max(ui::kNoteMinH, std::min(h, ui::kMapExtent));
+    n.x = std::max(0.0f, std::min(x, ui::kMapExtent - n.w));
+    n.y = std::max(0.0f, std::min(y, ui::kMapExtent - n.h));
+  }
+
+  // `want` for a block pasted or copied into `file`: itself when no block there has it (and it is not in or out), else
+  // its name without a trailing _<number> with _2, _3... the first unused.
+  static std::string freshId(const gsdf::ChainFile& file, const std::string& want) {
+    auto free = [&](const std::string& id) { return id != "in" && id != "out" && !bench::findBlock(file, id); };
+    if (free(want)) return want;
+    std::string base = want;
+    const size_t us = base.rfind('_');
+    if (us != std::string::npos && us > 0 && us + 1 < base.size() &&
+        base.find_first_not_of("0123456789", us + 1) == std::string::npos)
+      base.resize(us);
+    for (int k = 2;; ++k)
+      if (free(base + "_" + std::to_string(k))) return base + "_" + std::to_string(k);
+  }
+
+  // A wire's end with its node renamed through `fresh` (the port after the dot kept); an end naming no key of it as it was.
+  static std::string renamedEnd(const std::string& end, const std::map<std::string, std::string>& fresh) {
+    const std::string node = bench::nodeOfEnd(end);
+    const auto it = fresh.find(node);
+    return it == fresh.end() ? end : it->second + end.substr(node.size());
+  }
+
+  // The top-left of the boxes of `ids`.
+  bench::MapPoint topLeftOf(const std::vector<std::string>& ids) const {
+    bench::MapPoint c{1e30f, 1e30f};
+    for (const std::string& id : ids) c.x = std::min(c.x, nodePosition(id).x), c.y = std::min(c.y, nodePosition(id).y);
+    return c;
+  }
+
+  // Copy's comment line in `text`: each block's place relative to the group's top-left; empty when there is none.
+  static std::map<std::string, bench::MapPoint> placesIn(const std::string& text) {
+    std::map<std::string, bench::MapPoint> out;
+    const size_t tagLen = std::strlen(bench::kClipTag);
+    for (size_t at = 0; at < text.size();) {
+      size_t end = text.find('\n', at);
+      if (end == std::string::npos) end = text.size();
+      const size_t first = text.find_first_not_of(" \t", at);
+      if (first != std::string::npos && first < end && text.compare(first, tagLen, bench::kClipTag) == 0) {
+        const gsdf::CommentedJson j = gsdf::parseCommentedJson(text.substr(first + tagLen, end - first - tagLen));
+        if (!j.ok || !j.root.isObject()) return out;
+        for (const auto& m : j.root.members()) {
+          const gsdf::JsonValue& v = m.second;
+          if (!v.isArray() || v.size() != 2 || !v.at(0).isNumber() || !v.at(1).isNumber()) continue;
+          const float dx = v.at(0).asFloat(), dy = v.at(1).asFloat();
+          if (std::isfinite(dx) && std::isfinite(dy)) out[m.first] = bench::MapPoint{dx, dy};
+        }
+        return out;
+      }
+      at = end + 1;
+    }
+    return out;
+  }
+
+  std::map<std::string, bench::MapPoint> laidOut() const { return laidOutOf(model_); }
+
+  // The same for any graph `file`: where its nodes go.
+  std::map<std::string, bench::MapPoint> laidOutOf(const gsdf::ChainFile& file) const {
     namespace ui = bench::ui;
     // Columns: in 0; a block one past the furthest node wired into it (signal order sees every source first); out
     // one past the furthest block.
     std::map<std::string, int> column = {{"in", 0}};
     int last = 0;
-    const std::vector<std::string> order = bench::signalOrder(model_);
+    const std::vector<std::string> order = bench::signalOrder(file);
     std::vector<std::string> placed = {"in"};
     for (const std::string& id : order) {
       int c = 1;
-      for (const gsdf::ChainWire& w : model_.wires) {
+      for (const gsdf::ChainWire& w : file.wires) {
         if (bench::blockOfSink(w.to) != id) continue;
         const auto from = column.find(bench::nodeOfEnd(w.from));
         if (from != column.end()) c = std::max(c, from->second + 1);
@@ -930,7 +1318,7 @@ private:
       placed.push_back(id);
     }
     // A block left out of the signal order (only a loop does that, which no graph the Bench holds has) goes in 1.
-    for (const gsdf::ChainBlock& b : model_.blocks)
+    for (const gsdf::ChainBlock& b : file.blocks)
       if (!column.count(b.id)) {
         column[b.id] = 1;
         last = std::max(last, 1);
@@ -941,7 +1329,7 @@ private:
     const int columns = last + 2;
     std::vector<float> width((size_t) columns, 0.0f), tallest((size_t) columns, 0.0f);
     for (const std::string& id : placed) {
-      const bench::MapPoint size = bench::nodeSize(model_, list_, id);
+      const bench::MapPoint size = bench::nodeSize(file, list_, id);
       const size_t c = (size_t) column[id];
       width[c] = std::max(width[c], size.x);
       tallest[c] = std::max(tallest[c], size.y);
@@ -992,17 +1380,81 @@ private:
   // is not one this Bench reads (and nothing changes).
   bool readMap(const gsdf::JsonValue& map) {
     if (!map.isObject() || map["format"].asInt(0) != bench::kMapFormat) return false;
-    positions_.clear();
     view_ = bench::MapView();
+    readPositions(map);
+    readNotes(map);
+    const gsdf::JsonValue& v = map["view"];
+    if (v.isObject()) setMapView(v["zoom"].asFloat(), v["x"].asFloat(), v["y"].asFloat());
+    return true;
+  }
+
+ // The notes of a map section: an entry that is not an object with a string text and finite numbers, or whose id is
+  // taken, is skipped. A map with no "notes" has none.
+  void readNotes(const gsdf::JsonValue& map) {
+    notes_.clear();
+    const gsdf::JsonValue& list = map["notes"];
+    if (!list.isArray()) return;
+    for (size_t i = 0; i < list.size(); ++i) {
+      const gsdf::JsonValue& e = list.at(i);
+      if (!e.isObject() || !e["text"].isString() || !e["id"].isString() || !e["x"].isNumber() ||
+          !e["y"].isNumber() || !e["w"].isNumber() || !e["h"].isNumber())
+        continue;
+      bench::Note n;
+      n.id = e["id"].asString();
+      n.text = e["text"].asString();
+      const float x = e["x"].asFloat(), y = e["y"].asFloat(), w = e["w"].asFloat(), h = e["h"].asFloat();
+      if (n.id.empty() || findNote(n.id) >= 0 || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) ||
+          !std::isfinite(h))
+        continue;
+      heldNote(n, x, y, w, h);
+      notes_.push_back(n);
+    }
+  }
+
+  // The positions of a map section's "nodes" for the nodes the graph has; nodes it lacks placed.
+  void readPositions(const gsdf::JsonValue& map) {
+    positions_.clear();
     for (const auto& m : map["nodes"].members()) {
       const gsdf::JsonValue& p = m.second;
       if (!hasNode(m.first) || !p["x"].isNumber() || !p["y"].isNumber()) continue;
       const float x = p["x"].asFloat(), y = p["y"].asFloat();
       if (std::isfinite(x) && std::isfinite(y)) positions_[m.first] = held(m.first, bench::MapPoint{x, y});
     }
-    const gsdf::JsonValue& v = map["view"];
-    if (v.isObject()) setMapView(v["zoom"].asFloat(), v["x"].asFloat(), v["y"].asFloat());
     placeMissing();
+  }
+
+  // What an undo step holds: the chain's text, a NUL byte, the map without its view (the view is not an edit).
+  std::string snapshot() const {
+    std::string s = gsdf::chainText(model_, list_);
+    s.push_back('\0');
+    return s + mapText(false);
+  }
+
+  // Puts a snapshot back as commit installs an edit: the graph built and crossed over, the positions set, the view and
+  // openings_ left alone. False (nothing changed) when its chain does not read or build.
+  bool restore(const std::string& snap) {
+    const size_t cut = snap.find('\0');
+    if (cut == std::string::npos) return false;
+    const gsdf::ChainRead r = gsdf::readChain(snap.substr(0, cut), list_);
+    if (!r.ok) return false;
+    std::string why;
+    std::unique_ptr<gsdf::BlockChain> chain = gsdf::BlockChain::build(r.file, list_, &why);
+    if (!chain) return false;
+    model_ = r.file;
+    open_ = true;
+    refusal_.clear();
+    const gsdf::CommentedJson map = gsdf::parseCommentedJson(snap.substr(cut + 1));
+    if (map.ok) {
+      readPositions(map.root);
+      readNotes(map.root);
+    } else {
+      placeMissing();
+      notes_.clear();
+    }
+    live_.install(std::move(chain));
+    ++serial_;
+    dirty_.store(true, std::memory_order_release);
+    collect();
     return true;
   }
 
@@ -1010,6 +1462,7 @@ private:
   void readCompanionMap() {
     std::vector<uint8_t> bytes;
     view_ = bench::MapView();
+    notes_.clear();
     if (bench::readBytes(bench::extrasPathOf(path_), bytes)) {
       const gsdf::CommentedJson doc = gsdf::parseCommentedJson(std::string(bytes.begin(), bytes.end()));
       if (doc.ok && doc.root.isObject() && readMap(doc.root["map"])) return;
@@ -1060,7 +1513,11 @@ private:
   gsdf::ChainFile model_;  // main thread: what the window shows and saving writes
   std::map<std::string, std::string> renamed_;
   std::map<std::string, bench::MapPoint> positions_;  // main thread: the map, by node id
+  std::vector<bench::Note> notes_;                    // main thread: the owner's sticky notes, in the order made
   bench::MapView view_;
+  gsdf::UndoHistory history_;  // main thread: 64 steps (UndoHistory's default)
+  unsigned stepDepth_ = 0;
+  std::string stepBefore_, stepLabel_;
   std::string path_, refusal_;
   unsigned serial_ = 0, openings_ = 0;
   bool open_ = false;
@@ -1352,8 +1809,9 @@ public:
     bar.setValue((float) gsdf::toNormalisedValue(row_, value), false);
     // The wheel is the map's (DeferToScroll: the canvas scrolls): a scroll over a bar pans or, with Mod, zooms, and
     // never moves a setting while the owner is only looking around; a wheel while dragging the bar is still the bar's.
-    bar.onDragStart = [this] { bar.held = true; repaint(); };
-    bar.onDragEnd = [this] { bar.held = false; repaint(); };
+    // A drag is one undo step: opened at the press, closed at the let-go, every move between is part of it.
+    bar.onDragStart = [this] { bar.held = true; dsp_.beginStep("setting"); repaint(); };
+    bar.onDragEnd = [this] { dsp_.endStep(); bar.held = false; repaint(); };
     bar.onHover = [this] { repaint(); };
     bar.onValueChange = [this](float n) { apply((float) gsdf::toPlainValue(row_, n), false); };
     box.setFont(num);
@@ -1458,6 +1916,7 @@ constexpr const char* kBlockDrag = "block:";
 enum class NodeKind { In, Out, Block };
 
 class Map;
+class NoteBox;
 
 /** One node's box on the map: a 1px box, its lowercase name on the title row (a block's bypass switch at its right),
  *  a block's settings inside. The ports and the wires are the map's (they reach outside the box). Presses that are
@@ -1562,6 +2021,106 @@ private:
   const gfx::Font* small_ = nullptr;
 };
 
+/** A sticky note's words while they are written: several lines over the note's inside (gfx::TextArea, where Return is a
+ *  new line). The note's bottom-right grip square is not this field's: a press there is the note's. */
+class NoteText : public gfx::TextArea {
+public:
+  bool hitTestPoint(gfx::Point p) const override {
+    const gfx::Point q = localToParent(p);
+    const gfx::Rect box = parent() ? parent()->localBounds() : gfx::Rect();
+    return !(q.x >= box.w - kRowCtl && q.y >= box.h - kRowCtl);
+  }
+};
+
+/** One sticky note on the map: a 1px dim outline (the product colour when selected), the owner's words as typed in the
+ *  word font, a kPortW-square grip in the bottom-right corner. A press anywhere but the grip selects and moves it, the
+ *  grip resizes it, a double click writes in it (the words are a NoteText over its inside until the focus leaves). */
+class NoteBox : public gfx::Widget {
+public:
+  NoteBox(Map& map, std::string id) : map_(map), id_(std::move(id)) {
+    setWantsKeyboardFocus(true);  // the map's keys reach the map from a pressed note
+    area.setVisible(false);
+    area.onFocusLost = [this](const std::string& t) { editEnded(t); };
+    addChild(&area);
+  }
+
+  const std::string& id() const { return id_; }
+  const std::string& text() const { return text_; }
+  /** The words as the model has them; left alone while they are being written. */
+  void setText(const std::string& t) {
+    if (editing_ || t == text_) return;
+    text_ = t;
+    repaint();
+  }
+  bool editing() const { return editing_; }
+  bool resizing() const { return resizing_; }
+
+  void setSelected(bool s) {
+    if (s == selected_) return;
+    selected_ = s;
+    repaint();
+  }
+  bool selected() const { return selected_; }
+
+  /** The grip: a kRowCtl square on the corner (--row-ctl, as the ports' reach), in this note's coordinates. */
+  gfx::Rect gripReach() const {
+    const gfx::Rect r = localBounds();
+    return gfx::Rect(r.w - kRowCtl, r.h - kRowCtl, kRowCtl, kRowCtl);
+  }
+  /** The words' box: the field's inside (kGap in from the edge; the field keeps its own padding), so the words do not
+   *  move when the field opens. */
+  gfx::Rect wordsBox() const {
+    return localBounds().reduced(kGap).reduced(gfx::TextArea::kPadding, 4.0f);  // TextArea::innerBounds: 4 top and bottom
+  }
+
+  /** Opens the words for writing: the field over the inside, focused, the caret after the text. */
+  void beginEdit() {
+    if (editing_) return;
+    editing_ = true;
+    area.setText(text_);
+    area.setVisible(true);
+    if (gfx::MouseRouter* r = gfx::routerFor(&area)) r->setFocus(&area);
+    repaint();
+  }
+
+  void resized() override { area.setBounds(localBounds().reduced(kGap)); }
+  bool hitTestPoint(gfx::Point p) const override;
+  bool keyPressed(const gfx::KeyPress& key) override {
+    if (!editing_ || !key.is(gfx::KeyPress::Escape)) return false;
+    // The focus to the note itself: the field loses it, which commits the words and closes the field.
+    if (gfx::MouseRouter* r = gfx::routerFor(this)) r->setFocus(this);
+    return true;
+  }
+
+  void paint(gfx::Graphics& g) override {
+    const gfx::Rect r = localBounds();
+    const gfx::Colour ink = selected_ ? live() : dim();
+    fillBox(g, r, ground());
+    ui::outline(g, r, ink);
+    fillBox(g, gfx::Rect(r.w - kPortW, r.h - kPortW, kPortW, kPortW), ink);
+    if (editing_) return;
+    g.setColour(bone());
+    font().drawWrapped(g, text_, wordsBox(), gfx::Justify::Left);
+  }
+
+  void mouseDown(const gfx::MouseEvent& e) override;
+  void mouseDrag(const gfx::MouseEvent& e) override;
+  void mouseUp(const gfx::MouseEvent& e) override;
+  void contextMenu(const gfx::MouseEvent& e) override;
+
+  NoteText area;
+  gfx::ComponentDragger dragger;
+
+private:
+  void editEnded(const std::string& text);
+
+  Map& map_;
+  std::string id_, text_;
+  bool selected_ = false, editing_ = false, resizing_ = false;
+  gfx::Rect startBounds_;
+  gfx::Point startRoot_;
+};
+
 /** The map's content: every node's box as a child, drawn over the wires and the port tabs this paints. It takes a
  *  press only on a port or a wire (empty space falls through to the canvas, which pans), and a block dragged in from
  *  the list. */
@@ -1599,6 +2158,79 @@ private:
   Map& map_;
 };
 
+/** The search field: a one-line gfx::TextEditor drawn with a bone outline whether it has the focus or not (the product
+ *  colour is for the top match, not the caret's field). */
+class SearchField : public gfx::TextEditor {
+public:
+  void paint(gfx::Graphics& g) override {
+    gfx::TextEditor::paint(g);
+    ui::outline(g, localBounds(), bone());
+  }
+};
+
+/** The block search (N, or "search blocks…" in the map's menu): the field one kRowCtl row high and kBoxW wide, the
+ *  matches under it one kRowCtl row each, the top one in the product colour. The Map decides which matches there are
+ *  and how many fit; this draws them and tells which was picked. A child of the Map, in view coordinates. */
+class SearchBox : public gfx::Widget {
+public:
+  /** One listed match: the block type's id and the words shown. */
+  struct Row {
+    std::string type, label;
+  };
+
+  SearchBox(const gfx::Font& font) : font_(font) {
+    setWantsKeyboardFocus(true);  // a press on a row takes the focus from the field: it must not close the box first
+    setVisible(false);
+    addChild(&field);
+  }
+
+  SearchField field;
+  /** A listed row was pressed, or Return was pressed over the top one. */
+  std::function<void(const std::string& type)> onPick;
+  /** Escape was pressed. */
+  std::function<void()> onEscape;
+
+  /** The rows listed under the field (as many as fit; the Map cut the list). */
+  void setRows(std::vector<Row> rows) {
+    rows_ = std::move(rows);
+    repaint();
+  }
+  const std::vector<Row>& rows() const { return rows_; }
+  /** Whether `c` is this box or inside it (the field, or the box itself holding the focus after a row's press). */
+  bool owns(const gfx::Component* c) const {
+    for (; c; c = c->parent())
+      if (c == this) return true;
+    return false;
+  }
+
+  void resized() override { field.setBounds({0.0f, 0.0f, localBounds().w, kRowCtl}); }
+  bool hitTestPoint(gfx::Point p) const override { return localBounds().contains(p); }
+  bool keyPressed(const gfx::KeyPress& key) override {
+    // The field takes every letter first; Escape is the one key it leaves for whatever contains it.
+    if (!key.is(gfx::KeyPress::Escape)) return false;
+    if (onEscape) onEscape();
+    return true;
+  }
+  void mouseDown(const gfx::MouseEvent& e) override {
+    const int row = (int) std::floor((e.position.y - kRowCtl) / kRowCtl);
+    if (e.position.y >= kRowCtl && row >= 0 && (size_t) row < rows_.size() && onPick) onPick(rows_[(size_t) row].type);
+  }
+  void paint(gfx::Graphics& g) override {
+    const gfx::Rect r = localBounds();
+    fillBox(g, r, ground());
+    ui::outline(g, r, bone());
+    for (size_t i = 0; i < rows_.size(); ++i) {
+      g.setColour(i == 0 ? live() : bone());
+      font_.drawIn(g, rows_[i].label, gfx::Rect(kGap, kRowCtl * (float) (i + 1), r.w - 2.0f * kGap, kRowCtl),
+                   gfx::Justify::Left);
+    }
+  }
+
+private:
+  const gfx::Font& font_;
+  std::vector<Row> rows_;
+};
+
 /** The graph as a map (gfx::ZoomCanvas): in, out and a box per block where the model puts them, the wires between
  *  their ports. Wires are dragged from an output to an input; boxes and wires are selected, moved, deleted and
  *  bypassed here; every edit goes to GsdfDsp and the map is then rebuilt from its model. */
@@ -1612,17 +2244,109 @@ public:
     bool valid() const { return index >= 0; }
   };
 
-  Map(GsdfDsp& dsp, const Fonts& fonts) : dsp_(dsp), fonts_(fonts), content_(*this) {
+  Map(GsdfDsp& dsp, const Fonts& fonts) : dsp_(dsp), fonts_(fonts), content_(*this), search_(fonts.word) {
     content_.setBounds({0.0f, 0.0f, kMapExtent, kMapExtent});
     setContent(&content_);
     content_.setInterceptsMouse(true);  // on a port or a wire only (MapContent::hitTestPoint)
     addChild(&minimap_);                // over the content: the map's own corner
+    addChild(&lasso_);                  // the selection box, over everything, never taking the mouse
+    addChild(&search_);                 // the block search, over the selection box; hidden until N
+    search_.field.onTextChange = [this](const std::string&) { searchChanged(); };
+    search_.field.onReturn = [this](const std::string&) { searchReturned(); };
+    search_.field.onFocusLost = [this](const std::string&) { searchFocusLost(); };
+    search_.onPick = [this](const std::string& type) { searchPicked(type); };
+    search_.onEscape = [this] { closeSearch(); };
+    lasso_.onLassoChanged = [this](const gfx::Rect& area, bool) { lassoChanged(area); };
+    clipSet = [](const std::string& text) { return gfx::Clipboard::setText(text); };
+    clipGet = [](std::string* text) { return gfx::Clipboard::getText(text); };
     selection_.onChange = [this] { selectionChanged(); };
+    registerCommands();
     onViewChanged = [this] {
       if (!fitting_) autoFit_ = false;  // the owner moved the view: it stays where they put it
       const gfx::Point tl = viewToContent({0.0f, 0.0f});
       dsp_.setMapView(zoom(), tl.x, tl.y);
     };
+  }
+
+  /** The map's commands, by id. The ids are never renumbered and later plans append to the end: a saved mapping
+   *  names a command by its id (gsdf::CommandInfo::id). */
+  enum Cmd {
+    kUndo = 1, kRedo = 2, kTidy = 3, kMinimap = 4, kRemove = 5, kBypass = 6, kFitAll = 7,
+    kSelectAll = 8, kCopy = 9, kCut = 10, kPaste = 11, kDuplicate = 12, kAddNote = 13, kSearch = 14
+  };
+  /** The map's keys and what they run: the one table the keyboard and the right-click menu both go through. */
+  gsdf::CommandManager& commands() { return commands_; }
+  /** A command run by id as a menu item runs it: its enabled state read afresh, then invoked. False: it cannot run now. */
+  bool invokeCommand(int id) {
+    enableCommands();
+    return commands_.invoke(id);
+  }
+  /** The id of the menu item that runs command `cmd` (the block types are items 1..N): what a test looks for in an open
+   *  menu to prove a command has a mouse way. */
+  static constexpr int menuItemOf(int cmd) { return kCommandItem + cmd; }
+
+  /** The clipboard the copy, cut and paste commands use: the system's by default; a test installs an in-memory pair so
+   *  it never touches the owner's. */
+  std::function<bool(const std::string&)> clipSet;
+  std::function<bool(std::string*)> clipGet;
+
+  /** The pointer is at `rootPos` (the window's coordinates): where a key's paste goes while it is over the map. */
+  void pointerMoved(gfx::Point rootPos) {
+    pointer_ = rootPos;
+    const gfx::Point p = rootToLocal(rootPos);
+    pointerOver_ = localBounds().contains(p);
+  }
+
+  // ── The block search (N) ──
+
+  bool searchOpen() const { return searchOpen_; }
+  SearchBox& searchBox() { return search_; }
+  /** The typed text, and the ids of every block type it matches (the top one first), not cut to what fits. */
+  std::string searchText() const { return search_.field.getText(); }
+  const std::vector<std::string>& searchMatches() const { return searchMatches_; }
+  /** Where the block goes, map units. */
+  gfx::Point searchAt() const { return searchAt_; }
+
+  /** The block types matching `text`, case-insensitively, on the spoken label or the id: those starting with it first,
+   *  then those containing it, each group in block-list order. Empty text matches every type. */
+  std::vector<std::string> matchBlocks(const std::string& text) const {
+    const std::string want = spoken(text);  // lowercase, "_" as a space: "Tanh_Sat" finds "tanh saturator"
+    std::vector<std::string> starts, contains;
+    for (const gsdf::BlockType* t : dsp_.blockTypes()) {
+      const std::string names[] = {spoken(t->label), spoken(t->id)};
+      bool first = false, any = false;
+      for (const std::string& n : names) {
+        const size_t at = n.find(want);
+        any = any || at != std::string::npos;
+        first = first || at == 0;
+      }
+      if (first) starts.push_back(t->id);
+      else if (any) contains.push_back(t->id);
+    }
+    starts.insert(starts.end(), contains.begin(), contains.end());
+    return starts;
+  }
+
+  /** The search box opened with its field's top-left at `viewAt` (view units, moved to stay inside the map); a block
+   *  chosen goes at `viewAt` too, as a drop there would. */
+  void openSearch(gfx::Point viewAt) {
+    if (!dsp_.isOpen()) return;
+    searchAt_ = viewToContent(viewAt);
+    searchView_ = viewAt;
+    searchOpen_ = true;
+    search_.field.setText("");
+    searchChanged();
+    search_.setVisible(true);
+    if (gfx::MouseRouter* r = gfx::routerFor(this)) r->setFocus(&search_.field);
+  }
+  void closeSearch() {
+    if (!searchOpen_) return;
+    searchOpen_ = false;
+    search_.setVisible(false);
+    // The keys go back to the map; the field losing the focus finds the box already closed.
+    if (gfx::MouseRouter* r = gfx::routerFor(this))
+      if (search_.owns(r->focused())) r->setFocus(this);
+    repaint();
   }
 
   /** Told after the selection changed (the window updates its extras view). */
@@ -1660,9 +2384,31 @@ public:
       const MapPoint p = dsp_.nodePosition(id), size = nodeSize(file, dsp_.blockTypes(), id);
       if (!n->dragger.isDragging()) n->setBounds({p.x, p.y, size.x, size.y});
     }
+    // The notes: a box each, under the node boxes (a new one goes to the back of the content's children).
+    const std::vector<Note>& notes = dsp_.isOpen() ? dsp_.notes() : noNotes();
+    for (auto it = noteBoxes_.begin(); it != noteBoxes_.end();) {
+      const bool there = std::any_of(notes.begin(), notes.end(), [&](const Note& n) { return n.id == it->first; });
+      if (there) {
+        ++it;
+      } else {
+        content_.removeChild(it->second.get());
+        it = noteBoxes_.erase(it);
+      }
+    }
+    for (const Note& note : notes) {
+      std::unique_ptr<NoteBox>& b = noteBoxes_[note.id];
+      if (!b) {
+        b.reset(new NoteBox(*this, note.id));
+        content_.addChild(b.get());
+        content_.moveChildToBack(b.get());
+      }
+      b->setText(note.text);
+      if (!b->dragger.isDragging() && !b->resizing()) b->setBounds({note.x, note.y, note.w, note.h});
+    }
     std::vector<std::string> kept;
     for (const std::string& key : selection_.items())
-      if (isWireKey(key) ? hasWire(key) : nodes_.count(key) > 0) kept.push_back(key);
+      if (isWireKey(key) ? hasWire(key) : isNoteKey(key) ? noteBoxes_.count(noteIdOf(key)) > 0 : nodes_.count(key) > 0)
+        kept.push_back(key);
     selection_.setSelection(kept);
     showSelection();
     content_.repaint();
@@ -1700,6 +2446,7 @@ public:
   gfx::Rect miniSpan() const {
     gfx::Rect a = viewRect();
     for (const auto& n : nodes_) a = a.united(n.second->bounds());
+    for (const auto& n : noteBoxes_) a = a.united(n.second->bounds());
     return a;
   }
   gfx::Rect viewRect() const {
@@ -1723,6 +2470,15 @@ public:
     return it == nodes_.end() ? nullptr : it->second.get();
   }
   const std::map<std::string, std::unique_ptr<NodeBox>>& nodes() const { return nodes_; }
+  NoteBox* noteBox(const std::string& id) {
+    const auto it = noteBoxes_.find(id);
+    return it == noteBoxes_.end() ? nullptr : it->second.get();
+  }
+  const std::map<std::string, std::unique_ptr<NoteBox>>& noteBoxes() const { return noteBoxes_; }
+  /** A note's selection key: "note:<id>". */
+  static std::string noteKey(const std::string& id) { return "note:" + id; }
+  static bool isNoteKey(const std::string& key) { return key.compare(0, 5, "note:") == 0; }
+  static std::string noteIdOf(const std::string& key) { return key.substr(5); }
   MapContent& mapContent() { return content_; }
   const gfx::SelectedItemSet<std::string>& selection() const { return selection_; }
   static std::string wireKey(const std::string& from, const std::string& to) { return "wire:" + from + ">" + to; }
@@ -1730,7 +2486,7 @@ public:
   /** The last selected block, or empty (what a double click in the list inserts after). */
   std::string selectedBlock() const {
     for (auto it = selection_.items().rbegin(); it != selection_.items().rend(); ++it)
-      if (!isWireKey(*it) && *it != "in" && *it != "out") return *it;
+      if (!isWireKey(*it) && !isNoteKey(*it) && *it != "in" && *it != "out") return *it;
     return std::string();
   }
   void selectOnly(const std::string& key) { selection_.selectOnly(key); }
@@ -1946,36 +2702,39 @@ public:
     edited();
   }
 
-  void boxPressed(NodeBox& n, const gfx::MouseEvent& e) {
-    collapseOnUp_ = selection_.addToSelectionOnMouseDown(n.id(), e.shiftDown);
-    moved_ = false;
-    for (const std::string& key : selection_.items())
-      if (NodeBox* m = node(key)) m->dragger.startDraggingComponent(m, e);
-  }
+  void boxPressed(NodeBox& n, const gfx::MouseEvent& e) { pressed(n.id(), e); }
   void boxDragged(NodeBox& n, const gfx::MouseEvent& e) {
-    if (!moved_ && n.dragger.distanceFrom(e) <= kDragStart) return;
-    moved_ = true;
-    for (const std::string& key : selection_.items())
-      if (NodeBox* m = node(key)) m->dragger.dragComponent(m, e, gfx::Rect(0.0f, 0.0f, kMapExtent, kMapExtent));
+    if (!dragMoved(n.dragger, e)) return;
     spliceKey_ = spliceTarget(n, e);  // lit while held over it
     content_.repaint();               // the wires follow
   }
-  void boxReleased(NodeBox& n, const gfx::MouseEvent& e) {
-    const std::string splice = moved_ ? spliceTarget(n, e) : std::string();
-    for (const std::string& key : selection_.items())
-      if (NodeBox* m = node(key)) {
-        if (moved_) dsp_.setNodePosition(key, m->bounds().x, m->bounds().y);
-        m->dragger.endDrag();
-      }
-    if (collapseOnUp_) selection_.addToSelectionOnMouseUp(n.id(), e.shiftDown, moved_);
-    moved_ = collapseOnUp_ = false;
-    spliceKey_.clear();
-    if (!splice.empty()) {
-      const size_t arrow = splice.find('>', 5);
-      dsp_.spliceBetween(n.id(), splice.substr(5, arrow - 5), splice.substr(arrow + 1));
-      edited();
-    }
-    content_.repaint();
+  void boxReleased(NodeBox& n, const gfx::MouseEvent& e) { moveEnded(n.id(), &n, e); }
+  // A note is pressed, dragged and let go as a box is: they move together, past kDragStart.
+  void notePressed(NoteBox& n, const gfx::MouseEvent& e) { pressed(noteKey(n.id()), e); }
+  void noteDragged(NoteBox& n, const gfx::MouseEvent& e) {
+    if (dragMoved(n.dragger, e)) content_.repaint();
+  }
+  void noteReleased(NoteBox& n, const gfx::MouseEvent& e) { moveEnded(noteKey(n.id()), nullptr, e); }
+  /** The grip pressed: the note alone is selected (kept when it already is). */
+  void noteGripPressed(NoteBox& n) {
+    if (!selection_.isSelected(noteKey(n.id()))) selection_.selectOnly(noteKey(n.id()));
+  }
+  /** The grip let go: the note's size (and place) into the model, one step. */
+  void noteResized(NoteBox& n) {
+    const gfx::Rect b = n.bounds();
+    dsp_.setNoteBounds(n.id(), b.x, b.y, b.w, b.h);
+    edited();
+  }
+  /** A note's words written (its field lost the focus): into the model, one step. */
+  void noteWritten(const std::string& id, const std::string& text) {
+    dsp_.setNoteText(id, text);
+    edited();
+  }
+  /** Adds a note with its top-left at `at` (map units) and selects it. */
+  void addNoteAt(gfx::Point at) {
+    const std::string id = dsp_.addNote(MapPoint{at.x, at.y});
+    if (!id.empty()) selection_.selectOnly(noteKey(id));
+    edited();
   }
   /** The wire an unwired block dragged alone would be spliced into, let go with the pointer at `e` (Blender's and
    *  Unreal's drop-a-node-on-a-wire), as its key, or empty. */
@@ -1992,17 +2751,22 @@ public:
   /** Delete / Backspace: the selected wires, then the selected blocks with their wires (in and out stay). */
   void removeSelected() {
     const std::vector<std::string> keys = selection_.items();
+    const bool onlyNotes = std::all_of(keys.begin(), keys.end(), [](const std::string& k) { return isNoteKey(k); });
+    GsdfDsp::StepScope step(dsp_, onlyNotes ? "remove note" : "remove");
+    for (const std::string& key : keys)
+      if (isNoteKey(key)) dsp_.removeNote(noteIdOf(key));
     for (const std::string& key : keys)
       if (isWireKey(key)) {
         const size_t arrow = key.find('>', 5);
         dsp_.disconnect(key.substr(5, arrow - 5), key.substr(arrow + 1));
       }
     for (const std::string& key : keys)
-      if (!isWireKey(key) && key != "in" && key != "out") dsp_.removeBlock(key);
+      if (!isWireKey(key) && !isNoteKey(key) && key != "in" && key != "out") dsp_.removeBlock(key);
     edited();
   }
   /** Mod+B: each selected block's bypass flipped. */
   void flipSelectedBypass() {
+    GsdfDsp::StepScope step(dsp_, "bypass");
     for (const std::string& key : selection_.items())
       if (NodeBox* n = node(key))
         if (n->kind() == NodeKind::Block) dsp_.setBypass(key, !n->bypassed());
@@ -2020,11 +2784,25 @@ public:
   void itemDragMove(const gfx::DragSource&, gfx::Point position) override { dragOver(viewToContent(position)); }
   void itemDragExit(const gfx::DragSource&) override { dragGone(); }
 
+  // Shift and a drag on empty space draws a selection box instead of panning; what it touches joins the selection.
   void mouseDown(const gfx::MouseEvent& e) override {
-    ZoomCanvas::mouseDown(e);
     emptyDown_ = e.position;
+    if (e.shiftDown) {
+      lassoBase_ = selection_.items();
+      lasso_.beginLasso(e.position, true);
+      return;
+    }
+    ZoomCanvas::mouseDown(e);
+  }
+  void mouseDrag(const gfx::MouseEvent& e) override {
+    if (lasso_.isActive()) lasso_.dragLasso(e.position);
+    else ZoomCanvas::mouseDrag(e);
   }
   void mouseUp(const gfx::MouseEvent& e) override {
+    if (lasso_.isActive()) {
+      lasso_.endLasso();
+      return;
+    }
     ZoomCanvas::mouseUp(e);
     // A click on empty space (not a pan) clears the selection.
     if (std::hypot(e.position.x - emptyDown_.x, e.position.y - emptyDown_.y) <= kDragStart) selection_.deselectAll();
@@ -2042,21 +2820,41 @@ public:
       if (onEdited) onEdited();
     });
   }
-  /** A block: bypass it or bring it back, remove it; in and out have nothing to change. */
+  /** A block (selected alone first when it is not selected already): bypass, copy, cut, duplicate and remove act on the
+   *  whole selection, through the commands the keys run; in and out have nothing to change. */
   void boxMenu(NodeBox& n, const gfx::MouseEvent& e) {
     if (n.kind() != NodeKind::Block) return;
-    enum { kBypass = 1, kRemove };
+    if (!selection_.isSelected(n.id())) selection_.selectOnly(n.id());
+    enableCommands();
     gfx::PopupMenu m;
-    m.addItem(kBypass, n.bypassed() ? "put back in the sound" : "bypass");
-    m.addItem(kRemove, "remove");
+    m.addItem(kCommandItem + kBypass, n.bypassed() ? "put back in the sound" : "bypass");
+    m.addItem(kCommandItem + kCopy, "copy");
+    m.addItem(kCommandItem + kCut, "cut");
+    m.addItem(kCommandItem + kDuplicate, "duplicate");
+    m.addSeparator();
+    m.addItem(kCommandItem + kRemove, "remove");
+    menu_.show(n, m, gfx::Rect(e.position.x, e.position.y, 1.0f, 1.0f), [this](int c) {
+      if (c <= kCommandItem) return;
+      enableCommands();
+      commands_.invoke(c - kCommandItem);
+    });
+  }
+  /** A note (selected alone first when it is not selected already): write in it, or remove it with the selection. */
+  void noteMenu(NoteBox& n, const gfx::MouseEvent& e) {
+    if (!selection_.isSelected(noteKey(n.id()))) selection_.selectOnly(noteKey(n.id()));
+    enableCommands();
+    gfx::PopupMenu m;
+    m.addItem(1, "edit text");
+    m.addSeparator();
+    m.addItem(kCommandItem + kRemove, "remove");
     const std::string id = n.id();
     menu_.show(n, m, gfx::Rect(e.position.x, e.position.y, 1.0f, 1.0f), [this, id](int c) {
-      NodeBox* box = node(id);
-      if (!box) return;
-      if (c == kBypass) dsp_.setBypass(id, !box->bypassed());
-      else if (c == kRemove) dsp_.removeBlock(id);
-      else return;
-      edited();
+      if (c == 1) {
+        if (NoteBox* b = noteBox(id)) b->beginEdit();
+      } else if (c > kCommandItem) {
+        enableCommands();
+        commands_.invoke(c - kCommandItem);
+      }
     });
   }
   /** On a wire: take it away. On empty map: a block of any type added there (into the wire under it, as a drop). */
@@ -2078,21 +2876,10 @@ public:
   void contextMenu(const gfx::MouseEvent& e) override { addMenu(*this, e.position, viewToContent(e.position)); }
 
   bool keyPressed(const gfx::KeyPress& key) override {
-    // M (no modifier): the minimap shown or hidden (FL Studio's Patcher: M).
-    if (!key.ctrlDown && !key.altDown && (key.character == 'm' || key.character == 'M')) {
-      showMinimap(!minimapShown());
-      return true;
-    }
-    if (!key.ctrlDown && !key.altDown && (key.is(gfx::KeyPress::Delete) || key.is(gfx::KeyPress::Backspace))) {
-      if (selection_.isEmpty()) return false;
-      removeSelected();
-      return true;
-    }
-    // Mod (KeyPress::ctrlDown: Cmd on macOS, Ctrl elsewhere) + B.
-    if (key.ctrlDown && !key.altDown && (key.character == 'b' || key.character == 'B')) {
-      flipSelectedBypass();
-      return true;
-    }
+    // The command table first (a disabled command leaves its key to whatever comes next), then the canvas's own zoom
+    // keys (= - 0).
+    enableCommands();
+    if (commands_.keyPressed(key)) return true;
     return ZoomCanvas::keyPressed(key);
   }
 
@@ -2147,6 +2934,7 @@ public:
       return Hint{"wire", endName(dragFrom_), "let go on an input to wire it"};
     }
     for (gfx::Component* c = source; c && c != this; c = c->parent()) {
+      if (c == &search_) return Hint{"search", "", "type to find a block, return adds it, escape closes"};
       if (const SettingLine* l = dynamic_cast<const SettingLine*>(c)) return l->hint();
       if (c->parent() && dynamic_cast<const Switch*>(c)) {
         const NodeBox* n = dynamic_cast<const NodeBox*>(c->parent());
@@ -2155,11 +2943,16 @@ public:
                       n->bypassed() ? "click to put " + spoken(n->id()) + " back in the sound"
                                     : "click to take " + spoken(n->id()) + " out of the sound"};
       }
+      if (const NoteBox* note = dynamic_cast<const NoteBox*>(c)) {
+        const std::string& t = note->text();
+        return Hint{"note", t.substr(0, t.find('\n')),
+                    "double click to write, drag to move, the corner resizes, delete removes"};
+      }
       if (const NodeBox* n = dynamic_cast<const NodeBox*>(c)) {
         if (n->kind() == NodeKind::In) return Hint{"in", "", "the plugin's input: drag from a port to wire it"};
         if (n->kind() == NodeKind::Out) return Hint{"out", "", "the plugin's output: wire into it to hear it"};
         return Hint{spoken(n->id()), n->typeLabel() + (n->bypassed() ? ", bypassed" : ""),
-                    "drag the title to move it or onto a wire, delete removes it, mod+b bypasses it"};
+                    "drag the title to move it or onto a wire, delete removes it, mod+b bypasses it, mod+c copies, mod+d duplicates"};
       }
     }
     const gfx::Point m = viewToContent(p);
@@ -2173,10 +2966,79 @@ public:
     if (!w.empty()) return Hint{"wire", w.substr(5), "click to select it, delete or right click takes it away"};
     char z[16];
     std::snprintf(z, sizeof(z), "%.0f %%", zoom() * 100.0f);
-    return Hint{"map", z, "drag or middle drag to move around, mod+wheel zooms, mod+1 fits, m the minimap, right click adds"};
+    return Hint{"map", z,
+                "drag pans, shift drag selects, mod+wheel zooms, mod+1 fits, m the minimap, o tidies, n searches, "
+                "right click adds"};
   }
 
 private:
+  static const std::vector<Note>& noDefaultNotes() {
+    static const std::vector<Note> none;
+    return none;
+  }
+  static const std::vector<Note>& noNotes() { return noDefaultNotes(); }
+
+  // What moves with a selected key: a node's box or a note's, and the dragger that holds its start.
+  struct Mover {
+    gfx::Component* component = nullptr;
+    gfx::ComponentDragger* dragger = nullptr;
+  };
+  Mover mover(const std::string& key) {
+    if (isNoteKey(key)) {
+      NoteBox* b = noteBox(noteIdOf(key));
+      return b ? Mover{(gfx::Component*) b, &b->dragger} : Mover();
+    }
+    NodeBox* n = node(key);
+    return n ? Mover{n, &n->dragger} : Mover();
+  }
+  // A box or a note pressed: it joins or becomes the selection, and everything selected is held to move together.
+  void pressed(const std::string& key, const gfx::MouseEvent& e) {
+    collapseOnUp_ = selection_.addToSelectionOnMouseDown(key, e.shiftDown);
+    moved_ = false;
+    for (const std::string& k : selection_.items()) {
+      const Mover m = mover(k);
+      if (m.component) m.dragger->startDraggingComponent(m.component, e);
+    }
+  }
+  // The selection dragged with the pointer, once it is past kDragStart from `lead`'s press. False while it is not.
+  bool dragMoved(gfx::ComponentDragger& lead, const gfx::MouseEvent& e) {
+    if (!moved_ && lead.distanceFrom(e) <= kDragStart) return false;
+    moved_ = true;
+    for (const std::string& k : selection_.items()) {
+      const Mover m = mover(k);
+      if (m.component) m.dragger->dragComponent(m.component, e, gfx::Rect(0.0f, 0.0f, kMapExtent, kMapExtent));
+    }
+    return true;
+  }
+  // The press of `leadKey` let go. `lead` (a node box, else null) may splice into a wire. The boxes and notes moved and
+  // a splice after them are one gesture, one undo step ("move note" when only notes moved).
+  void moveEnded(const std::string& leadKey, NodeBox* lead, const gfx::MouseEvent& e) {
+    const std::string splice = moved_ && lead ? spliceTarget(*lead, e) : std::string();
+    const std::vector<std::string> keys = selection_.items();
+    const bool onlyNotes = std::all_of(keys.begin(), keys.end(), [](const std::string& k) { return isNoteKey(k); });
+    dsp_.beginStep(onlyNotes ? "move note" : "move");
+    for (const std::string& key : keys) {
+      const Mover m = mover(key);
+      if (!m.component) continue;
+      if (moved_) {
+        const gfx::Rect b = m.component->bounds();
+        if (isNoteKey(key)) dsp_.setNoteBounds(noteIdOf(key), b.x, b.y, b.w, b.h);
+        else dsp_.setNodePosition(key, b.x, b.y);
+      }
+      m.dragger->endDrag();
+    }
+    if (collapseOnUp_) selection_.addToSelectionOnMouseUp(leadKey, e.shiftDown, moved_);
+    moved_ = collapseOnUp_ = false;
+    spliceKey_.clear();
+    if (lead && !splice.empty()) {
+      const size_t arrow = splice.find('>', 5);
+      dsp_.spliceBetween(lead->id(), splice.substr(5, arrow - 5), splice.substr(arrow + 1));
+    }
+    dsp_.endStep();
+    if (!splice.empty()) edited();
+    content_.repaint();
+  }
+
   const NodeBox* nodeOf(const std::string& id) const {
     const auto it = nodes_.find(id);
     return it == nodes_.end() ? nullptr : it->second.get();
@@ -2220,16 +3082,201 @@ private:
       if (nodeOfEnd(w.from) == id || nodeOfEnd(w.to) == id) return true;
     return false;
   }
-  // The block list as a menu at `at` in `on`, adding the chosen type with its title on `mapAt` (map units).
+  // The empty map's menu at `at` in `on`: mapMenu(), its choice made with the title of an added block on `mapAt`.
   void addMenu(gfx::Component& on, gfx::Point at, gfx::Point mapAt) {
+    menu_.show(on, mapMenu(), gfx::Rect(at.x, at.y, 1.0f, 1.0f), [this, mapAt](int c) { mapMenuChosen(c, mapAt); });
+  }
+
+  // The matches for the typed text, listed as many as fit under the field inside the map, the box kept inside it.
+  void searchChanged() {
+    searchMatches_ = matchBlocks(search_.field.getText());
+    const gfx::Rect r = localBounds();
+    const float x = std::max(0.0f, std::min(searchView_.x, r.w - kBoxW));
+    const float y = std::max(0.0f, std::min(searchView_.y, r.h - kRowCtl));
+    const int fit = std::max(0, (int) std::floor((r.h - y - kRowCtl) / kRowCtl));
+    std::vector<SearchBox::Row> rows;
+    for (size_t i = 0; i < searchMatches_.size() && (int) i < fit; ++i) {
+      const gsdf::BlockType* t = typeOf(dsp_.blockTypes(), searchMatches_[i]);
+      rows.push_back({searchMatches_[i], t ? spoken(t->label) : searchMatches_[i]});
+    }
+    search_.setRows(rows);
+    search_.setBounds({x, y, kBoxW, kRowCtl * (float) (1 + rows.size())});
+    repaint();
+  }
+  // Return: the top match is added where the box was opened and the box closes; with no match nothing happens.
+  void searchReturned() {
+    if (searchMatches_.empty()) return;
+    searchPicked(searchMatches_.front());
+  }
+  void searchPicked(const std::string& type) {
+    const gfx::Point at = searchAt_;
+    closeSearch();
+    addAt(type, at);
+  }
+  // The field lost the focus: to the box itself (a row was pressed, which picks it) it stays open, anywhere else it closes.
+  void searchFocusLost() {
+    if (!searchOpen_) return;
+    if (gfx::MouseRouter* r = gfx::routerFor(this))
+      if (search_.owns(r->focused())) return;
+    closeSearch();
+  }
+
+  // The table's commands (see Cmd), each run by a key or an item of the menu.
+  void registerCommands() {
+    using gsdf::Shortcut;
+    // Mod is KeyPress::ctrlDown: Cmd on macOS, Ctrl elsewhere.
+    commands_.registerCommand({kUndo, "undo", "edit"}, {Shortcut::fromCharacter('z')});
+    commands_.registerCommand({kRedo, "redo", "edit"}, {Shortcut::fromCharacter('z', true, true)});
+    commands_.registerCommand({kTidy, "tidy", "edit"}, {Shortcut::fromCharacter('o', false)});
+    // M: the minimap shown or hidden (FL Studio's Patcher: M).
+    commands_.registerCommand({kMinimap, "minimap", "view"}, {Shortcut::fromCharacter('m', false)});
+    commands_.registerCommand({kRemove, "remove", "edit"},
+                              {Shortcut::fromKeyCode(gfx::KeyPress::Delete), Shortcut::fromKeyCode(gfx::KeyPress::Backspace)});
+    commands_.registerCommand({kBypass, "bypass", "edit"}, {Shortcut::fromCharacter('b')});
+    commands_.registerCommand({kFitAll, "fit all", "view"}, {Shortcut::fromCharacter('1')});
+    commands_.registerCommand({kSelectAll, "select all", "edit"}, {Shortcut::fromCharacter('a')});
+    commands_.registerCommand({kCopy, "copy", "edit"}, {Shortcut::fromCharacter('c')});
+    commands_.registerCommand({kCut, "cut", "edit"}, {Shortcut::fromCharacter('x')});
+    commands_.registerCommand({kPaste, "paste", "edit"}, {Shortcut::fromCharacter('v')});
+    commands_.registerCommand({kDuplicate, "duplicate", "edit"}, {Shortcut::fromCharacter('d')});
+    // A sticky note at the pointer: no key (the owner's REQ-43 names none), the menu's item.
+    commands_.registerCommand({kAddNote, "add note", "edit"}, {});
+    // N: the block search at the pointer (FL Studio's Patcher has none; N is the node editors' add key).
+    commands_.registerCommand({kSearch, "search blocks", "edit"}, {Shortcut::fromCharacter('n', false)});
+    commands_.onInvoke = [this](int id) { run(id); };
+  }
+  // What each command does; the edits end in edited(), as every edit made here does.
+  void run(int id) {
+    switch (id) {
+      case kUndo: if (dsp_.undo()) edited(); break;
+      case kRedo: if (dsp_.redo()) edited(); break;
+      case kTidy: dsp_.tidy(); edited(); break;
+      case kMinimap: showMinimap(!minimapShown()); break;
+      case kRemove: removeSelected(); break;
+      case kBypass: flipSelectedBypass(); break;
+      case kFitAll: fitAll(); break;
+      case kSelectAll: selectAllBlocks(); break;
+      case kCopy: copySelected(); break;
+      case kCut: cutSelected(); break;
+      case kPaste: pasteAt(anchor()); break;
+      case kDuplicate: duplicateSelected(); break;
+      case kAddNote: addNoteAt(anchor()); break;
+      case kSearch: openSearch(viewAnchor()); break;
+      default: break;
+    }
+  }
+  // Which commands can run now: undo and redo with history, tidy with a graph open, remove and bypass with a selection.
+  void enableCommands() {
+    commands_.setEnabled(kUndo, dsp_.canUndo());
+    commands_.setEnabled(kRedo, dsp_.canRedo());
+    commands_.setEnabled(kTidy, dsp_.isOpen());
+    commands_.setEnabled(kAddNote, dsp_.isOpen());
+    commands_.setEnabled(kSearch, dsp_.isOpen());
+    commands_.setEnabled(kRemove, !selection_.isEmpty());
+    commands_.setEnabled(kBypass, !selection_.isEmpty());
+    commands_.setEnabled(kSelectAll, !dsp_.model().blocks.empty());
+    const bool blocks = !selectedBlocks().empty();
+    commands_.setEnabled(kCopy, blocks);
+    commands_.setEnabled(kCut, blocks);
+    commands_.setEnabled(kDuplicate, blocks);
+    commands_.setEnabled(kPaste, true);  // whatever the clipboard holds is read when it is pressed, and refused if not blocks
+  }
+
+  // The selected blocks (not wires, not in or out), in selection order.
+  std::vector<std::string> selectedBlocks() const {
+    std::vector<std::string> v;
+    for (const std::string& key : selection_.items())
+      if (!isWireKey(key) && !isNoteKey(key) && key != "in" && key != "out") v.push_back(key);
+    return v;
+  }
+  // Where a key's paste goes (map units): the pointer when it is over the map, else the view's centre.
+  gfx::Point anchor() const { return viewToContent(viewAnchor()); }
+  // ... in view units.
+  gfx::Point viewAnchor() const {
+    return pointerOver_ ? rootToLocal(pointer_) : gfx::Point{localBounds().w * 0.5f, localBounds().h * 0.5f};
+  }
+  void selectAllBlocks() {
+    std::vector<std::string> all;
+    for (const gsdf::ChainBlock& b : dsp_.model().blocks) all.push_back(b.id);
+    selection_.setSelection(all);
+  }
+  void copySelected() {
+    const std::string text = dsp_.copyText(selectedBlocks());
+    if (!text.empty() && clipSet) clipSet(text);
+  }
+  void cutSelected() {
+    std::string text;
+    const std::vector<std::string> gone = dsp_.cut(selectedBlocks(), &text);
+    if (gone.empty()) return;
+    if (clipSet) clipSet(text);
+    edited();
+  }
+  // The clipboard's blocks pasted with their top-left at `at` (map units); they become the selection.
+  void pasteAt(gfx::Point at) {
+    std::string text;
+    if (!clipGet || !clipGet(&text)) text.clear();
+    const std::vector<std::string> made = dsp_.paste(text, MapPoint{at.x, at.y});
+    if (!made.empty()) selection_.setSelection(made);
+    edited();
+  }
+  void duplicateSelected() {
+    const std::vector<std::string> made = dsp_.duplicate(selectedBlocks());
+    if (made.empty()) return;
+    selection_.setSelection(made);
+    edited();
+  }
+  // The selection box over `area` (view units): what it began with, and every node box it touches.
+  void lassoChanged(const gfx::Rect& area) {
+    const gfx::Point a = viewToContent({area.x, area.y}), b = viewToContent({area.right(), area.bottom()});
+    const gfx::Rect box(a.x, a.y, b.x - a.x, b.y - a.y);
+    std::vector<std::string> now = lassoBase_;
+    for (const auto& n : nodes_)
+      if (!box.intersection(n.second->bounds()).isEmpty() && std::find(now.begin(), now.end(), n.first) == now.end())
+        now.push_back(n.first);
+    for (const auto& n : noteBoxes_)
+      if (!box.intersection(n.second->bounds()).isEmpty() && std::find(now.begin(), now.end(), noteKey(n.first)) == now.end())
+        now.push_back(noteKey(n.first));
+    selection_.setSelection(now);
+  }
+
+  /** The empty map's menu: add any block, then tidy, fit all and the minimap, then undo and redo (each naming its
+   *  step, greyed when there is none). Block types are items 1..N, commands 1000 + Cmd: the block list has far
+   *  fewer than 1000 types, so the ranges cannot meet. */
+  gfx::PopupMenu mapMenu() const {
     gfx::PopupMenu m;
     const std::vector<const gsdf::BlockType*>& types = dsp_.blockTypes();
     for (size_t i = 0; i < types.size(); ++i) m.addItem((int) i + 1, "add " + spoken(types[i]->label));
-    menu_.show(on, m, gfx::Rect(at.x, at.y, 1.0f, 1.0f), [this, mapAt](int c) {
-      const std::vector<const gsdf::BlockType*>& list = dsp_.blockTypes();
-      if (c >= 1 && (size_t) c <= list.size()) addAt(list[(size_t) c - 1]->id, mapAt);
-    });
+    m.addItem(kCommandItem + kSearch, "search blocks\xE2\x80\xA6", dsp_.isOpen());
+    m.addSeparator();
+    m.addItem(kCommandItem + kTidy, "tidy", dsp_.isOpen());
+    m.addItem(kCommandItem + kFitAll, "fit all");
+    m.addItem(kCommandItem + kMinimap, minimapShown() ? "hide minimap" : "show minimap");
+    m.addSeparator();
+    m.addItem(kCommandItem + kAddNote, "add note", dsp_.isOpen());
+    m.addItem(kCommandItem + kPaste, "paste");
+    m.addItem(kCommandItem + kSelectAll, "select all", !dsp_.model().blocks.empty());
+    m.addSeparator();
+    m.addItem(kCommandItem + kUndo, dsp_.canUndo() ? "undo " + dsp_.undoLabel() : "undo", dsp_.canUndo());
+    m.addItem(kCommandItem + kRedo, dsp_.canRedo() ? "redo " + dsp_.redoLabel() : "redo", dsp_.canRedo());
+    return m;
   }
+  /** `item` of mapMenu() chosen: a block type adds it on `mapAt` (map units), a command runs. */
+  void mapMenuChosen(int item, gfx::Point mapAt) {
+    const std::vector<const gsdf::BlockType*>& list = dsp_.blockTypes();
+    if (item >= 1 && (size_t) item <= list.size()) {
+      addAt(list[(size_t) item - 1]->id, mapAt);
+    } else if (item == kCommandItem + kPaste) {
+      pasteAt(mapAt);  // at the click, not the pointer
+    } else if (item == kCommandItem + kAddNote) {
+      addNoteAt(mapAt);  // its top-left at the click
+    } else if (item == kCommandItem + kSearch) {
+      openSearch(contentToView(mapAt));  // at the click
+    } else if (item > kCommandItem) {
+      enableCommands();
+      commands_.invoke(item - kCommandItem);
+    }
+  }
+  static constexpr int kCommandItem = 1000;  // the first item id of a command (the block types are 1..N)
 
   bool hasWire(const std::string& key) const {
     for (const gsdf::ChainWire& w : dsp_.model().wires)
@@ -2279,6 +3326,7 @@ private:
 
   void showSelection() {
     for (const auto& n : nodes_) n.second->setSelected(selection_.isSelected(n.first));
+    for (const auto& n : noteBoxes_) n.second->setSelected(selection_.isSelected(noteKey(n.first)));
   }
   void selectionChanged() {
     showSelection();
@@ -2300,7 +3348,12 @@ private:
   GsdfDsp& dsp_;
   const Fonts& fonts_;
   MapContent content_;
+  SearchBox search_;
+  bool searchOpen_ = false;
+  gfx::Point searchView_, searchAt_;   // where the box was opened: view units, and map units for the block
+  std::vector<std::string> searchMatches_;
   std::map<std::string, std::unique_ptr<NodeBox>> nodes_;
+  std::map<std::string, std::unique_ptr<NoteBox>> noteBoxes_;  // by note id, under the node boxes
   gfx::SelectedItemSet<std::string> selection_;
   Port dragFrom_, dragTo_;
   gfx::Point dragAt_, emptyDown_;
@@ -2313,6 +3366,11 @@ private:
   gfx::Point ghostAt_;
   Minimap minimap_{*this};
   gfx::PopupMenuOverlay menu_;
+  gsdf::CommandManager commands_;
+  gfx::LassoComponent lasso_;
+  std::vector<std::string> lassoBase_;  // the selection when the box began
+  gfx::Point pointer_;                  // the pointer, in the window's coordinates
+  bool pointerOver_ = false;            // ... and whether it is over this map
 };
 
 inline bool NodeBox::hitTestPoint(gfx::Point p) const {
@@ -2328,6 +3386,47 @@ inline void NodeBox::contextMenu(const gfx::MouseEvent& e) { map_.boxMenu(*this,
 inline void NodeBox::settingMenu(SettingLine& line, const gfx::MouseEvent& e) {
   gfx::Component* on = e.eventComponent ? e.eventComponent : &line;
   map_.settingMenu(line, *on, e);
+}
+
+inline bool NoteBox::hitTestPoint(gfx::Point p) const {
+  // A press where a node's port reaches over the note belongs to the wiring, as it does over a box.
+  return !map_.portAt(localToParent(p)).valid();
+}
+inline void NoteBox::mouseDown(const gfx::MouseEvent& e) {
+  if (gripReach().contains(e.position)) {
+    resizing_ = true;
+    startBounds_ = bounds();
+    startRoot_ = e.rootPosition;
+    map_.noteGripPressed(*this);
+    return;
+  }
+  map_.notePressed(*this, e);
+  if (e.clickCount >= 2) beginEdit();
+}
+inline void NoteBox::mouseDrag(const gfx::MouseEvent& e) {
+  if (!resizing_) {
+    map_.noteDragged(*this, e);
+    return;
+  }
+  // The pointer's travel in the map's units (the parent's, which carry the zoom), as ComponentDragger measures it.
+  const gfx::Point from = parent()->rootToLocal(startRoot_), to = parent()->rootToLocal(e.rootPosition);
+  setBounds({startBounds_.x, startBounds_.y, std::max(ui::kNoteMinW, startBounds_.w + to.x - from.x),
+             std::max(ui::kNoteMinH, startBounds_.h + to.y - from.y)});
+}
+inline void NoteBox::mouseUp(const gfx::MouseEvent& e) {
+  if (!resizing_) {
+    map_.noteReleased(*this, e);
+    return;
+  }
+  resizing_ = false;
+  map_.noteResized(*this);
+}
+inline void NoteBox::contextMenu(const gfx::MouseEvent& e) { map_.noteMenu(*this, e); }
+inline void NoteBox::editEnded(const std::string& text) {
+  editing_ = false;
+  area.setVisible(false);
+  repaint();
+  map_.noteWritten(id_, text);
 }
 
 inline void MapContent::paint(gfx::Graphics& g) { map_.paintContent(g); }
@@ -2355,6 +3454,7 @@ inline void Minimap::paint(gfx::Graphics& g) {
   const float ox = inner + (r.w - 2.0f * inner - span.w * k) * 0.5f, oy = inner + (r.h - 2.0f * inner - span.h * k) * 0.5f;
   auto mini = [&](const gfx::Rect& m) { return gfx::Rect(ox + (m.x - span.x) * k, oy + (m.y - span.y) * k, m.w * k, m.h * k); };
   for (const auto& n : map_.nodes()) fillBox(g, mini(n.second->bounds()), n.second->selected() ? live() : dim());
+  for (const auto& n : map_.noteBoxes()) fillBox(g, mini(n.second->bounds()), n.second->selected() ? live() : dim());
   ui::outline(g, mini(map_.viewRect()), bone());
 }
 inline void Minimap::jump(gfx::Point p) {
@@ -2538,9 +3638,9 @@ public:
   float panelHeight() const { return panelH_; }
 
   // ── MouseListener: the hint line follows the pointer ──
-  void mouseMove(const gfx::MouseEvent& e) override { hintFrom(e); }
-  void mouseEnter(const gfx::MouseEvent& e) override { hintFrom(e); }
-  void mouseDrag(const gfx::MouseEvent& e) override { hintFrom(e); }
+  void mouseMove(const gfx::MouseEvent& e) override { map_.pointerMoved(e.rootPosition); hintFrom(e); }
+  void mouseEnter(const gfx::MouseEvent& e) override { map_.pointerMoved(e.rootPosition); hintFrom(e); }
+  void mouseDrag(const gfx::MouseEvent& e) override { map_.pointerMoved(e.rootPosition); hintFrom(e); }
   void mouseExit(const gfx::MouseEvent& e) override {
     if (e.eventComponent == hintSource_) {
       hintSource_ = nullptr;

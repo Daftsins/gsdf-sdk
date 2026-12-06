@@ -29,6 +29,34 @@
 //     map_bad_companion  a companion that is not JSON: byte for byte the same after save and save as, and the
 //                     refusal names it
 //     map_renamed     a format-1 file with a block "out" and a note on it: after save the note is under out_2
+//     undo_steps      each kind of edit (add, insert, insertBetween, splice, connect, disconnect, moveWireEnd, move,
+//                     bypass, remove, a 20-move setting gesture, tidy) is one undo step; undo and redo put the chain
+//                     text and the map back exactly, and while playing the sound after the crossover is bit for bit
+//                     a fresh Bench opened on the same chain; a refused edit, a move to the same point and an undo
+//                     inside an open step leave no step
+//     undo_limit      70 edits: 64 undos succeed, the 65th does not, the map is as after edit 6
+//     undo_reset      openFile and loadState (with a chain, and empty) start a fresh history; save, save as keep it
+//     tidy            format1/test_current.gsdf with every node at (0, 0): tidy lays it out left to right with no
+//                     overlap as one undoable step, and the saved companion holds the positions
+//     copy_paste      two wired blocks of test_chain.gsdf (one bypassed, one setting and both places moved) copied and
+//                     pasted into another Bench and into the first: fresh ids, equal settings and bypass, exactly the
+//                     wire between them (renamed), the places relative to each other as copied with the top-left at
+//                     the pointer, one undo step; in and out alone copy to nothing; a whole .gsdf's text pastes its
+//                     blocks and their inner wires only
+//     paste_refuse    "hello", a text naming an unknown block, a file with no blocks and empty text each change
+//                     nothing (chain, map, history) and say "can't paste: " with the reader's words
+//     duplicate       test_current.gsdf's mix and its gain: the copies are fed from the same places and wired the same
+//                     among themselves, nothing leaves them, they sit below the originals with no overlap, the render
+//                     is bit for bit as before, one undo step
+//     cut             a bypassed, retuned gain cut: gone with its wires, its text pastes back an equal block, undo
+//                     (twice) brings everything back exactly
+//     note_save       with_notes.gsdf, two sticky notes added (one of several lines with a quote, a backslash and a
+//                     non-ASCII character), one moved, one resized, saved as: the companion's map.notes holds both
+//                     (text, place, size), its other sections as they were (as JSON and byte for byte less the map),
+//                     the .gsdf no note text; reopened and saved as again, the same notes
+//     note_session    notes survive saveState/loadState; a session whose bench.map has no notes opens with none
+//     note_undo       add, text, move, resize and remove note are one undo step each, and undo and redo give the
+//                     exact notes before and after
 //
 // Rates, blocks, levels, the tone and the tolerance come from tests/thresholds.json.
 #include <algorithm>
@@ -869,6 +897,158 @@ int mapSessionMode() {
   return g_fail ? 1 : 0;
 }
 
+// ── sticky notes (plan 04-03) ───────────────────────────────────────────────────────────────────────────────
+
+// The notes as one text, every field, so two lists compare in one check.
+std::string notesText(const GsdfDsp& d) {
+  std::string s;
+  for (const bench::Note& n : d.notes())
+    s += n.id + "|" + std::to_string(n.x) + "|" + std::to_string(n.y) + "|" + std::to_string(n.w) + "|" +
+         std::to_string(n.h) + "|" + n.text + "\n";
+  return s;
+}
+
+// The words the checks write: two lines, a quote, a backslash and a character past ASCII (an en dash).
+const char* const kHardText = "lower the drive\nkeep the \"air\" \\ \xE2\x80\x93 here";
+
+int noteSaveMode() {
+  const fs::path dir = gsdf::testing::makeScratchDir("gsdf_bench_note_save_");
+  const std::string v2 = (dir / "v2.gsdf").string(), v2Extras = (dir / "v2.extras.json").string();
+  const std::string v3 = (dir / "v3.gsdf").string(), v3Extras = (dir / "v3.extras.json").string();
+  const std::string oldText = textOf(bytesOf(fixture("with_notes.extras.json")));
+  const gsdf::JsonValue old = jsonAt(fixture("with_notes.extras.json"));
+  GsdfDsp d;
+  check(d.openFile(fixture("with_notes.gsdf")).empty(), "with_notes.gsdf opens");
+  const std::string a = d.addNote({40.0f, 30.0f}), b = d.addNote({300.0f, 200.0f});
+  check(a == "note" && b == "note_2", "the ids are note and note_2 (" + a + ", " + b + ")");
+  check(d.setNoteText(a, kHardText) && d.setNoteText(b, "second"), "the words are set");
+  check(d.setNoteBounds(a, 50.0f, 60.0f, d.notes()[0].w, d.notes()[0].h), "a note moves");
+  check(d.setNoteBounds(b, 300.0f, 200.0f, 210.5f, 90.0f), "a note resizes");
+  std::string why;
+  check(d.saveAs(v2, &why), "save as v2.gsdf: " + why);
+  const gsdf::JsonValue now = jsonAt(v2Extras);
+  const gsdf::JsonValue& list = now["map"]["notes"];
+  check(list.isArray() && list.size() == 2, "the companion's map.notes holds two notes");
+  check(list.at(0)["id"].asString() == "note" && list.at(0)["text"].asString() == kHardText &&
+            list.at(0)["x"].asFloat() == 50.0f && list.at(0)["y"].asFloat() == 60.0f &&
+            list.at(0)["w"].asFloat() == d.notes()[0].w && list.at(0)["h"].asFloat() == d.notes()[0].h,
+        "the first note's text, place and size are in the companion");
+  check(list.at(1)["id"].asString() == "note_2" && list.at(1)["text"].asString() == "second" &&
+            list.at(1)["x"].asFloat() == 300.0f && list.at(1)["y"].asFloat() == 200.0f &&
+            list.at(1)["w"].asFloat() == 210.5f && list.at(1)["h"].asFloat() == 90.0f,
+        "the second note's text, place and size are in the companion");
+  check(now["notes"].toString() == old["notes"].toString() && now["private_gui"].toString() == old["private_gui"].toString(),
+        "notes and private_gui are equal as JSON");
+  check(withoutMap(textOf(bytesOf(v2Extras))) == oldText, "with the map taken out, the companion is as it was, byte for byte");
+  const std::string chainText = textOf(bytesOf(v2));
+  check(chainText.find("keep the") == std::string::npos && chainText.find("second") == std::string::npos &&
+            chainText.find("note") == std::string::npos,
+        "the .gsdf holds no note");
+  GsdfDsp again;
+  check(again.openFile(v2).empty(), "v2.gsdf reopens");
+  check(!again.notes().empty() && notesText(again) == notesText(d), "reopened, the same notes:\n" + notesText(again));
+  check(again.saveAs(v3, &why), "save as v3.gsdf: " + why);
+  check(jsonAt(v3Extras)["map"]["notes"].toString() == list.toString(), "a further save as carries the notes");
+  check(withoutMap(textOf(bytesOf(v3Extras))) == oldText, "the third companion less its map is as it was");
+  std::printf("notes saved beside the version: %zu, text with quote, backslash, line break and en dash kept\n",
+              d.notes().size());
+  return g_fail ? 1 : 0;
+}
+
+int noteSessionMode() {
+  std::vector<uint8_t> blob;
+  std::string want;
+  {
+    ClapTestHost h;
+    check(h.open(), "the host opens");
+    GsdfDsp& d = dspOf(h);
+    check(d.openFile(fixture("with_notes.gsdf")).empty(), "with_notes.gsdf opens");
+    const std::string a = d.addNote({12.0f, 34.0f});
+    check(d.setNoteText(a, kHardText) && d.setNoteBounds(a, 12.0f, 34.0f, 200.0f, 80.0f), "a note is written and sized");
+    d.addNote({400.0f, 90.0f});
+    want = notesText(d);
+    check(h.saveState(blob), "the session saves");
+    h.close();
+  }
+  {
+    ClapTestHost h;
+    check(h.open() && h.loadState(blob), "the session loads");
+    check(!want.empty() && notesText(dspOf(h)) == want, "the session brings back the notes:\n" + notesText(dspOf(h)));
+    h.close();
+  }
+  // A 2.5.0 session: bench.map with positions and no "notes".
+  {
+    GsdfDsp source;
+    check(source.openFile(fixture("with_notes.gsdf")).empty(), "with_notes.gsdf opens");
+    gsdf::StateBag older;
+    source.saveState(older);
+    check(older.getString(bench::kKeyMap).find("\"notes\"") == std::string::npos, "an older map has no notes member");
+    GsdfDsp d;
+    d.addNote({1.0f, 1.0f});  // nothing open yet: refused
+    check(d.notes().empty(), "a note is not added with nothing open");
+    d.loadState(older);
+    check(d.isOpen() && d.notes().empty(), "a session with no notes opens with none");
+  }
+  // A session with notes loads over one that has others: only the session's remain.
+  {
+    GsdfDsp a, b;
+    check(a.openFile(fixture("with_notes.gsdf")).empty() && b.openFile(fixture("with_notes.gsdf")).empty(), "both open");
+    a.addNote({5.0f, 5.0f});
+    gsdf::StateBag bag;
+    b.saveState(bag);
+    a.loadState(bag);
+    check(a.notes().empty(), "loading a session without notes drops the ones there");
+  }
+  std::printf("note session: notes kept with the session; an older session has none\n");
+  return g_fail ? 1 : 0;
+}
+
+int noteUndoMode() {
+  GsdfDsp d;
+  check(d.openFile(fixture("with_notes.gsdf")).empty(), "with_notes.gsdf opens");
+  struct Edit {
+    const char* label;
+    std::function<void()> run;
+  };
+  std::string id;
+  const std::vector<Edit> edits = {
+      {"add note", [&] { id = d.addNote({100.0f, 100.0f}); }},
+      {"note text", [&] { d.setNoteText(id, kHardText); }},
+      {"move note", [&] { d.setNoteBounds(id, 150.0f, 120.0f, d.notes()[0].w, d.notes()[0].h); }},
+      {"resize note", [&] { d.setNoteBounds(id, 150.0f, 120.0f, 220.0f, 70.0f); }},
+      {"remove note", [&] { d.removeNote(id); }},
+  };
+  std::vector<std::string> states = {notesText(d)};
+  for (const Edit& e : edits) {
+    const size_t steps = d.undoSteps();
+    e.run();
+    check(d.undoSteps() == steps + 1, std::string(e.label) + " is one undo step (" + std::to_string(d.undoSteps() - steps) + ")");
+    check(d.undoLabel() == e.label, std::string("the step is named \"") + e.label + "\", it is \"" + d.undoLabel() + "\"");
+    states.push_back(notesText(d));
+    check(states.back() != states[states.size() - 2], std::string(e.label) + " changed nothing");
+  }
+  for (size_t k = edits.size(); k > 0; --k) {
+    check(d.undo(), std::string("undo ") + edits[k - 1].label);
+    check(notesText(d) == states[k - 1], std::string("undo ") + edits[k - 1].label + " gives the notes before:\n" + notesText(d));
+  }
+  for (size_t k = 0; k < edits.size(); ++k) {
+    check(d.redo(), std::string("redo ") + edits[k].label);
+    check(notesText(d) == states[k + 1], std::string("redo ") + edits[k].label + " gives the notes after:\n" + notesText(d));
+  }
+  // The same edit twice (a move to where it is, text as it is, a note that is not there) leaves no step.
+  const size_t steps = d.undoSteps();
+  const std::string again = d.addNote({1.0f, 1.0f});
+  d.setNoteText(again, "x");
+  const size_t two = d.undoSteps();
+  d.setNoteText(again, "x");
+  d.setNoteBounds(again, d.notes()[0].x, d.notes()[0].y, d.notes()[0].w, d.notes()[0].h);
+  d.setNoteText("nothing", "x");
+  d.removeNote("nothing");
+  check(two == steps + 2 && d.undoSteps() == two, "an edit that changes nothing leaves no step");
+  std::printf("notes: add, text, move, resize, remove are one step each, undone and redone exactly\n");
+  return g_fail ? 1 : 0;
+}
+
 int mapBadCompanionMode() {
   const fs::path dir = gsdf::testing::makeScratchDir("gsdf_bench_map_bad_");
   const std::string chain = (dir / "bad_companion.gsdf").string();
@@ -920,6 +1100,546 @@ int mapRenamedMode() {
   return g_fail ? 1 : 0;
 }
 
+// ── undo_steps, undo_limit, undo_reset, tidy (plan 04-01) ──────────────────────────────────────────────────────
+
+// What an undo step holds, as the Bench takes it: the chain's text, a NUL byte, the map without its view.
+std::string snap(const GsdfDsp& d) {
+  std::string s = gsdf::chainText(d.model(), d.blockTypes());
+  s.push_back('\0');
+  return s + d.mapText(false);
+}
+
+void writeText(const std::string& path, const std::string& text) {
+  std::FILE* f = std::fopen(path.c_str(), "wb");
+  if (f) std::fwrite(text.data(), 1, text.size(), f), std::fclose(f);
+}
+
+// One kind of edit each, applied in this order to moved.gsdf (every block audible; ids: tanh_saturator, parallel, gain,
+// ducker), each on the graph the ones before left. `audible`: the edit changes what is heard with the input alone (no
+// key routed, so the ducker's envelope holds no state to differ; a wire from the saturator into the key is heard), which the render check judges both ways. The blocks
+// added are saturators: a gain at its default is unity and would add nothing to hear.
+struct Edit {
+  const char* name;
+  bool audible;
+  std::function<bool(GsdfDsp&)> run;
+};
+std::vector<Edit> undoEdits() {
+  return {
+      {"addBlock", false, [](GsdfDsp& d) { return d.addBlock("tanh_saturator") == "tanh_saturator_2"; }},
+      {"insertAfter", true,
+       [](GsdfDsp& d) { return d.insertAfter("tanh_saturator", "parallel") == "tanh_saturator_3"; }},
+      {"insertBetween", true,
+       [](GsdfDsp& d) { return d.insertBetween("tanh_saturator", "gain", "ducker") == "tanh_saturator_4"; }},
+      {"spliceBetween", true,
+       [](GsdfDsp& d) { return d.spliceBetween("tanh_saturator_2", "tanh_saturator_3", "gain"); }},
+      {"connect", true, [](GsdfDsp& d) { return d.connect("tanh_saturator", "ducker.key").empty(); }},
+      {"disconnect", true, [](GsdfDsp& d) { return d.disconnect("tanh_saturator", "ducker.key"); }},
+      {"moveWireEnd", true,
+       [](GsdfDsp& d) { return d.moveWireEnd("gain", "tanh_saturator_4", "out").empty(); }},
+      {"setNodePosition", false, [](GsdfDsp& d) { return d.setNodePosition("ducker", 500.0f, 300.0f); }},
+      {"setBypass", true, [](GsdfDsp& d) { return d.setBypass("tanh_saturator", true); }},
+      {"setting gesture (20 moves)", true,
+       [](GsdfDsp& d) {
+         d.beginStep("setting");
+         bool ok = true;
+         for (int i = 1; i <= 20; ++i) ok = d.setSetting("gain", 0, -0.5f * (float) i) && ok;
+         d.endStep();
+         return ok;
+       }},
+      {"removeBlock", true, [](GsdfDsp& d) { return d.removeBlock("tanh_saturator_2"); }},
+      {"tidy", false, [](GsdfDsp& d) { d.tidy(); return true; }},
+  };
+}
+
+int undoStepsMode(const gsdf::JsonValue& th) {
+  const fs::path dir = gsdf::testing::makeScratchDir("gsdf_bench_undo_");
+  const std::vector<Edit> edits = undoEdits();
+  const double rate = gsdftest::thresholdList(th, "rates_hz")[1];
+  const uint32_t block = (uint32_t) gsdftest::thresholdList(th, "block_sizes")[1];
+  const Stim s = stimulus(th, rate, gsdftest::thresholdList(th, "levels_dbfs")[1], 0.9);
+  const size_t at = changePoint(rate, block);
+  // The crossover is 10 ms (thresholds ramp_ms) and a block's FIR history flushes in well under 0.2 s after it.
+  const size_t from = std::min(s.l.size(), at + (size_t) std::llround(0.2 * rate));
+
+  // Pass 1, on the model: each edit one step; undo and redo bring the snapshots back exactly.
+  std::vector<std::string> beforeFile, afterFile;
+  {
+    GsdfDsp d;
+    check(d.openFile(fixture("moved.gsdf")).empty() && !d.canUndo(), "moved.gsdf opens with no history");
+    for (size_t i = 0; i < edits.size(); ++i) {
+      const std::string n = edits[i].name;
+      const std::string s0 = snap(d);
+      const size_t steps = d.undoSteps();
+      check(edits[i].run(d), n + ": the edit was taken");
+      const std::string s1 = snap(d);
+      check(d.undoSteps() == steps + 1, n + ": " + std::to_string(d.undoSteps() - steps) + " steps, wanted 1");
+      check(s1 != s0, n + ": the edit changed nothing");
+      beforeFile.push_back((dir / ("before_" + std::to_string(i) + ".gsdf")).string());
+      afterFile.push_back((dir / ("after_" + std::to_string(i) + ".gsdf")).string());
+      writeText(beforeFile.back(), s0.substr(0, s0.find('\0')));
+      writeText(afterFile.back(), s1.substr(0, s1.find('\0')));
+      check(d.undo(), n + ": undo returned false");
+      check(snap(d) == s0, n + ": undo did not put the snapshot back exactly");
+      check(d.undoSteps() == steps && d.canRedo(), n + ": the step count or redo after undo");
+      check(d.redo(), n + ": redo returned false");
+      check(snap(d) == s1, n + ": redo did not put the snapshot back exactly");
+      check(d.undoSteps() == steps + 1 && !d.canRedo(), n + ": the step count or redo after redo");
+    }
+    check(d.undoLabel() == "tidy", "the label of the last step is \"tidy\": " + d.undoLabel());
+    // A refused edit and a move to where the box is leave no step; undo inside an open step does nothing.
+    const size_t steps = d.undoSteps();
+    const std::string was = snap(d);
+    check(!d.connect("gain", "in").empty(), "a wire into in is refused");
+    const bench::MapPoint p = d.nodePosition("gain");
+    check(d.setNodePosition("gain", p.x, p.y), "a move to the same point is taken");
+    check(d.undoSteps() == steps && snap(d) == was, "a refused connect or a move to the same point left a step");
+    d.beginStep("move");
+    check(d.setNodePosition("gain", p.x + 40.0f, p.y), "a move inside an open step");
+    const std::string mid = snap(d);
+    check(!d.undo() && snap(d) == mid, "undo inside an open step returned true or changed something");
+    check(!d.redo() && snap(d) == mid, "redo inside an open step returned true or changed something");
+    d.endStep();
+    check(d.undoSteps() == steps + 1, "the step that held the move");
+  }
+
+  // Pass 2, the sound: after each undo and each redo made while playing, once the crossover is over, the render is
+  // bit for bit a fresh Bench that opened the same chain text.
+  int renders = 0, audible = 0;
+  for (size_t i = 0; i < edits.size(); ++i) {
+    const auto replay = [&](GsdfDsp& d, bool andUndo) {
+      bool ok = d.openFile(fixture("moved.gsdf")).empty();
+      for (size_t k = 0; k <= i && ok; ++k) ok = edits[k].run(d);
+      return ok && (!andUndo || d.undo());
+    };
+    const std::string t = std::string(edits[i].name) + " at " + tag(rate, block);
+    const Out wantBefore = render(rate, block, 2, s.l, s.r, nullptr, opening(beforeFile[i]));
+    const Out wantAfter = render(rate, block, 2, s.l, s.r, nullptr, opening(afterFile[i]));
+    bool did = false;
+    const Out undone = render(
+        rate, block, 2, s.l, s.r, nullptr,
+        [&](ClapTestHost&, GsdfDsp& d) { return replay(d, false); },
+        [&](GsdfDsp& d, size_t pos) {
+          if (pos == at) did = d.undo();
+          return true;
+        });
+    check(wantBefore.ok && wantAfter.ok && undone.ok && did, t + ": the undo render ran");
+    bool redid = false;
+    const Out redone = render(
+        rate, block, 2, s.l, s.r, nullptr,
+        [&](ClapTestHost&, GsdfDsp& d) { return replay(d, true); },
+        [&](GsdfDsp& d, size_t pos) {
+          if (pos == at) redid = d.redo();
+          return true;
+        });
+    check(redone.ok && redid, t + ": the redo render ran");
+    const auto tailSame = [&](const Out& a, const Out& b) {
+      return a.l.size() == b.l.size() && from < a.l.size() &&
+             std::memcmp(a.l.data() + from, b.l.data() + from, (a.l.size() - from) * sizeof(float)) == 0 &&
+             std::memcmp(a.r.data() + from, b.r.data() + from, (a.r.size() - from) * sizeof(float)) == 0;
+    };
+    // A pair of renders that sound the same would prove nothing: where the edit is audible the two chains must
+    // sound apart, and the undone render must not be the one after it; where it is not, they must sound the same.
+    check(tailSame(wantBefore, wantAfter) == !edits[i].audible,
+          t + ": the chain before and after " + (edits[i].audible ? "sound the same, but the edit is audible"
+                                                                    : "sound apart, but the edit is silent"));
+    if (edits[i].audible) {
+      ++audible;
+      check(!tailSame(undone, wantAfter), t + ": the undo did not change the sound");
+      check(!tailSame(redone, wantBefore), t + ": the redo did not change the sound");
+    }
+    check(tailSame(undone, wantBefore), t + ": after undo the sound is not the chain as it was, opened fresh");
+    check(tailSame(redone, wantAfter), t + ": after redo the sound is not the chain as it was, opened fresh");
+    renders += 2;
+  }
+  std::printf("%zu kinds of edit: each one step, undo and redo exact on the map and chain text, %d renders after the "
+              "crossover bit for bit as a fresh Bench (%d of the edits audible)\n", edits.size(), renders, audible);
+  return g_fail ? 1 : 0;
+}
+
+int undoLimitMode() {
+  GsdfDsp d;
+  check(d.openFile(fixture("test_chain.gsdf")).empty(), "test_chain.gsdf opens");
+  // 70 edits, each to a point the one before was not at; UndoHistory keeps its default 64, the last 64 of them.
+  for (int k = 1; k <= 70; ++k) check(d.setNodePosition("gain", 10.0f * (float) k, 100.0f), "edit " + std::to_string(k));
+  check(d.undoSteps() == 64, "kept " + std::to_string(d.undoSteps()) + " steps, wanted 64");
+  int undone = 0;
+  while (d.undo()) ++undone;
+  check(undone == 64, std::to_string(undone) + " undos succeeded, wanted 64");
+  check(!d.undo(), "the 65th undo returned true");
+  const bench::MapPoint p = d.nodePosition("gain");
+  check(p.x == 60.0f && p.y == 100.0f, "after the undos gain sits at (" + std::to_string(p.x) + ", " +
+                                            std::to_string(p.y) + "), wanted (60, 100): the state after edit 6");
+  int redone = 0;
+  while (d.redo()) ++redone;
+  check(redone == 64 && d.nodePosition("gain").x == 700.0f, "redo brings back edit 70");
+  std::printf("70 edits: 64 kept, 64 undone, the 65th refused, the map as after edit 6\n");
+  return g_fail ? 1 : 0;
+}
+
+int undoResetMode() {
+  const fs::path dir = gsdf::testing::makeScratchDir("gsdf_bench_undo_reset_");
+  const std::string copy = (dir / "copy.gsdf").string();
+  writeText(copy, textOf(bytesOf(fixture("test_chain.gsdf"))));
+  GsdfDsp d;
+  check(d.openFile(copy).empty(), "the copy opens");
+  float next = 100.0f;  // each edit to a point the box was not at, so each is a step
+  const auto edited = [&](const std::string& what) {
+    next += 50.0f;
+    const float a = next, b = next + 25.0f;
+    check(d.setNodePosition("gain", a, 222.0f) && d.setNodePosition("gain", b, 222.0f) && d.undo() &&
+              d.canUndo() && d.canRedo(),
+          what + ": edits, one undone");
+  };
+  edited("before save");
+  std::string why;
+  check(d.save(&why), "save: " + why);
+  check(d.canUndo() && d.canRedo(), "save kept the history");
+  gsdf::StateBag withChain;
+  d.saveState(withChain);
+  gsdf::StateBag empty;
+  GsdfDsp nothing;
+  nothing.saveState(empty);
+  check(d.saveAs((dir / "other.gsdf").string(), &why), "save as: " + why);
+  check(d.canUndo() && d.canRedo(), "save as kept the history");
+  d.openFile(fixture("moved.gsdf"));
+  check(!d.canUndo() && !d.canRedo(), "openFile left a history");
+  edited("before loadState with a chain");
+  d.loadState(withChain);
+  check(!d.canUndo() && !d.canRedo(), "loadState with a chain left a history");
+  edited("before loadState with none");
+  d.loadState(empty);
+  check(!d.isOpen() && !d.canUndo() && !d.canRedo(), "loadState with no chain left a history");
+  std::printf("openFile and loadState (with a chain, and empty) start a fresh history; save and save as keep it\n");
+  return g_fail ? 1 : 0;
+}
+
+int tidyMode() {
+  const fs::path dir = gsdf::testing::makeScratchDir("gsdf_bench_tidy_");
+  const std::string copy = (dir / "test_current.gsdf").string();
+  writeText(copy, textOf(bytesOf((fs::path(g_fixtures) / "format1" / "test_current.gsdf").string())));
+  GsdfDsp d;
+  check(d.openFile(copy).empty(), "test_current.gsdf opens");
+  const std::vector<std::string> ids = d.mapNodes();
+  for (const std::string& id : ids) check(d.setNodePosition(id, 0.0f, 0.0f), "node " + id + " moves to (0, 0)");
+  const size_t steps = d.undoSteps();
+  d.tidy();
+  check(d.undoSteps() == steps + 1, "tidy made " + std::to_string(d.undoSteps() - steps) + " steps, wanted 1");
+  check(d.undoLabel() == "tidy", "the step is named: " + d.undoLabel());
+  for (const gsdf::ChainWire& w : d.model().wires) {
+    const std::string a = bench::nodeOfEnd(w.from), b = bench::nodeOfEnd(w.to);
+    check(d.nodePosition(a).x < d.nodePosition(b).x,
+          "x increases along " + w.from + " -> " + w.to + ": " + pointText(d.nodePosition(a)) + " then " +
+              pointText(d.nodePosition(b)));
+  }
+  float least = 1e9f, most = -1e9f;
+  for (size_t i = 0; i < ids.size(); ++i) {
+    const bench::MapPoint p = d.nodePosition(ids[i]), ps = bench::nodeSize(d.model(), d.blockTypes(), ids[i]);
+    least = std::min(least, p.x), most = std::max(most, p.x);
+    for (size_t k = i + 1; k < ids.size(); ++k) {
+      const bench::MapPoint q = d.nodePosition(ids[k]), qs = bench::nodeSize(d.model(), d.blockTypes(), ids[k]);
+      check(!overlap(p, ps, q, qs), ids[i] + " and " + ids[k] + " overlap");
+    }
+  }
+  check(d.nodePosition("in").x == least && d.nodePosition("out").x == most, "in is not the leftmost or out the rightmost");
+  std::string why;
+  check(d.save(&why), "save: " + why);
+  const gsdf::JsonValue nodes = jsonAt(bench::extrasPathOf(copy))["map"]["nodes"];
+  bool saved = nodes.size() == ids.size();
+  for (const std::string& id : ids)
+    saved = saved && nodes[id]["x"].asFloat() == d.nodePosition(id).x && nodes[id]["y"].asFloat() == d.nodePosition(id).y;
+  check(saved, "the companion's map.nodes is not the tidy positions");
+  check(d.undo(), "undo after tidy");
+  for (const std::string& id : ids)
+    check(d.nodePosition(id).x == 0.0f && d.nodePosition(id).y == 0.0f, id + " is not back at (0, 0) after undo");
+  std::printf("tidy: %zu nodes left to right, no overlap, one step, saved, undone to (0, 0)\n", ids.size());
+  return g_fail ? 1 : 0;
+}
+
+
+// ── copy_paste, paste_refuse, duplicate, cut (plan 04-02) ───────────────────────────────────────────────────────
+
+// How many wires of `d` start or end at a node of `ids` (a wire's ends are "<id>" or "<id>.<port>").
+bool touches(const gsdf::ChainWire& w, const std::vector<std::string>& ids) {
+  const auto has = [&](const std::string& n) { return std::find(ids.begin(), ids.end(), n) != ids.end(); };
+  return has(bench::nodeOfEnd(w.from)) || has(bench::blockOfSink(w.to));
+}
+std::vector<gsdf::ChainWire> wiresTouching(const GsdfDsp& d, const std::vector<std::string>& ids) {
+  std::vector<gsdf::ChainWire> v;
+  for (const gsdf::ChainWire& w : d.model().wires)
+    if (touches(w, ids)) v.push_back(w);
+  return v;
+}
+bool hasWireIn(const GsdfDsp& d, const std::string& from, const std::string& to) {
+  for (const gsdf::ChainWire& w : d.model().wires)
+    if (w.from == from && w.to == to) return true;
+  return false;
+}
+std::string wireList(const std::vector<gsdf::ChainWire>& v) {
+  std::string s;
+  for (const gsdf::ChainWire& w : v) s += (s.empty() ? "" : ", ") + w.from + ">" + w.to;
+  return s;
+}
+bool sameBlock(const gsdf::ChainBlock& a, const gsdf::ChainBlock& b) {
+  return a.block == b.block && a.bypass == b.bypass && a.settings.size() == b.settings.size() &&
+         std::memcmp(a.settings.data(), b.settings.data(), a.settings.size() * sizeof(float)) == 0;
+}
+bool near(float a, float b) { return std::fabs(a - b) <= 1e-3f; }
+
+int copyPasteMode() {
+  GsdfDsp a;
+  check(a.openFile(fixture("test_chain.gsdf")).empty(), "test_chain.gsdf opens in A");
+  // Its blocks: tanh_saturator -> parallel.wet, and parallel -> gain -> ducker. The two that are wired together are
+  // copied: the saturator retuned, the dry/wet bypassed, both boxes moved.
+  check(a.setSetting("tanh_saturator", 0, 7.0f) && a.setBypass("parallel", true) &&
+            a.setNodePosition("tanh_saturator", 300.0f, 200.0f) && a.setNodePosition("parallel", 700.0f, 260.0f),
+        "A's two blocks are edited");
+  const std::vector<std::string> pair = {"tanh_saturator", "parallel"};
+  const std::string text = a.copyText(pair);
+  check(text.rfind(bench::kClipTag, 0) == 0, "the text starts with the place comment");
+  const gsdf::ChainRead copied = gsdf::readChain(text, a.blockTypes());
+  check(copied.ok && copied.file.blocks.size() == 2 && copied.file.wires.size() == 1 &&
+            copied.file.wires[0].from == "tanh_saturator" && copied.file.wires[0].to == "parallel.wet",
+        "the text is still a .gsdf: the two blocks and the one wire between them: " + copied.error);
+  check(a.copyText({"in", "out"}).empty() && a.copyText({"in"}).empty() && a.copyText({"nothing"}).empty() &&
+            a.copyText({}).empty(),
+        "in and out alone, unknown ids and nothing copy to empty text");
+  check(a.copyText({"in", "gain", "out"}).find("\"gain\"") != std::string::npos &&
+            a.copyText({"in", "gain", "out"}).find("\"in\"") == std::string::npos,
+        "in and out are skipped from a group");
+
+  // Into another Bench with another file open: its ids differ, so the pasted ones keep their names.
+  GsdfDsp b;
+  check(b.openFile((fs::path(g_fixtures) / "format1" / "test_current.gsdf").string()).empty(), "test_current.gsdf opens in B");
+  const std::string before = snap(b);
+  const size_t steps = b.undoSteps();
+  const bench::MapPoint at{50.0f, 80.0f};
+  std::string why;
+  const std::vector<std::string> inB = b.paste(text, at, &why);
+  check(inB.size() == 2 && why.empty(), "the paste into B was taken: " + why);
+  if (inB.size() == 2) {
+    check(inB[0] == "tanh_saturator" && inB[1] == "parallel", "B's new ids: " + inB[0] + ", " + inB[1]);
+    for (size_t i = 0; i < 2; ++i) {
+      const gsdf::ChainBlock* was = bench::findBlock(a.model(), pair[i]);
+      const gsdf::ChainBlock* now = bench::findBlock(b.model(), inB[i]);
+      check(was && now && sameBlock(*was, *now), pair[i] + ": type, settings and bypass are as copied");
+    }
+    check(bench::findBlock(b.model(), "parallel")->bypass && bench::findBlock(b.model(), "tanh_saturator")->settings[0] == 7.0f,
+          "bypass and the moved setting arrived");
+    const std::vector<gsdf::ChainWire> w = wiresTouching(b, inB);
+    check(w.size() == 1 && w[0].from == "tanh_saturator" && w[0].to == "parallel.wet",
+          "exactly the wire between them: " + wireList(w));
+    const bench::MapPoint p = b.nodePosition("tanh_saturator"), q = b.nodePosition("parallel");
+    check(near(p.x, at.x) && near(p.y, at.y) && near(q.x - p.x, 400.0f) && near(q.y - p.y, 60.0f),
+          "the places are as copied, the top-left at the pointer: " + pointText(p) + " " + pointText(q));
+    check(b.undoSteps() == steps + 1 && b.undoLabel() == "paste", "one step, named paste");
+    check(b.undo() && snap(b) == before, "one undo removes both blocks, their wire and their boxes");
+  }
+
+  // Into A itself: ids made fresh.
+  const std::string beforeA = snap(a);
+  const size_t stepsA = a.undoSteps();
+  const std::vector<std::string> inA = a.paste(text, {500.0f, 400.0f}, &why);
+  check(inA.size() == 2 && inA[0] == "tanh_saturator_2" && inA[1] == "parallel_2",
+        "A's pasted ids are the _2 ones: " + (inA.empty() ? why : inA[0]));
+  if (inA.size() == 2) {
+    check(sameBlock(*bench::findBlock(a.model(), inA[0]), *bench::findBlock(a.model(), "tanh_saturator")) &&
+              sameBlock(*bench::findBlock(a.model(), inA[1]), *bench::findBlock(a.model(), "parallel")),
+          "the copies equal the originals in type, settings and bypass");
+    check(hasWireIn(a, "tanh_saturator_2", "parallel_2.wet") && wiresTouching(a, inA).size() == 1,
+          "A holds exactly tanh_saturator_2 -> parallel_2.wet among the copies: " + wireList(wiresTouching(a, inA)));
+    check(a.undoSteps() == stepsA + 1 && a.undo() && snap(a) == beforeA, "one undo removes them all");
+  }
+
+  // A whole .gsdf file's text (no comment; wires to in and out): its blocks and the wires among them only.
+  for (const std::string& source : {textOf(bytesOf(fixture("moved.gsdf"))), gsdf::chainText(a.model(), a.blockTypes())}) {
+    GsdfDsp c;
+    check(c.openFile((fs::path(g_fixtures) / "format1" / "test_current.gsdf").string()).empty(), "test_current.gsdf opens in C");
+    const gsdf::ChainRead file = gsdf::readChain(source, c.blockTypes());
+    size_t inner = 0, outer = 0;
+    for (const gsdf::ChainWire& w : file.file.wires)
+      (bench::nodeOfEnd(w.from) == "in" || w.to == "out" ? outer : inner) += 1;
+    const size_t wiresBefore = c.model().wires.size(), blocksBefore = c.model().blocks.size();
+    const bench::MapPoint where{120.0f, 90.0f};
+    const std::vector<std::string> made = c.paste(source, where, &why);
+    check(file.ok && made.size() == file.file.blocks.size() && c.model().blocks.size() == blocksBefore + made.size(),
+          "the file's " + std::to_string(file.file.blocks.size()) + " blocks arrive: " + why);
+    check(outer > 0 && c.model().wires.size() == wiresBefore + inner,
+          "only the " + std::to_string(inner) + " wires among them come (" + std::to_string(outer) + " to or from in and out stay behind): " +
+              std::to_string(c.model().wires.size() - wiresBefore));
+    for (size_t i = wiresBefore; i < c.model().wires.size(); ++i)
+      check(c.model().wires[i].from != "in" && c.model().wires[i].from != "in.sidechain" && c.model().wires[i].to != "out",
+            "no pasted wire touches in or out: " + c.model().wires[i].from + ">" + c.model().wires[i].to);
+    float x = 1e9f, y = 1e9f;
+    for (size_t i = 0; i < made.size(); ++i) {
+      x = std::min(x, c.nodePosition(made[i]).x), y = std::min(y, c.nodePosition(made[i]).y);
+      for (size_t k = i + 1; k < made.size(); ++k)
+        check(!overlap(c.nodePosition(made[i]), bench::nodeSize(c.model(), c.blockTypes(), made[i]),
+                       c.nodePosition(made[k]), bench::nodeSize(c.model(), c.blockTypes(), made[k])),
+              made[i] + " and " + made[k] + " overlap");
+    }
+    check(near(x, where.x) && near(y, where.y), "with no comment they are laid out from the pointer: " + pointText({x, y}));
+  }
+  std::printf("copy and paste: fresh ids, settings, bypass, the wire and the places carried into another Bench and into the "
+              "same one, one undo each\n");
+  return g_fail ? 1 : 0;
+}
+
+int pasteRefuseMode() {
+  GsdfDsp d;
+  check(d.openFile((fs::path(g_fixtures) / "format1" / "test_current.gsdf").string()).empty(), "test_current.gsdf opens");
+  check(d.setNodePosition("duck", 600.0f, 300.0f) && d.undo() == true && d.setNodePosition("duck", 610.0f, 300.0f),
+        "a history to leave alone");
+  struct Case {
+    const char* name;
+    std::string text;
+    bool readerSays;  // the reader refuses it, so its words are in the reason
+  };
+  const std::vector<Case> cases = {
+      {"hello", "hello", true},
+      {"a text naming an unknown block", textOf(bytesOf(fixture("unknown_block.gsdf"))), true},
+      {"a file with no blocks", "{\"format\": 2, \"blocks\": [], \"wires\": []}", false},
+      {"empty text", "", false},
+      {"only white space", " \n\t ", false},
+  };
+  for (const Case& c : cases) {
+    const std::string chain = gsdf::chainText(d.model(), d.blockTypes()), map = d.mapText(false), name = c.name;
+    const size_t steps = d.undoSteps();
+    const bool redo = d.canRedo();
+    std::string why = "left over";
+    const std::vector<std::string> made = d.paste(c.text, {10.0f, 10.0f}, &why);
+    check(made.empty(), name + ": no ids");
+    check(gsdf::chainText(d.model(), d.blockTypes()) == chain && d.mapText(false) == map && d.undoSteps() == steps &&
+              d.canRedo() == redo,
+          name + ": the chain, the map or the history changed");
+    check(why.rfind("can't paste: ", 0) == 0 && why.size() > std::strlen("can't paste: "), name + ": the reason: " + why);
+    if (c.readerSays) {
+      const gsdf::ChainRead r = gsdf::readChain(c.text, d.blockTypes());
+      check(!r.ok && why == "can't paste: " + r.error, name + ": the reader's words are in it: " + why);
+    }
+    check(d.refusal() == why, name + ": the window's refusal line says it too: " + d.refusal());
+    std::printf("%s -> %s\n", c.name, why.c_str());
+  }
+  return g_fail ? 1 : 0;
+}
+
+int duplicateMode(const gsdf::JsonValue& th) {
+  const std::string path = (fs::path(g_fixtures) / "format1" / "test_current.gsdf").string();
+  GsdfDsp d;
+  check(d.openFile(path).empty(), "test_current.gsdf opens");
+  // The format-1 reader names the block this fixture calls "out" out_2: it is GSDF Test's gain.
+  check(bench::findBlock(d.model(), "mix") && bench::findBlock(d.model(), "out_2") &&
+            bench::findBlock(d.model(), "out_2")->block == "gain",
+        "mix and its gain (out_2) are there");
+  const std::string before = snap(d);
+  const size_t steps = d.undoSteps();
+  const std::vector<gsdf::ChainWire> wiresBefore = d.model().wires;
+  const std::vector<std::string> originals = {"mix", "out_2"};
+  const std::vector<std::string> made = d.duplicate(originals);
+  check(made.size() == 2 && made[0] == "mix_2" && made[1] == "out_3", "the copies' ids: " + (made.empty() ? "none" : made[0]));
+  if (made.size() != 2) return 1;
+  // Fed from the same places: mix_2's dry and wet from in and drive, as mix's are; wired among themselves.
+  const std::vector<gsdf::ChainWire> mine = wiresTouching(d, made);
+  check(mine.size() == 3 && hasWireIn(d, "in", "mix_2.dry") && hasWireIn(d, "drive", "mix_2.wet") &&
+            hasWireIn(d, "mix_2", "out_3"),
+        "the copies get in -> mix_2.dry, drive -> mix_2.wet and mix_2 -> out_3, nothing more: " + wireList(mine));
+  bool leaves = false;
+  for (const gsdf::ChainWire& w : d.model().wires) leaves = leaves || w.from == "out_3" || (w.from == "mix_2" && w.to != "out_3");
+  check(!leaves, "nothing leaves the copies but the wire between them");
+  check(d.model().wires.size() == wiresBefore.size() + 3 &&
+            std::equal(wiresBefore.begin(), wiresBefore.end(), d.model().wires.begin(),
+                       [](const gsdf::ChainWire& x, const gsdf::ChainWire& y) { return x.from == y.from && x.to == y.to; }),
+        "the originals' wires are untouched, in order");
+  for (size_t i = 0; i < 2; ++i)
+    check(sameBlock(*bench::findBlock(d.model(), originals[i]), *bench::findBlock(d.model(), made[i])),
+          made[i] + " equals " + originals[i] + " in type, settings and bypass");
+  // Below the originals' bounding box, kPad under it, no overlap with anything.
+  float bottom = -1e9f, topCopies = 1e9f;
+  for (const std::string& id : originals)
+    bottom = std::max(bottom, d.nodePosition(id).y + bench::nodeSize(d.model(), d.blockTypes(), id).y);
+  for (const std::string& id : made) topCopies = std::min(topCopies, d.nodePosition(id).y);
+  check(near(topCopies, bottom + bench::ui::kPad), "the copies start kPad under the originals: " + std::to_string(topCopies) +
+                                                      " for " + std::to_string(bottom + bench::ui::kPad));
+  for (size_t i = 0; i < 2; ++i)
+    check(near(d.nodePosition(made[i]).x, d.nodePosition(originals[i]).x), made[i] + " is straight under " + originals[i]);
+  const std::vector<std::string> nodes = d.mapNodes();
+  for (const std::string& m : made)
+    for (const std::string& n : nodes)
+      if (m != n)
+        check(!overlap(d.nodePosition(m), bench::nodeSize(d.model(), d.blockTypes(), m), d.nodePosition(n),
+                       bench::nodeSize(d.model(), d.blockTypes(), n)),
+              m + " and " + n + " overlap");
+  check(d.undoSteps() == steps + 1 && d.undoLabel() == "duplicate", "one step, named duplicate");
+  const std::string after = snap(d);
+  check(d.undo() && snap(d) == before && d.undoSteps() == steps, "one undo removes the copies and their boxes");
+  check(d.redo() && snap(d) == after, "redo brings them back exactly");
+  check(d.duplicate({"in", "out"}).empty() && d.undoSteps() == steps + 1, "in and out are never copied");
+
+  // The sound: the copies reach nothing, so once the crossover is over the render is the one before.
+  const double rate = gsdftest::thresholdList(th, "rates_hz")[1];
+  const uint32_t block = (uint32_t) gsdftest::thresholdList(th, "block_sizes")[1];
+  const Stim s = stimulus(th, rate, gsdftest::thresholdList(th, "levels_dbfs")[1], 0.9);
+  const size_t at = changePoint(rate, block);
+  // The crossover is 10 ms (thresholds ramp_ms) and a block's FIR history flushes in well under 0.2 s after it.
+  const size_t from = std::min(s.l.size(), at + (size_t) std::llround(0.2 * rate));
+  const Out plain = render(rate, block, 2, s.l, s.r, nullptr, opening(path));
+  bool did = false;
+  const Out duplicated = render(rate, block, 2, s.l, s.r, nullptr, opening(path), [&](GsdfDsp& g, size_t pos) {
+    if (pos == at) did = g.duplicate(originals).size() == 2;
+    return true;
+  });
+  const auto tailSame = [&](const Out& x, const Out& y) {
+    return x.l.size() == y.l.size() && from < x.l.size() &&
+           std::memcmp(x.l.data() + from, y.l.data() + from, (x.l.size() - from) * sizeof(float)) == 0 &&
+           std::memcmp(x.r.data() + from, y.r.data() + from, (x.r.size() - from) * sizeof(float)) == 0;
+  };
+  check(plain.ok && duplicated.ok && did, "the renders ran and the duplicate was made while playing");
+  check(tailSame(plain, duplicated), "after the crossover the render is bit for bit the one before the duplicate");
+  // A render that could not tell would prove nothing: wiring a copy out must be heard.
+  bool wired = false;
+  const Out heard = render(rate, block, 2, s.l, s.r, nullptr, opening(path), [&](GsdfDsp& g, size_t pos) {
+    if (pos == at) {
+      const std::vector<std::string> m = g.duplicate({"out_2"});
+      wired = m.size() == 1 && g.connect(m[0], "out").empty();
+    }
+    return true;
+  });
+  check(heard.ok && wired && !tailSame(plain, heard), "wiring a copy to out is heard (the check can tell)");
+  std::printf("duplicate: %zu wires on the copies, below the originals, silent, one step\n", mine.size());
+  return g_fail ? 1 : 0;
+}
+
+int cutMode() {
+  const std::string path = (fs::path(g_fixtures) / "format1" / "test_current.gsdf").string();
+  GsdfDsp d;
+  check(d.openFile(path).empty(), "test_current.gsdf opens");
+  check(d.setSetting("out_2", 0, -3.5f) && d.setBypass("out_2", true), "its gain is retuned and bypassed");
+  const gsdf::ChainBlock gain = *bench::findBlock(d.model(), "out_2");
+  const bench::MapPoint place = d.nodePosition("out_2");
+  const std::string before = snap(d);
+  const size_t steps = d.undoSteps();
+  std::string text = "left over";
+  check(d.cut({"in", "out"}, &text).empty() && text.empty() && d.undoSteps() == steps && snap(d) == before,
+        "cutting in and out alone does nothing and makes no step");
+  const std::vector<std::string> gone = d.cut({"out_2"}, &text);
+  check(gone.size() == 1 && gone[0] == "out_2", "out_2 is cut");
+  const std::vector<std::string> nodesNow = d.mapNodes();  // one copy: the two iterators must be of the same vector
+  check(!bench::findBlock(d.model(), "out_2") && wiresTouching(d, {"out_2"}).empty() &&
+            std::find(nodesNow.begin(), nodesNow.end(), "out_2") == nodesNow.end(),
+        "out_2, its wires and its box are gone");
+  check(d.undoSteps() == steps + 1 && d.undoLabel() == "cut", "one step, named cut");
+  check(text.rfind(bench::kClipTag, 0) == 0, "the text is Copy's");
+  std::string why;
+  const std::vector<std::string> back = d.paste(text, place, &why);
+  check(back.size() == 1 && back[0] == "out_2" && sameBlock(gain, *bench::findBlock(d.model(), "out_2")),
+        "the text pastes an equal block: " + why);
+  check(near(d.nodePosition("out_2").x, place.x) && near(d.nodePosition("out_2").y, place.y),
+        "at the place it was cut from");
+  check(d.undo() && d.undo() && snap(d) == before, "undoing the paste and the cut brings back the block, its wires and its box exactly");
+  check(d.redo() && !bench::findBlock(d.model(), "out_2"), "redo cuts it again");
+  std::printf("cut: gone with its wires, pasted back equal, undone exactly\n");
+  return g_fail ? 1 : 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -948,8 +1668,19 @@ int main(int argc, char** argv) {
   else if (mode == "map_save") rc = mapSaveMode();
   else if (mode == "map_layout") rc = mapLayoutMode();
   else if (mode == "map_session") rc = mapSessionMode();
+  else if (mode == "note_save") rc = noteSaveMode();
+  else if (mode == "note_session") rc = noteSessionMode();
+  else if (mode == "note_undo") rc = noteUndoMode();
   else if (mode == "map_bad_companion") rc = mapBadCompanionMode();
   else if (mode == "map_renamed") rc = mapRenamedMode();
+  else if (mode == "undo_steps") rc = undoStepsMode(th);
+  else if (mode == "undo_limit") rc = undoLimitMode();
+  else if (mode == "undo_reset") rc = undoResetMode();
+  else if (mode == "tidy") rc = tidyMode();
+  else if (mode == "copy_paste") rc = copyPasteMode();
+  else if (mode == "paste_refuse") rc = pasteRefuseMode();
+  else if (mode == "duplicate") rc = duplicateMode(th);
+  else if (mode == "cut") rc = cutMode();
   else std::fprintf(stderr, "unknown mode %s\n", mode.c_str());
   std::printf("%s %s (%d failures)\n", mode.c_str(), rc == 0 ? "PASSED" : "FAILED", g_fail);
   return rc;
