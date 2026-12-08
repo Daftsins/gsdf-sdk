@@ -193,7 +193,7 @@ struct DryWet {
 
   FaderDryWetMix dsp;
 
-  /** `dryDelay`: samples the dry input arrives before the wet one, delayed after the dry fader. */
+  /** `dryDelay`: samples the dry input arrives before the wet one, delayed before the dry fader. */
   void prepare(const ProcessSpec& spec, const float* start, int dryDelay = 0) {
     dsp.prepare(spec, detail::clampToRow(start[0], kSettings[0]), dryDelay);
     maxBlock_ = std::max(1, (int) spec.maximumBlockSize);

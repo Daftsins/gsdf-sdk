@@ -666,6 +666,10 @@ inline std::string bridgeScript(const PluginDescriptor& desc, const float* value
   js += "var stateSeen=false;\n";
   js += "var changeCbs=[],levelCbs=[],vuCbs=[],grCbs=[],noteCbs=[],fileCbs=[],stateCbs=[],"
         "deviceCbs=[],cpuCbs=[],specCbs=[],specOn=false,specIn=false;\n";
+  // Page feeds (page_feed.h): a callback list, the last frame and whether the host was asked, each by feed name.
+  // No prototype, as the parameter table has none: a feed called "constructor" is a feed, not a function.
+  js += "var feedCbs=Object.create(null),feedLast=Object.create(null),feedSub=Object.create(null),"
+        "presetCbs=[],presetSeen=false,presetErr='';\n";
   // Every member is typed for a page in TypeScript by gsdf.d.ts, beside this
   // header, and scripts/bridge-types.mjs fails the build when the two differ:
   // add a member here, type it there.
@@ -760,7 +764,31 @@ inline std::string bridgeScript(const PluginDescriptor& desc, const float* value
         "post(backend==='asio'?{type:'device',backend:'asio',name:String(which||'')}"
         ":{type:'device',backend:backend,index:which|0});},\n";
   js += "  presets:presets,\n";
-  js += "  loadPreset:function(i){if(i>=0&&i<presets.length)post({type:'preset',index:i|0});},\n";
+  // The index counts the combined list, factory first: a user's own preset is loaded by its place in
+  // presetList, and the host answers a refusal through onPresets' error.
+  js += "  loadPreset:function(i){if(i>=0&&i<api.presetList.length)post({type:'preset',index:i|0});},\n";
+  // The user's own presets (user_presets.h), by the same combined list the host's preset bar shows. Every call
+  // is a request: the answer is the next onPresets, with the list as it is then and, when the host refused,
+  // why in the fourth argument ("" when it did not).
+  js += "  presetList:presets.map(function(n){return {name:n,user:false,group:null};}),\n";
+  js += "  currentPreset:-1, presetModified:false,\n";
+  js += "  onPresets:function(cb){if(typeof cb!=='function')return;presetCbs.push(cb);"
+        "if(presetSeen){try{cb(api.presetList,api.currentPreset,api.presetModified,presetErr);}catch(e){}}},\n";
+  js += "  savePreset:function(){post({type:'savePreset'});},\n";
+  js += "  savePresetAs:function(n){post({type:'savePresetAs',text:String(n)});},\n";
+  js += "  renamePreset:function(i,n){post({type:'renamePreset',index:i|0,text:String(n)});},\n";
+  js += "  deletePreset:function(i){post({type:'deletePreset',index:i|0});},\n";
+  // Named frames of numbers the DSP publishes (page_feed.h). `feeds` is what the plugin offers, pushed once
+  // the page is ready; onFeed asks for one by name (once per name) and hears each frame, at most at the
+  // page tick; a later subscriber is handed the last frame at once, and feed(name) is that frame or null.
+  js += "  feeds:[],\n";
+  js += "  onFeed:function(n,cb){if(typeof cb!=='function')return;n=String(n);"
+        "(feedCbs[n]=feedCbs[n]||[]).push(cb);"
+        "if(!feedSub[n]){feedSub[n]=1;post({type:'feed',name:n,on:1});}"
+        "if(feedLast[n]){try{cb(feedLast[n]);}catch(e){}}},\n";
+  js += "  feed:function(n){return feedLast[String(n)]||null;},\n";
+  // Writes one key of the DSP's own state (pageState on the DSP); the bag comes back through onState.
+  js += "  setState:function(k,v){post({type:'state',key:String(k),value:String(v)});},\n";
   // Display formatting, so a UI shows the same text the host does in its own
   // generic panel. MIRRORS formatParamValue() in plugin.h: the two are one
   // rule in two languages and must be changed together.
@@ -879,6 +907,15 @@ inline std::string bridgeScript(const PluginDescriptor& desc, const float* value
         "levelCbs.forEach(function(cb){try{cb(level,db);}catch(e){}});"
         "vuCbs.forEach(function(cb){try{cb(vu);}catch(e){}});"
         "grCbs.forEach(function(cb){try{cb(api.gr);}catch(e){}});};\n";
+  // The host's feed names. A page that subscribed before this arrived (the host forgets a page's
+  // subscriptions at 'ready', and a page subscribes while it loads) asks again for each name it holds.
+  js += "api.__feeds=function(names){api.feeds=names||[];"
+        "for(var n in feedSub)post({type:'feed',name:n,on:1});};\n";
+  js += "api.__feed=function(n,fr){feedLast[n]=fr;var l=feedCbs[n]||[];"
+        "for(var i=0;i<l.length;i++){try{l[i](fr);}catch(e){}}};\n";
+  js += "api.__presets=function(list,cur,mod,err){api.presetList=list||[];api.currentPreset=cur;"
+        "api.presetModified=!!mod;presetErr=err||'';presetSeen=true;"
+        "presetCbs.forEach(function(cb){try{cb(api.presetList,cur,api.presetModified,presetErr);}catch(e){}});};\n";
   js += "api.__spectrum=function(out,inp,sr){var fr={out:out,'in':inp||null,sr:sr||0};"
         "api.spectrumFrame=fr;if(sr)api.sampleRate=sr;"
         "specCbs.forEach(function(cb){try{cb(fr.out,fr['in'],fr.sr);}catch(e){}});};\n";
@@ -1206,6 +1243,14 @@ inline std::string fileAnswerScript(const std::string& purpose, const std::strin
   return js;
 }
 
+/** The longest feed name or state key a page may send: 64 bytes. PageFeeds' names are [a-z0-9._-] and a plugin's own
+ *  bag keys are short identifiers; the cap only bounds what a page can make the host copy and keep per message. */
+constexpr size_t kMaxBridgeKeyBytes = 64;
+/** The longest free text a page may send in a state value or a preset name: 4096 bytes, as the activation code
+ *  (`activate` below) and a state blob's own preset text (kMaxStatePresetText in clap_wrapper.h) are held to. The
+ *  StateBag itself limits a value only by its u32 length on disk (state_bag.h), so this is the tighter bound. */
+constexpr size_t kMaxBridgeTextBytes = 4096;
+
 /** A message from the page, already parsed. */
 struct BridgeMessage {
   /** Which message, and so which fields below it fills. */
@@ -1216,7 +1261,7 @@ struct BridgeMessage {
     GestureEnd,   ///< the page let go of parameter `index`
     NoteOn,       ///< play `note` at `velocity` (100 when the page sent none)
     NoteOff,      ///< release `note`
-    LoadPreset,   ///< load factory preset `index`, 0-based
+    LoadPreset,   ///< load preset `index` of the combined list (factory first), 0-based
     ContextMenu,  ///< the host's menu for parameter `index`, at `x`, `y` (0, 0 when not sent)
     ChooseFile,   ///< show a file dialog for `purpose`, in `mode`
     CaptureKeys,  ///< `value` 1 to keep the keyboard for the page, 0 to give it back
@@ -1229,7 +1274,13 @@ struct BridgeMessage {
     Spectrum,
     /** A key the page did not use, for the host: index is the virtual-key
      *  code, value 1 for down and 0 for up. */
-    Key
+    Key,
+    Feed,         ///< the page wants feed `name` (`value` 1) or no longer does (0)
+    SetState,     ///< the page writes state `name` = `text`
+    SavePreset,   ///< save the current user preset
+    SavePresetAs, ///< save the current sound as a new user preset called `text`
+    RenamePreset, ///< rename preset `index` of the combined list to `text`
+    DeletePreset  ///< delete user preset `index` of the combined list, to the trash
   };
   Kind kind = Kind::None; ///< None unless the message parsed completely
   int index = 0;          ///< parameter, preset, key code or device index, as `kind` says
@@ -1260,6 +1311,8 @@ struct BridgeMessage {
    *  registry order is not stable; system devices carry an index in `index`
    *  and set this only for the log. */
   std::string deviceName;
+  /** A feed's name (Feed) or a state key (SetState): at most kMaxBridgeKeyBytes. */
+  std::string name;
 };
 
 /** Minimal JSON field readers. The bridge is the ONLY writer of these messages
@@ -1466,6 +1519,33 @@ inline BridgeMessage parseBridgeMessage(const std::string& json) {
     msg.value = on != 0.0 ? 1.0 : 0.0;
     msg.index = input != 0.0 ? 1 : 0;
     msg.kind = BridgeMessage::Kind::Spectrum;
+  } else if (type == "feed") {
+    // A feed is named; `on` defaults to "no", as the spectrum's does.
+    if (!jsonString(json, "name", &msg.name) || msg.name.empty() || msg.name.size() > kMaxBridgeKeyBytes) return msg;
+    double on = 0.0;
+    jsonField(json, "on", &on);
+    msg.value = on != 0.0 ? 1.0 : 0.0;
+    msg.kind = BridgeMessage::Kind::Feed;
+  } else if (type == "state") {
+    // A key and a string value, both required: a number or a missing value is a page bug, and does nothing. The
+    // value may be empty. (The key is searched first in the message, where JSON.stringify wrote it.)
+    if (!jsonString(json, "key", &msg.name) || msg.name.empty() || msg.name.size() > kMaxBridgeKeyBytes) return msg;
+    if (!jsonString(json, "value", &msg.text) || msg.text.size() > kMaxBridgeTextBytes) return msg;
+    msg.kind = BridgeMessage::Kind::SetState;
+  } else if (type == "savePreset") {
+    msg.kind = BridgeMessage::Kind::SavePreset;
+  } else if (type == "savePresetAs") {
+    if (!jsonString(json, "text", &msg.text) || msg.text.empty() || msg.text.size() > kMaxBridgeTextBytes) return msg;
+    msg.kind = BridgeMessage::Kind::SavePresetAs;
+  } else if (type == "renamePreset") {
+    if (!jsonField(json, "index", &d)) return msg;
+    msg.index = (int) d;
+    if (!jsonString(json, "text", &msg.text) || msg.text.empty() || msg.text.size() > kMaxBridgeTextBytes) return msg;
+    msg.kind = BridgeMessage::Kind::RenamePreset;
+  } else if (type == "deletePreset") {
+    if (!jsonField(json, "index", &d)) return msg;
+    msg.index = (int) d;
+    msg.kind = BridgeMessage::Kind::DeletePreset;
   } else if (type == "activate") {
     // An activation code the user pasted. Checked here only for length: what
     // it MEANS is decided by a signature check, which is the one opinion a

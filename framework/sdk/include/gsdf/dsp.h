@@ -3465,6 +3465,7 @@ inline void renderVoices(VoiceManagerType& voices, AudioBlock<float>& out, const
 #include "multiband.h"
 #include "reflections.h"
 #include "pitch_correct.h"
+#include "page_feed.h" // named frames to the page (PageFeeds), beside the SpectrumFeed a wrapper includes
 #include "distortion.h"
 // ...and the circuit tier: the nodal DK engine, the Fuzz Face that runs on
 // it, and the Pultec-style program EQ.

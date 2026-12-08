@@ -66,6 +66,8 @@ inline void viewOnMessage(Unit* unit, const BridgeMessage& message) {
     AUParameterSet(nullptr, nullptr, &p, plain, 0);
   };
 
+  // Feeds, page state and the user's presets need only the shared instance: one handler for every format.
+  if (clapwrap::pageBridgeMessage(&unit->shared, message)) return;
   // Nothing an interface may not write: out of range, or a parameter the
   // plugin REPORTS (readOnly). See uiMayWrite.
   if ((message.kind == BridgeMessage::Kind::Set || message.kind == BridgeMessage::Kind::GestureBegin ||
@@ -103,9 +105,7 @@ inline void viewOnMessage(Unit* unit, const BridgeMessage& message) {
       // refused rather than written past the arrays.
       float values[GSDF_NUM_PARAMS > 0 ? GSDF_NUM_PARAMS : 1];
       if (!clapwrap::factoryPresetValues(kDesc, message.index, values, GSDF_NUM_PARAMS)) return;
-      clapwrap::writeParamsTogether(&unit->shared, [&] {
-        for (int i = 0; i < kDesc.numParams; ++i) unit->shared.params[i] = values[i];
-      });
+      clapwrap::writeParamSet(&unit->shared, values, kDesc.numParams);
       for (int i = 0; i < kDesc.numParams; ++i) {
         unit->shared.uiEcho[i] = values[i];
         notify(i, values[i]);

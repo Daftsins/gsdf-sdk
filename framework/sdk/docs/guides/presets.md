@@ -82,7 +82,7 @@ A web page sees them as `gsdf.presets` and loads one with
 
 A plugin built with the SDK gets the user's own presets with nothing to write:
 the native editor's preset bar saves and browses them, and CLAP hosts find the
-folder through preset discovery. (A web page sees the factory list only.)
+folder through preset discovery. (A web page reaches them through the bridge: see "From the page" below.)
 
 A user preset is a file holding the plugin's whole state: the same bytes a host
 saves in a session. So a sampler's preset names its sample, and the audio file
@@ -112,9 +112,53 @@ A preset loads through the same path a host's session restore takes. So a
 parameter added in a later version reads as its default from an old preset,
 exactly as it does from an old session.
 
+## A preset change heard as one crossfade
+
+A loaded preset reaches the audio thread as a whole new set of values in one
+block. A DSP that ramps each control to its new value on its own ramp plays
+the states in between, which neither preset has: a drive still high under an
+output trim already raised is louder and harsher than both. To be heard going
+from one settled sound to the other instead, the DSP declares
+
+```cpp
+void paramsLoading(const float* values);  // [main-thread], all GSDF_NUM_PARAMS values, in table order
+```
+
+It is called for every whole set (a factory or user preset, a session, a
+host's preset change on the main thread, in every format) before the audio
+thread sees the values, and before the DSP's `loadState`. A plugin that runs a
+`gsdf::LiveChain` builds a chain at those values there and installs it with
+`LiveChain::Handoff::OwnSettings`: the chain going out keeps the state it had
+while the new one is crossed over to in 10 ms. In `process()` it then writes
+into the chain only the controls that moved since its last block, so the new
+values arriving do not move the sound playing out. VST3's program change
+inside `process()` arrives on the audio thread and is not announced.
+
 Deleting a preset moves the file to the Recycle Bin or Trash where the platform
 has one, and says so when it cannot. Saving writes a temporary file and renames
 it, so a crash mid-save leaves the old preset intact.
+
+## From the page
+
+A web page lists, loads and edits the user's presets through the bridge, the same list the native preset bar
+shows (factory presets first, then the user's own by name):
+
+```js
+gsdf.onPresets((list, current, modified, error) => {
+  // list: [{name, user, group}], current: index in list or -1, modified: the sound moved since it was loaded
+  // error: why the last call was refused, "" when fine
+});
+gsdf.loadPreset(i);          // any index of the list
+gsdf.savePreset();           // over the current preset, when it is the user's own
+gsdf.savePresetAs('Warm');   // a new preset; a name already taken is refused, not overwritten
+gsdf.renamePreset(i, 'Warmer');
+gsdf.deletePreset(i);        // the user's own only; to the trash
+```
+
+Every call is a request: the answer is the next `onPresets`, which also reports what the host did on its own
+(a preset chosen in its browser, a project reopened). `gsdf.presetList`, `gsdf.currentPreset` and
+`gsdf.presetModified` hold the latest. The files are the ones the native bar writes, in the plugin's preset
+folder. The LV2 interface does not carry these calls.
 
 ## Reading the folder yourself
 

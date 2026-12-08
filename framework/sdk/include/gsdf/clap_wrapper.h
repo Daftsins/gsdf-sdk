@@ -61,6 +61,7 @@
 #include "gfx/native_editor.h"
 #include "scope_buffer.h"
 #include "spectrum_feed.h"
+#include "page_feed.h"
 
 #if defined(_WIN32)
 #include "webview_win32.h"
@@ -383,6 +384,44 @@ inline void sendFile(T& dsp, const char* purpose, const char* path) {
   else (void) dsp, (void) purpose, (void) path;
 }
 
+/** Whether T publishes page feeds: true when it declares `const gsdf::PageFeeds& pageFeeds() const` (page_feed.h).
+ *  The wrapper reads the newest frame of each feed a page subscribed to on the editor's clock and sends it to
+ *  `gsdf.onFeed`. A DSP without it is unchanged. */
+template <typename T, typename = void>
+struct HasPageFeeds : std::false_type {};
+/** The match for HasPageFeeds. */
+template <typename T>
+struct HasPageFeeds<T, std::void_t<decltype(std::declval<const T&>().pageFeeds())>> : std::true_type {};
+
+/** The feeds of `dsp`, or null when it declares none. */
+template <typename T>
+inline const PageFeeds* pageFeedsOf(const T& dsp) {
+  if constexpr (HasPageFeeds<T>::value) return &dsp.pageFeeds();
+  else return (void) dsp, nullptr;
+}
+
+/** Whether T takes state from its page: true when it declares `void pageState(const char* key, const char* value)`,
+ *  called on the main thread for each `gsdf.setState`. The DSP decides what a key means (and hands anything the audio
+ *  thread reads over safely, as loadFile does); the bag the page sees is still what saveState writes. */
+template <typename T, typename = void>
+struct WantsPageState : std::false_type {};
+/** The match for WantsPageState. */
+template <typename T>
+struct WantsPageState<T, std::void_t<decltype(std::declval<T&>().pageState(std::declval<const char*>(),
+                                                                          std::declval<const char*>()))>>
+    : std::true_type {};
+
+/** Gives `dsp` the page's state write; false when it takes none. */
+template <typename T>
+inline bool sendPageState(T& dsp, const char* key, const char* value) {
+  if constexpr (WantsPageState<T>::value) {
+    dsp.pageState(key, value);
+    return true;
+  } else {
+    return (void) dsp, (void) key, (void) value, false;
+  }
+}
+
 /** Translate the host's transport event into ours. */
 inline TransportInfo readTransport(const clap_event_transport_t* t) {
   TransportInfo info;
@@ -588,6 +627,37 @@ template <typename T>
 struct HasPresetOptions<T, std::void_t<decltype(T::presetOptions(std::declval<const char*>(),
                                                                   std::declval<const char*>()))>>
     : std::true_type {};
+
+/** Whether T wants to hear of a whole new parameter set before the audio thread
+ *  sees it: true when it declares `void paramsLoading(const float* values)`.
+ *  [main-thread], called by every state, session and preset load (writeParamSet)
+ *  with all GSDF_NUM_PARAMS values, in table order, just before they are written
+ *  together; the DSP's loadState, when the load carries a bag, comes after it.
+ *  What it is for: a load is a jump, not a move. A DSP that ramps each setting to
+ *  its new value on its own ramp plays the states in between, which neither end
+ *  has (a drive still high under an output trim already raised); one that builds
+ *  the new state here and crossfades to it (gsdf::LiveChain::Handoff::OwnSettings)
+ *  is heard going from one settled sound to the other. The values the audio
+ *  thread then reads are the same ones, so a DSP that pushes only the values that
+ *  changed since its last block does not move the old state towards them. */
+template <typename T, typename = void>
+struct HasParamsLoading : std::false_type {};
+/** The match for HasParamsLoading: T declares `paramsLoading(const float*)`. */
+template <typename T>
+struct HasParamsLoading<T, std::void_t<decltype(std::declval<T&>().paramsLoading(
+                               std::declval<const float*>()))>> : std::true_type {};
+
+/** T's paramsLoading(values), or nothing for a DSP without one. A template, so
+ *  the call is only compiled for a DSP that has the hook. */
+template <typename T>
+inline void dspParamsLoading(T& dsp, const float* values) {
+  if constexpr (HasParamsLoading<T>::value) {
+    dsp.paramsLoading(values);
+  } else {
+    (void) dsp;
+    (void) values;
+  }
+}
 
 template <typename T>
 inline void saveDspState(const T& dsp, StateBag& bag) {
@@ -1131,6 +1201,20 @@ struct Instance {
    *  kept it at 1.3-1.6% of a core doing exactly that. Cleared with the
    *  page (pageReady), which then needs everything again. */
   std::string uiLastMeter, uiLastLoad, uiLastSpectrum;
+  /** Page feeds: bit i set when the page subscribed to feed i of the DSP's PageFeeds, and the serial of the frame last
+   *  sent for it (0: none yet, so the next tick sends the newest). `uiFeedsDirty`: the page has not been told the feed
+   *  names. Cleared with the page (pageReady). */
+  uint32_t uiFeedOn = 0;
+  uint64_t uiFeedSerial[PageFeeds::kMaxFeeds]{};
+  bool uiFeedsDirty = true;
+  static_assert(PageFeeds::kMaxFeeds <= 32, "uiFeedOn is one bit per feed");
+  /** The page's preset list: not sent yet (or the page is new), the manager's revision, current index and modified
+   *  flag as last sent, and what a refused call said, kept until the next push. */
+  bool uiPresetsDirty = true;
+  uint64_t uiPresetRevision = 0;
+  int uiPresetCurrent = -2;
+  bool uiPresetModified = false;
+  std::string uiPresetError;
   /** The parent the host handed to set_parent, kept so a PARKED webview can
    *  be re-attached on show. See guiHide for what parking is and why. */
   void* guiParentHandle = nullptr;
@@ -1223,6 +1307,20 @@ inline void writeParamsTogether(Instance* inst, Write&& write) {
   std::atomic_thread_fence(std::memory_order_release);
   write();
   inst->paramsSeq.store(seq + 2, std::memory_order_release);
+}
+
+/** [main-thread] A whole new parameter set -- a state, a session or a preset --
+ *  as one change: the DSP's paramsLoading hears all of it first (values
+ *  [0, count), the rest as they are now), then writeParamsTogether writes it.
+ *  Every whole-set write of every format goes through here, so a DSP hears of
+ *  each load once, whichever way it came. */
+inline void writeParamSet(Instance* inst, const float* values, int count) {
+  float all[GSDF_NUM_PARAMS > 0 ? GSDF_NUM_PARAMS : 1] = {};
+  for (int i = 0; i < GSDF_NUM_PARAMS; ++i) all[i] = i < count ? values[i] : (float) inst->params[i];
+  dspParamsLoading(inst->dsp, all);
+  writeParamsTogether(inst, [&] {
+    for (int i = 0; i < GSDF_NUM_PARAMS; ++i) inst->params[i] = all[i];
+  });
 }
 
 inline Instance* self(const clap_plugin_t* p) {
@@ -2649,9 +2747,7 @@ inline bool loadStateBody(Instance* inst, Get&& get, StateScope scope = StateSco
   const bool haveBag = parsed.haveBag;
 
   // Nothing above touched the instance. From here on nothing can fail.
-  writeParamsTogether(inst, [&] {
-    for (int i = 0; i < GSDF_NUM_PARAMS; ++i) inst->params[i] = staged[i];
-  });
+  writeParamSet(inst, staged, GSDF_NUM_PARAMS);
   inst->selectedPreset.store(selectedPreset, std::memory_order_relaxed);
   // The session's own, from a session only: see StateScope.
   if (scope == StateScope::Session) {
@@ -4429,6 +4525,83 @@ inline bool guiGetPreferredApi(const clap_plugin_t*, const char** api, bool* isF
   return true;
 }
 
+/** [main-thread] The page's feeds on the editor's clock: the feed names once (when the page is new), then, for
+ *  each feed the page subscribed to, the newest whole frame when its serial moved since the last one sent. A frame is
+ *  written as the meters' numbers are (jsNumber). */
+inline std::string uiFeedScript(Instance& inst) {
+  std::string js;
+  const PageFeeds* feeds = pageFeedsOf(inst.dsp);
+  if (!feeds) return js;
+  if (inst.uiFeedsDirty) {
+    inst.uiFeedsDirty = false;
+    js += "window.gsdf.__feeds([";
+    for (int i = 0; i < feeds->count(); ++i) {
+      if (i) js += ",";
+      js += "'";
+      js += escapeForJs(feeds->name(i));
+      js += "'";
+    }
+    js += "]);";
+  }
+  float frame[PageFeeds::kMaxFloats];
+  for (int i = 0; i < feeds->count() && i < PageFeeds::kMaxFeeds; ++i) {
+    if (!(inst.uiFeedOn & (1u << i))) continue;
+    uint64_t serial = 0;
+    if (!feeds->latest(i, frame, &serial) || serial == inst.uiFeedSerial[i]) continue;
+    inst.uiFeedSerial[i] = serial;
+    js += "window.gsdf.__feed('";
+    js += escapeForJs(feeds->name(i));
+    js += "',[";
+    for (int k = 0; k < feeds->size(i); ++k) {
+      char value[40];
+      jsNumber(value, sizeof(value), (double) frame[k]);
+      if (k) js += ",";
+      js += value;
+    }
+    js += "]);";
+  }
+  return js;
+}
+
+/** [main-thread] The page's preset list, when it is new, when the manager's revision moved, or when a call was
+ *  refused (its reason goes with it, once): `__presets(list, current, modified, error)`. The manager is set up (and
+ *  the folder read) the first time a page is ready, as an editor opening is what asks for it. */
+inline std::string uiPresetScript(Instance& inst) {
+  PresetManager& presets = presetsOf(&inst);
+  const uint64_t revision = presets.revision();
+  const int current = presets.currentIndex();
+  const bool modified = presets.isDirty();
+  if (!inst.uiPresetsDirty && inst.uiPresetError.empty() && revision == inst.uiPresetRevision &&
+      current == inst.uiPresetCurrent && modified == inst.uiPresetModified)
+    return std::string();
+  inst.uiPresetsDirty = false;
+  inst.uiPresetRevision = revision;
+  inst.uiPresetCurrent = current;
+  inst.uiPresetModified = modified;
+  std::string js = "window.gsdf.__presets([";
+  for (int i = 0; i < presets.count(); ++i) {
+    const PresetManager::Item item = presets.itemAt(i);
+    if (i) js += ",";
+    js += "{name:'";
+    js += escapeForJs(item.name.c_str());
+    js += "',user:";
+    js += item.origin == PresetManager::Origin::User ? "true" : "false";
+    js += ",group:";
+    const std::string group = item.origin == PresetManager::Origin::User
+                                  ? presets.store().entries()[(size_t) item.userIndex].group
+                                  : std::string();
+    js += group.empty() ? std::string("null") : "'" + escapeForJs(group.c_str()) + "'";
+    js += "}";
+  }
+  js += "],";
+  js += std::to_string(current);
+  js += modified ? ",true,'" : ",false,'";
+  js += escapeForJs(inst.uiPresetError.c_str());
+  js += "');";
+  inst.uiPresetError.clear();
+  return js;
+}
+
 /**
  * Everything the page does not know yet, as one script.
  *
@@ -4493,6 +4666,9 @@ inline std::string uiTickScript(Instance& inst) {
       js += ");";
     }
   }
+
+  js += uiFeedScript(inst);
+  js += uiPresetScript(inst);
 
   inst.meter.pushGr(dspGainReduction(inst.dsp));
   inst.meter.tickNow(); // the time that passed: a 33 ms timer does not tick every 33 ms
@@ -4733,12 +4909,83 @@ inline void pageReady(Instance* inst) {
   inst->spectrumOut.setActive(false);
   inst->spectrumIn.setActive(false);
   inst->uiLastSpectrum.clear();
+  // The same for the feeds: the page asks again for each one it wants, and is told the names and the presets.
+  inst->uiFeedOn = 0;
+  for (uint64_t& serial : inst->uiFeedSerial) serial = 0;
+  inst->uiFeedsDirty = true;
+  inst->uiPresetsDirty = true;
 }
 
 /** A page message arriving on the main thread. It never touches audio state
  *  directly: everything crosses to the audio thread through the lock-free
  *  queue, which is what keeps a UI event out of the audio callback's way. */
+/** [main-thread] The page messages that need only the instance, so every format's page handles them alike: a feed
+ *  subscription, a state write, and the user's presets (save, save as, rename, delete, and a load of one of the
+ *  user's own). True when `msg` was one of them and is done; false for anything else, which the caller handles.
+ *
+ *  A refused preset call keeps the manager's reason for the next push to the page; the answer to a call that worked
+ *  is the new list, as the revision moved. */
+inline bool pageBridgeMessage(Instance* inst, const BridgeMessage& msg) {
+  switch (msg.kind) {
+    case BridgeMessage::Kind::Feed: {
+      // One flag per feed, read by the editor's clock on this thread: no audio thread is involved.
+      const PageFeeds* feeds = pageFeedsOf(inst->dsp);
+      const int feed = feeds ? feeds->find(msg.name.c_str()) : -1;
+      if (feed < 0 || feed >= PageFeeds::kMaxFeeds) return true;
+      if (msg.value != 0.0) inst->uiFeedOn |= 1u << feed;
+      else inst->uiFeedOn &= ~(1u << feed);
+      inst->uiFeedSerial[feed] = 0; // the newest frame goes out on the next tick, whatever was sent before
+      return true;
+    }
+    case BridgeMessage::Kind::SetState:
+      // Only a DSP that takes state from its page is changed; for any other nothing happened and nothing is marked.
+      if (!sendPageState(inst->dsp, msg.name.c_str(), msg.text.c_str())) return true;
+      inst->uiStateDirty = true; // the page hears its own write back, as the DSP now holds it
+      // A change no host can see, as a file the plugin loaded is (chooseFileForPage): no parameter moved.
+      inst->stateDirty = true;
+      markDirtyIfNeeded(inst);
+      return true;
+    case BridgeMessage::Kind::LoadPreset:
+      // A factory index is the page's old path, below. Past the factory rows it is one of the user's files.
+      if (msg.index < kDesc.numPresets) return false;
+      [[fallthrough]];
+    case BridgeMessage::Kind::SavePreset:
+    case BridgeMessage::Kind::SavePresetAs:
+    case BridgeMessage::Kind::RenamePreset:
+    case BridgeMessage::Kind::DeletePreset: {
+      PresetManager& presets = presetsOf(inst);
+      std::string why;
+      bool ok = false;
+      switch (msg.kind) {
+        case BridgeMessage::Kind::SavePreset: ok = presets.saveCurrent(&why); break;
+        // Fail, not Replace or KeepBoth: a name that is taken is the user's to settle, not ours to overwrite or
+        // number behind their back.
+        case BridgeMessage::Kind::SavePresetAs:
+          ok = presets.saveAs(msg.text, UserPresetStore::IfExists::Fail, &why);
+          break;
+        case BridgeMessage::Kind::RenamePreset: ok = presets.rename(msg.index, msg.text, &why); break;
+        // To the trash: a deleted preset can be got back.
+        case BridgeMessage::Kind::DeletePreset:
+          ok = presets.remove(msg.index, UserPresetStore::Removal::ToTrash, &why);
+          break;
+        default: ok = presets.load(msg.index, &why); break;
+      }
+      if (!ok) inst->uiPresetError = why.empty() ? "the preset call failed" : why;
+      // A save, a load or a rename moved what a session holds (the selection is saved with it): the host is told, as
+      // a preset loaded from the plugin's own bar tells it. A load announces itself through the manager's hooks.
+      if (ok && msg.kind != BridgeMessage::Kind::LoadPreset) {
+        inst->stateDirty = true;
+        markDirtyIfNeeded(inst);
+      }
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
 inline void guiOnMessage(Instance* inst, const BridgeMessage& msg) {
+  if (pageBridgeMessage(inst, msg)) return;
   // Nothing an interface may not write: out of range, or a parameter the
   // plugin REPORTS (readOnly). See uiMayWrite.
   if ((msg.kind == BridgeMessage::Kind::Set || msg.kind == BridgeMessage::Kind::GestureBegin ||

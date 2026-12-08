@@ -368,6 +368,9 @@ inline void onBridgeMessage(UiInstance* ui, const BridgeMessage& m) {
       // Notes and preset loads have no port to write to: LV2 carries notes on
       // an atom port the interface has no handle for, and a preset is
       // something the HOST applies. Dropped rather than half-delivered.
+      // So are feeds, page state and the user's presets (clapwrap::pageBridgeMessage): this interface is a separate
+      // object with no plugin instance to hand them to, and the host's plugin never pushes feeds here, so
+      // `gsdf.feeds` stays empty and a page reading it draws nothing.
       return;
   }
   ui->queue.push(e);

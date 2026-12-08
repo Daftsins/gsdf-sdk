@@ -152,6 +152,44 @@ The frames arrive only when the spectrum changes, so do not use them as a
 clock. `gsdf.spectrumFrame` holds the newest frame as `{out, in, sr}`. LV2 does not feed a
 spectrum yet, because its interface is a separate module that sees only ports.
 
+## Feeds: numbers from the audio thread
+
+A picture per stage (a level, a curve, a few bands) needs the newest numbers from `process()` on the page.
+`gsdf::PageFeeds` (`page_feed.h`, included by `dsp.h`) is the hand-over. The DSP declares each feed by name and
+size before it plays, publishes a frame from `process()`, and exposes the set with a const member:
+
+```cpp
+struct GsdfDsp {
+  gsdf::PageFeeds feeds;
+  int level = feeds.add("stage.level", 2);   // [a-z0-9._-], 1..1024 floats
+  const gsdf::PageFeeds& pageFeeds() const { return feeds; }
+  // in process():  const float frame[2] = {peak, rms};  feeds.publish(level, frame);
+};
+```
+
+`publish` is wait-free and never allocates. Each feed is a triple buffer, so the page always reads a whole frame
+and a slow page costs the audio nothing: the newest frame wins and the older ones are dropped. On the page:
+
+```js
+gsdf.onFeed('stage.level', (frame) => draw(frame[0], frame[1]));
+```
+
+The plugin sends a frame at most once per page tick (about 30 times a second) and only when a new one was
+published; `gsdf.feeds` lists the names, `gsdf.feed(name)` is the last frame or null. The limits are 32 feeds
+(a six-column product with two rows of windows and two pictures per window is 24) and 1024 floats a frame (four
+times the 256-value spectrum frame). A feed nobody subscribed to costs the page nothing. A graph of blocks reports
+each block's output to a `gsdf::BlockGraphObserver` (`BlockGraph::setObserver`, or the same on a `BlockChain` and a
+`LiveChain`): measure there, publish a frame per stage, and the page has a window per stage.
+
+## State from the page
+
+`gsdf.setState(key, value)` writes one key of the plugin's own state. A DSP that declares
+`void pageState(const char* key, const char* value)` receives it on the main thread (hand anything the audio
+thread reads over safely, as `loadFile` does). The session is then marked changed, as a loaded file marks it, and
+the new state comes back through `onState`, which is whatever `saveState` writes. The key is at most 64 bytes
+and the value at most 4096 (the same bound as the bridge's other free text); a DSP without `pageState` ignores the
+call.
+
 ## A folder beside the page
 
 A page can bring files: ES modules, a 3D library and its models, textures,

@@ -1104,6 +1104,8 @@ private:
   /** A message from the page, on the main thread: edits to the host and the
    *  DSP both, as the native editor's host does above. */
   void onMessage(Effect* e, const BridgeMessage& message) {
+    // Feeds, page state and the user's presets need only the shared instance: one handler for every format.
+    if (clapwrap::pageBridgeMessage(&e->shared, message)) return;
     if ((message.kind == BridgeMessage::Kind::Set || message.kind == BridgeMessage::Kind::GestureBegin ||
          message.kind == BridgeMessage::Kind::GestureEnd) &&
         !uiMayWrite(kDesc, message.index))

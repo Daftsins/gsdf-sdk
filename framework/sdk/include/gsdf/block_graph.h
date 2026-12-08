@@ -14,7 +14,7 @@
 // gsdf::SidechainKeyDelay (the host key when it covers the slice, else silence; width max(channels, 2)).
 //
 // process() runs in slices of at most spec.maximumBlockSize, and per slice per block in order: its settings read
-// from atomic slots, set(), its inputs gathered, process(io, {key, offline, second}). A bypassed block outputs its
+// from atomic slots, set(), its inputs gathered, process(io, {key, offline, second}), then the observer (setObserver) told its output. A bypassed block outputs its
 // first input delayed by its own latency (and its main-input delay), so nothing downstream moves in time.
 //
 // The wire refusals come from graphWireProblem and graphBlockIdProblem, which a file reader calls too: one reason,
@@ -154,6 +154,15 @@ inline std::string graphWireProblem(const std::vector<GraphBlockRef>& blocks, co
   return std::string();
 }
 
+/** Told, per slice and per block, what each block that reaches `out` output: the meter of a plugin with a window per
+ *  stage. blockOutput() is [audio-thread]: `out` (the block's main output, as wide as the slice's channels) is valid
+ *  only during the call, and an observer never allocates, locks or waits. `bypassed`: the block was bypassed, `out`
+ *  is its input as delayed to keep it in time. Blocks with no path to `out` are not reported. */
+struct BlockGraphObserver {
+  virtual ~BlockGraphObserver() = default;
+  virtual void blockOutput(int node, const AudioBlock<float>& out, bool bypassed) = 0;
+};
+
 /** A graph of blocks. add, connect, disconnect and prepare are main thread and need the audio stopped (process()
  *  plays silence after a change until the next prepare()); setSetting and setBypass are safe from any thread
  *  (atomic slots, read at each slice); process() and reset() are [audio-thread] and never allocate, lock or touch a
@@ -238,6 +247,10 @@ public:
     return true;
   }
   bool setBypass(const std::string& id, bool bypass) { return setBypass(find(id), bypass); }
+
+  /** Reports every running block's output at each slice of process() to `o` (null: none). Safe from any thread (an
+   *  atomic pointer); the observer must outlive the graph's processing. */
+  void setObserver(BlockGraphObserver* o) { observer_.store(o, std::memory_order_relaxed); }
 
   // ---- Read-backs, for the editor and a file writer: the blocks in add order, the wires in order. ----
   int numBlocks() const { return (int) nodes_.size(); }
@@ -373,6 +386,7 @@ public:
       const size_t n = std::min(total - pos, (size_t) maxBlock_);
       for (int c = 0; c < ioCh; ++c) ioPtr_[(size_t) c] = io.getChannelPointer((size_t) c) + pos;
       ioCh_ = ioCh;
+      BlockGraphObserver* const obs = observer_.load(std::memory_order_relaxed);
       for (int b : order_) {
         Node& nd = nodes_[(size_t) b];
         const bool bypass = nd.bypass->load(std::memory_order_relaxed);
@@ -386,6 +400,7 @@ public:
         AudioBlock<float> main(mp.ptr.data(), (size_t) mp.count, n);
         if (bypass) {
           nd.bypassLine.process(main, nd.bypassDelay);
+          if (obs) obs->blockOutput(b, main, true);
           continue;
         }
         BlockIo bio{nullptr, offline, nullptr};
@@ -401,6 +416,7 @@ public:
           bio.second = &second;
         }
         nd.rt->process(main, bio);
+        if (obs) obs->blockOutput(b, main, false);
       }
       gather(out_, n, pos, hostKey);
       for (int c = 0; c < ioCh; ++c) {
@@ -543,6 +559,8 @@ private:
   ProcessSpec spec_;
   // Until prepare(): ProcessSpec's own defaults, the key SidechainKeyDelay's stereo minimum.
   int nch_ = 2, keyWidth_ = SidechainKeyDelay::kMinKeyChannels, maxBlock_ = 128, latency_ = 0, ioCh_ = 0;
+  std::atomic<BlockGraphObserver*> observer_{nullptr};
+  static_assert(std::atomic<BlockGraphObserver*>::is_always_lock_free, "the observer is read on the audio thread");
   bool ready_ = false;
 };
 

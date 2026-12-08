@@ -657,9 +657,7 @@ inline bool applyFactoryPreset(Unit* unit, int index) {
   if (index < 0 || index >= kDesc.numPresets || !kDesc.presets) return false;
   float values[GSDF_NUM_PARAMS > 0 ? GSDF_NUM_PARAMS : 1];
   if (!clapwrap::factoryPresetValues(kDesc, index, values, GSDF_NUM_PARAMS)) return false;
-  clapwrap::writeParamsTogether(&unit->shared, [&] {
-    for (int i = 0; i < kDesc.numParams && i < GSDF_NUM_PARAMS; ++i) unit->shared.params[i] = values[i];
-  });
+  clapwrap::writeParamSet(&unit->shared, values, kDesc.numParams);
   clapwrap::presetsOf(&unit->shared).noteFactoryPresetApplied(index);
   return true;
 }
@@ -1643,6 +1641,8 @@ inline id createUnit(AudioComponentDescription desc, id* outError) {
  *  through its AUParameter, with the gesture AUv3 has words for. */
 inline void editorMessage(Unit* unit, const BridgeMessage& message) {
   if (!unit) return;
+  // Feeds, page state and the user's presets need only the shared instance: one handler for every format.
+  if (clapwrap::pageBridgeMessage(&unit->shared, message)) return;
   if ((message.kind == BridgeMessage::Kind::Set || message.kind == BridgeMessage::Kind::GestureBegin ||
        message.kind == BridgeMessage::Kind::GestureEnd) &&
       !uiMayWrite(kDesc, message.index))

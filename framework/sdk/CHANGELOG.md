@@ -3,6 +3,39 @@
 The GSDF SDK's own versions. What came before 2.0.0 is the Sonore SDK's history,
 kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 
+## Unreleased
+
+What a plugin with a window per stage needs; the sound of an existing plugin is unchanged.
+
+- Page feeds: `gsdf::PageFeeds` (`<gsdf/page_feed.h>`, up to 32 named feeds of up to 1024 floats, a wait-free triple
+  buffer per feed) published from `process()` and read on the page with `gsdf.onFeed(name, cb)`, `gsdf.feed(name)` and
+  `gsdf.feeds`, at most at the page tick. A DSP offers its feeds with `const gsdf::PageFeeds& pageFeeds() const`.
+- State from the page: `gsdf.setState(key, value)` reaches a DSP's `pageState(key, value)` on the main thread, marks the
+  session changed and comes back through `onState`.
+- User presets from the page: `gsdf.presetList`, `currentPreset`, `presetModified`, `onPresets`, `savePreset`,
+  `savePresetAs`, `renamePreset` and `deletePreset`; `loadPreset` takes any index of the combined list.
+  CLAP, VST3, AU, AUv3, AAX and the standalone carry them; LV2's interface does not.
+- `gsdf::BlockGraphObserver` and `BlockGraph::setObserver` report every running block's output per slice on the audio
+  thread, for a meter per stage.
+- `gsdf::LiveChain::setSetting` writes a control into the playing chain from the audio thread, a chain swapped in starts
+  at the settings the old one had (same block id and type at the same place), and `LiveChain::setObserver` follows
+  the chain that plays.
+- Loading a preset or a session while playing can be heard as one crossfade between two settled sounds: a DSP that
+  declares `void paramsLoading(const float* values)` hears every whole parameter set (a factory or user preset, a
+  session, a host's preset change on the main thread, in every format) before the audio thread sees it, and
+  `gsdf::LiveChain::install(chain, LiveChain::Handoff::OwnSettings)` crosses over to a chain built at those values
+  while the chain going out keeps the state it had. Moved setting by setting, each on its own ramp, a preset passed
+  through states neither end has (a drive still high under an output trim already raised). VST3's program change
+  inside `process()` writes the values on the audio thread and is not announced.
+- `gsdf::LiveChain::setSetting` takes a chain installed and not yet taken first, so a setting written in the same block
+  reaches the newest chain.
+- Changes to the sound of a move, never of a settled control: `gsdf::FaderDryWetMix` (the `dry_wet` block) delays its
+  dry path before the dry fader instead of after it, so both faders move on lined-up signals in the same samples (the
+  dry fade used to reach the output the wet latency late, and a 0 -> 100 % move ended up to latency / ramp length of
+  the dry level too loud); `gsdf::LiveChain` warms a chain swapped in for twice its latency instead of once (a
+  linear-phase chain answers as far past its latency as before it, and the oversampler's first samples in the
+  crossover were up to 2 % of the tone off). A mix or chain that does not move renders bit for bit as before.
+
 ## 2.6.0 — 2026-12-06
 
 GSDF Bench's map gains editing comforts; the sound of an unedited file is unchanged.

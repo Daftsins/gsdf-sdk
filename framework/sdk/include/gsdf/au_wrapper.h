@@ -1240,9 +1240,7 @@ inline OSStatus setProperty(void* self, AudioUnitPropertyID property, AudioUnitS
         if (!clapwrap::factoryPresetValues(kDesc, (int) preset->presetNumber, values,
                                            GSDF_NUM_PARAMS))
           return kAudioUnitErr_InvalidPropertyValue;
-        clapwrap::writeParamsTogether(&unit->shared, [&] {
-          for (int i = 0; i < kDesc.numParams; ++i) unit->shared.params[i] = values[i];
-        });
+        clapwrap::writeParamSet(&unit->shared, values, kDesc.numParams);
         // The editor's preset bar names what the host chose.
         clapwrap::presetsOf(&unit->shared).noteFactoryPresetApplied((int) preset->presetNumber);
       }

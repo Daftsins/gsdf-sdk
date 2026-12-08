@@ -7,7 +7,7 @@
 // The input splits into the dry input of the mix and the oversampled saturator, whose output is the mix's wet input;
 // the two meet on the mix's equal-power faders (Mix), then the output gain, and a ducker listens to the sidechain and
 // pushes the finished sound down. The saturator adds 28 samples of latency: the graph hands the mix that delay for its
-// dry input (applied after the dry fader) and delays the key by the same 28 to meet the ducker's input, so everything
+// dry input (applied before the dry fader) and delays the key by the same 28 to meet the ducker's input, so everything
 // lines up.
 //
 // How it is built: tests/plugins/test/CMakeLists.txt makes the CLAP, VST3, AU and the standalone app from this one

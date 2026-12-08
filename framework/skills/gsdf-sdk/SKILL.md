@@ -71,7 +71,7 @@ method you have not seen in this SDK:
   a complete working plugin of a given kind, and `gsdf-sdk:gsdf_rules`
   the rules below.
 - **Without it**, read `llms-full.txt` at the SDK root for the classes and
-  structs: every one in every header (299 headers, 880
+  structs: every one in every header (300 headers, 884
   types), so a class that is not in it does not exist. Free functions that have
   a comment are listed under their header; methods, uncommented functions and
   aliases of anything but a listed class are not, so search the headers for
@@ -192,9 +192,13 @@ bakes nothing in.
    refuses a moved default). Then refresh `tuning/current.gsdf` and run the
    null check (the plugin's render against the Bench running
    `current.gsdf`, every sample).
-4. **A plugin never includes `<gsdf/chain_file.h>` or
-   `<gsdf/block_chain.h>`** and never ships a `.gsdf`: GSDF Bench is their
-   one reader.
+4. **A plugin never reads or ships a `.gsdf`:** GSDF Bench is their one
+   reader. A plugin may run a `gsdf::LiveChain` (`<gsdf/block_chain.h>`)
+   over chains it builds in code (`gsdf::BlockChain::build` with a
+   `ChainFile` made in code and its own block list) to change its stage
+   order while playing: `install()` the new chain on the main thread, write
+   its controls with `LiveChain::setSetting` every block, and the new chain
+   starts at the settings the old one had.
 
 ## Rules that are not guessable from the API
 
@@ -208,6 +212,7 @@ bakes nothing in.
 - **Parameters are plain values, in the order of the table.** `p[0]` is the first row of `kParamTable`. Not normalised: if the row says -24 to 12 dB, `p[0]` is decibels. The wrappers convert to and from each format's own convention.
 - **A meter or an analyzer shows what the plugin measured.** A web page reads `onLevel`, `onVU`, `onGR` and `onSpectrum` from the bridge; a native editor reads an `AudioScopeBuffer` or a `SpectrumFeed` that `process()` fills. Gain reduction comes from the DSP declaring `float gainReduction() const`, in positive dB. A display animated with random numbers looks alive and tells the user nothing.
 - **A page's files ship in a folder compiled into the plugin.** `gsdf_add_ui(target DIR ui ENTRY index.html)` (or `UI_DIR` and `UI_ENTRY` on `gsdf_add_plugin`) serves the folder at the page's own origin on every backend, so `import * as THREE from "./three.module.js"` and a loader fetching `studio.hdr` work by relative URL. Nothing loads from the network: a CDN address never resolves inside a plugin, and a file the folder lacks is a 404.
+- **A picture per stage is a page feed, not a bigger meter.** Declare `gsdf::PageFeeds` (`<gsdf/page_feed.h>`: at most 32 named feeds of at most 1024 floats) behind `const gsdf::PageFeeds& pageFeeds() const`, `publish()` a frame from `process()` (wait-free, latest wins), and the page hears it with `gsdf.onFeed(name, cb)` at most 30 times a second. A `gsdf::BlockGraph` reports each block's output through `setObserver()` to feed from.
 
 ## Building
 

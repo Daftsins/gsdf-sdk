@@ -265,6 +265,12 @@ const RULES = [
    "a loader fetching `studio.hdr` work by relative URL. Nothing loads from the " +
    "network: a CDN address never resolves inside a plugin, and a file the folder " +
    "lacks is a 404."],
+
+  ["A picture per stage is a page feed, not a bigger meter.",
+   "Declare `gsdf::PageFeeds` (`<gsdf/page_feed.h>`: at most 32 named feeds of at most 1024 " +
+   "floats) behind `const gsdf::PageFeeds& pageFeeds() const`, `publish()` a frame from `process()` " +
+   "(wait-free, latest wins), and the page hears it with `gsdf.onFeed(name, cb)` at most 30 times a " +
+   "second. A `gsdf::BlockGraph` reports each block's output through `setObserver()` to feed from."],
 ];
 
 // ── Emitting ────────────────────────────────────────────────────────────────
@@ -576,9 +582,13 @@ bakes nothing in.
    refuses a moved default). Then refresh \`tuning/current.gsdf\` and run the
    null check (the plugin's render against the Bench running
    \`current.gsdf\`, every sample).
-4. **A plugin never includes \`<gsdf/chain_file.h>\` or
-   \`<gsdf/block_chain.h>\`** and never ships a \`.gsdf\`: GSDF Bench is their
-   one reader.
+4. **A plugin never reads or ships a \`.gsdf\`:** GSDF Bench is their one
+   reader. A plugin may run a \`gsdf::LiveChain\` (\`<gsdf/block_chain.h>\`)
+   over chains it builds in code (\`gsdf::BlockChain::build\` with a
+   \`ChainFile\` made in code and its own block list) to change its stage
+   order while playing: \`install()\` the new chain on the main thread, write
+   its controls with \`LiveChain::setSetting\` every block, and the new chain
+   starts at the settings the old one had.
 
 ## Rules that are not guessable from the API
 

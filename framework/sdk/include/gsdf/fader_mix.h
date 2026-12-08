@@ -85,14 +85,19 @@ public:
     return wetBlock_;
   }
 
-  /** In place: the wet fader on `wet`, the dry fader on `io`, the dry path delayed by the wet latency, then
-   *  io = 0 + dry + wet per sample, in that order. */
+  /** In place: the wet fader on `wet`, the dry path delayed by the wet latency, the dry fader on it, then
+   *  io = 0 + dry + wet per sample, in that order. The dry path is delayed BEFORE its fader, so both faders move
+   *  on lined-up signals in the same samples: a move is heard as one crossfade whose gains sum as the law says.
+   *  Faded first and delayed after, the dry fade reached the output the wet latency later than the wet fade, and
+   *  for that long both paths played near full: a 0 -> 100 % move ended with an extra latency / ramp length of the
+   *  dry level on top (28 / 441 samples at 44.1 kHz: +0.5 dB on a wet chain as loud as the dry one). A settled fader commutes with
+   *  the delay, so a mix that does not move renders bit for bit as before. */
   void process(AudioBlock<float>& io, AudioBlock<float>& wet) {
     wet_.setFaderDecibels(equalPowerFaderDb(mix_, true), kFloorDb);
     wet_.process(wet);
+    delay_.process(io, wetLatency_);
     dry_.setFaderDecibels(equalPowerFaderDb(mix_, false), kFloorDb);
     dry_.process(io);
-    delay_.process(io, wetLatency_);
     const size_t ch = std::min(io.getNumChannels(), wet.getNumChannels());
     const size_t n = std::min(io.getNumSamples(), wet.getNumSamples());
     for (size_t c = 0; c < ch; ++c) {

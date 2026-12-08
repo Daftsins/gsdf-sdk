@@ -9,7 +9,7 @@
 
 This file exists for language models and coding agents. It is generated from the
 headers by `scripts/llms-txt.mjs`, so it cannot describe an API the code does
-not have. 299 headers, 880 public types.
+not have. 300 headers, 884 public types.
 
 Two things are worth knowing before writing any code against it. Every claim in
 this repository has a measurement behind it in `sdk/tests`, so if you are
@@ -78,6 +78,7 @@ static const gsdf::PluginDescriptor kDesc = {
 - **Parameters are plain values, in the order of the table.** `p[0]` is the first row of `kParamTable`. Not normalised: if the row says -24 to 12 dB, `p[0]` is decibels. The wrappers convert to and from each format's own convention.
 - **A meter or an analyzer shows what the plugin measured.** A web page reads `onLevel`, `onVU`, `onGR` and `onSpectrum` from the bridge; a native editor reads an `AudioScopeBuffer` or a `SpectrumFeed` that `process()` fills. Gain reduction comes from the DSP declaring `float gainReduction() const`, in positive dB. A display animated with random numbers looks alive and tells the user nothing.
 - **A page's files ship in a folder compiled into the plugin.** `gsdf_add_ui(target DIR ui ENTRY index.html)` (or `UI_DIR` and `UI_ENTRY` on `gsdf_add_plugin`) serves the folder at the page's own origin on every backend, so `import * as THREE from "./three.module.js"` and a loader fetching `studio.hdr` work by relative URL. Nothing loads from the network: a CDN address never resolves inside a plugin, and a file the folder lacks is a 404.
+- **A picture per stage is a page feed, not a bigger meter.** Declare `gsdf::PageFeeds` (`<gsdf/page_feed.h>`: at most 32 named feeds of at most 1024 floats) behind `const gsdf::PageFeeds& pageFeeds() const`, `publish()` a frame from `process()` (wait-free, latest wins), and the page hears it with `gsdf.onFeed(name, cb)` at most 30 times a second. A `gsdf::BlockGraph` reports each block's output through `setObserver()` to feed from.
 
 ## Building
 
@@ -207,6 +208,7 @@ built binaries as a host, and compiles the same DSP to WebAssembly.
 - [number_text.h](sdk/include/gsdf/number_text.h): numbers in text, whatever the C locale says
 - [osc.h](sdk/include/gsdf/osc.h): Open Sound Control
 - [output_guard.h](sdk/include/gsdf/output_guard.h): the output guard: a block with NaN or infinity in it leaves as
+- [page_feed.h](sdk/include/gsdf/page_feed.h): Named frames of floats from the audio thread to a plugin's page
 - [passive_eq.h](sdk/include/gsdf/passive_eq.h): a Pultec-style passive program equaliser
 - [path_io.h](sdk/include/gsdf/path_io.h): opening files by UTF-8 path, on every platform
 - [phase.h](sdk/include/gsdf/phase.h): a phase accumulator that does not drift

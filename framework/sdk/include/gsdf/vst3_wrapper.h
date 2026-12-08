@@ -2546,9 +2546,7 @@ static Steinberg_tresult SMTG_STDMETHODCALLTYPE controllerSetParamNormalized(
     float values[GSDF_NUM_PARAMS > 0 ? GSDF_NUM_PARAMS : 1];
     // Bounded by the array as well: see clapwrap::factoryPresetValues.
     if (clapwrap::factoryPresetValues(kDesc, index, values, GSDF_NUM_PARAMS)) {
-      clapwrap::writeParamsTogether(&plugin->shared, [&] {
-        for (int i = 0; i < kDesc.numParams; ++i) plugin->shared.params[i] = values[i];
-      });
+      clapwrap::writeParamSet(&plugin->shared, values, kDesc.numParams);
       // The editor's preset bar names what the host chose.
       clapwrap::presetsOf(&plugin->shared).noteFactoryPresetApplied(index);
     }
@@ -3058,6 +3056,8 @@ inline void chooseFileForPage(Plugin* plugin, const BridgeMessage& message) {
  */
 inline void viewOnMessage(Plugin* plugin, const BridgeMessage& message) {
   if (!plugin) return;
+  // Feeds, page state and the user's presets need only the shared instance: one handler for every format.
+  if (clapwrap::pageBridgeMessage(&plugin->shared, message)) return;
   // Nothing an interface may not write: out of range, or a parameter the
   // plugin REPORTS (readOnly). See uiMayWrite.
   if ((message.kind == BridgeMessage::Kind::Set || message.kind == BridgeMessage::Kind::GestureBegin ||

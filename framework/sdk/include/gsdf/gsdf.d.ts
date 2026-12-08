@@ -182,9 +182,47 @@ interface GSDF {
   selectMidiDevice(index: number): void;
   setTestSignal(on: boolean): void;
 
-  /** Factory presets, by name; loading one applies its values in the plugin. */
+  /** Factory presets, by name. */
   readonly presets: ReadonlyArray<string>;
+  /** Loads preset `index` of presetList (factory presets first, then the user's own): the plugin applies it. */
   loadPreset(index: number): void;
+  /** Every preset the user can pick, factory first (as presets, then the user's own by name): its name, whether it
+   *  is the user's own, and the subfolder it is in (null for a factory preset or one in the main folder). */
+  readonly presetList: ReadonlyArray<{ name: string; user: boolean; group: string | null }>;
+  /** Where the plugin is in presetList; -1 when on none. */
+  readonly currentPreset: number;
+  /** Whether the sound has moved since the current preset was loaded or saved. */
+  readonly presetModified: boolean;
+  /** Called with the list, the current index, the modified flag and an error ("" when fine) whenever any of them
+   *  changes -- also after a call the plugin refused, with why -- and at once if it already arrived. */
+  onPresets(
+    callback: (
+      list: ReadonlyArray<{ name: string; user: boolean; group: string | null }>,
+      current: number,
+      modified: boolean,
+      error: string,
+    ) => void,
+  ): void;
+  /** Saves the sound over the current preset, when that is one of the user's own. */
+  savePreset(): void;
+  /** Saves the sound as a new preset of the user's. A name already taken is refused (onPresets' error says so). */
+  savePresetAs(name: string): void;
+  /** Renames preset `index` of presetList, which must be the user's own. */
+  renamePreset(index: number, name: string): void;
+  /** Deletes the user's preset `index` of presetList, to the system's trash. */
+  deletePreset(index: number): void;
+
+  /** The names of the page feeds the plugin publishes, once the page is ready; empty before. */
+  readonly feeds: ReadonlyArray<string>;
+  /** Called with each new frame of feed `name`, at most thirty times a second, and at once with the last frame if
+   *  one already arrived. A frame is a whole set of numbers the plugin measured together. Asks the plugin for the
+   *  feed the first time a name is given. */
+  onFeed(name: string, callback: (frame: ReadonlyArray<number>) => void): void;
+  /** The last frame of feed `name`, or null before the first. */
+  feed(name: string): ReadonlyArray<number> | null;
+  /** Writes one key of the plugin's own state, for plugins whose DSP takes it (`pageState`): the key at most 64
+   *  bytes, the value at most 4096. The session is marked changed, and the new state comes back through onState. */
+  setState(key: string, value: string): void;
 
   /** A value as the host's own readout shows it: "-6.0 dB", "1.25 kHz",
    *  "Bandpass". The parameter's current value when none is given. */
