@@ -3,7 +3,15 @@
 The GSDF SDK's own versions. What came before 2.0.0 is the Sonore SDK's history,
 kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 
-## Unreleased
+## 2.8.0 — 2026-12-09
+
+- `<gsdf/gfx/png_write.h>`: `encodePng` and `writePng` write a Bitmap as a lossless PNG (DEFLATE with fixed Huffman
+  codes); plots and screenshots keep their 1 px lines, which JPEG smears. The sound of every plugin is unchanged.
+- `BenchExtras::outputLatency()`: an extra whose afterGraph delays what the host gets (lining the output up with something
+  later) says by how many samples; GSDF Bench tells the host the graph's latency plus that, so delay compensation stays right
+  (`BenchAudio::latency` stays the graph's own). Default 0: the Bench's latency is unchanged. Tested in `bench_extras_audio`.
+
+## 2.7.0 — 2026-12-08
 
 What a plugin with a window per stage needs; the sound of an existing plugin is unchanged.
 
@@ -35,6 +43,47 @@ What a plugin with a window per stage needs; the sound of an existing plugin is 
   the dry level too loud); `gsdf::LiveChain` warms a chain swapped in for twice its latency instead of once (a
   linear-phase chain answers as far past its latency as before it, and the oversampler's first samples in the
   crossover were up to 2 % of the tone off). A mix or chain that does not move renders bit for bit as before.
+- GSDF Bench: a theme hook, `<gsdf/bench_theme.h>`. One `BenchTheme` (registered with `registerBenchTheme`, read with
+  `benchTheme()`) supplies the Bench's colour tokens, sizes, four fonts, `LookAndFeel` and the painters of each part
+  (header, page chooser, sections, map frame, block boxes with an optional live picture, the extras' boxes, notes, wires,
+  ports, hint line, outer frame). Every member has a default that draws what the Bench always drew, so with no theme the
+  window is the same pixels. The hook also reaches: the map's sizes, read from `metrics()` as the map lays out (the new
+  `BenchMetrics::titleH`, a block's title row, is one); block pictures that move with no extra registered, and
+  `BenchHost::blockPeak` returning the peak the Bench collected on its tick (one reader, so a picture and an extra see the
+  same number); the section reading (`BenchSectionPart::blocks` and `sampleRate`, filled for the map section) and
+  `drawMinimap` (`BenchMinimapPart`: the items and the view); the setting rows' style (`settingStyle()`: `Stacked`, today's,
+  or `Filled`, one bar over the whole row painted by `drawSetting` with a `BenchSettingPart`, the label inside and the
+  number on the fill's edge, the Bench placing the number so a click on it opens the text box); and `stripSwitchesOff()`
+  (a click on a block's title strip switches the block off and on as one undo step, a drag on it still moves the block,
+  and the block's own switch is not shown). The defaults draw and behave as before. New ctests: `bench_theme_geometry`,
+  `bench_theme_peaks`, `bench_theme_peaks_shared`, `bench_rt_pictures`, `bench_theme_reading`, `bench_theme_parts`.
+- Files compiled into the binary: `gsdf_embed_files(<out var> NAME <id> FILES ...)` (`cmake/GsdfSDKHelpers.cmake`, usable from a
+  private core's `gsdf-core.cmake`) writes `<build>/gsdf-embedded/<NAME>.cpp` at configure time (reconfigures when an input
+  changes) holding each file as literal pieces of 3000 bytes and `const gsdf::EmbeddedFile* NAME(const char* fileName)`
+  (`<gsdf/embedded_file.h>`); its literal writer is shared with `gsdf_add_ui` (`cmake/GsdfEmbedLiteral.cmake`).
+  `gfx::loadTypefaceBytes(bytes, size)` (`<gsdf/gfx/system_font.h>`) makes a shared typeface of such bytes without a
+  copy: null for bytes it cannot read and for a font cut short (a table past the end of the bytes). Tested against
+  fontTools' instancer at three `wght` weights (`embedded_font`), and with a scratch `BenchTheme` that every token reaches
+  the Bench's window (`bench_theme_tokens`).
+- GSDF Bench extras, grown (`<gsdf/bench_extras.h>`; every call a virtual that does nothing by default, so an extra
+  written before them compiles and behaves as it did): `BenchExtras::connect(BenchHost&)` hands each window a
+  `BenchHost` (`markChanged`, `showPage`, `view`, `chain`, `addTap`, `removeTap`, `blockPeak`, `setBoxes`, `boxTap`).
+  Pages: `pageNames`, `attachPage`, `detachPage` (with none the window has no page chooser and is as before). Menus:
+  `menuItems` and `menuChosen` on a `BenchMenuTarget` (Block, Wire, Setting, Map or Box). Sections of the companion
+  `<name>.extras.json`: `sectionNames`, `sectionsOpened`, `sectionText` (every section not claimed stays byte for byte;
+  "map" is the Bench's). Audio: `prepareAudio` on the main thread and `beforeGraph` / `afterGraph` on the audio thread,
+  handed a `BenchAudio` (rate, frames, latency, input, sidechain, output, `tap`, `tapChannels`, `setSetting` by block
+  id); `BenchHost::addTap` reads the signal at a wire's source end and `BenchHost::blockPeak` a block's output peak.
+  Boxes: `BenchBox`, `BenchHost::setBoxes`, `boxTap`, `boxMoved`, `boxInputChanged` and `paintBox` put boxes of the
+  extras' own on the map, drawn, selected and moved like a block's and never written to the `.gsdf`.
+- `gsdf::LiveChain::setSetting` by block id (`setSetting(blockId, row, value)`), beside the one by index, for an extra
+  that sweeps a setting of the playing chain.
+- New ctests for the above: `bench_theme_tokens`, `embedded_font` and the Bench's page, menu, section, audio, tap and
+  box checks, with `bench_render_plain` holding the plain Bench's pixels (no theme, no extras) as they were.
+- `gsdf::Phaser` costs less: both channels now run through each stage on one shared design, with only the two state
+  values kept per channel, instead of a section per channel with the design copied across every sample. The
+  `sdk_tests` claim against the per-channel version measured 0.76 to 0.81 of its time, over its 0.75 bound, and now
+  0.60 to 0.65 (Apple clang 21, arm64, Release). The output is the same bit for bit, in float and in double.
 
 ## 2.6.0 — 2026-12-06
 

@@ -337,8 +337,7 @@ public:
     sampleRate_ = (T) spec.sampleRate;
     lfo_.setSampleRate(sampleRate_);
     lfo_.setFreq(rate_);
-    for (int c = 0; c < 2; ++c)
-      for (int s = 0; s < kStages; ++s) stage_[c][s].setSampleRate(sampleRate_);
+    for (int s = 0; s < kStages; ++s) stage_[s].setSampleRate(sampleRate_);
     depthGlide_.setSampleRate(sampleRate_, T(20.0));
     for (DryWetMixerT<T>& m : mixer_) m.setSampleRate(sampleRate_);
     reset();
@@ -349,7 +348,7 @@ public:
   void reset() {
     lfo_.reset();
     for (int c = 0; c < 2; ++c) {
-      for (int s = 0; s < kStages; ++s) stage_[c][s].reset();
+      for (int s = 0; s < kStages; ++s) z1_[s][c] = z2_[s][c] = T(0.0);
       fbStore_[c] = T(0.0);
     }
     for (DryWetMixerT<T>& m : mixer_) m.snap();
@@ -388,26 +387,41 @@ public:
     // One design per stage, shared by both channels: their sweep is the same,
     // and designing each section twice was eight sin/cos pairs a sample where
     // four give the identical filter.
-    for (int s = 0; s < kStages; ++s) {
-      stage_[0][s].allpass(freq * (T(1.0) + T(0.1) * s), T(0.7));
-      stage_[1][s].copyCoefficientsFrom(stage_[0][s]);
-    }
+    for (int s = 0; s < kStages; ++s) stage_[s].allpass(freq * (T(1.0) + T(0.1) * s), T(0.7));
     T* io[2] = {&left, &right};
+    T x[2] = {left + fbStore_[0] * feedback_, right + fbStore_[1] * feedback_};
+    // Both channels through each stage together, on the one design: only
+    // the two state values differ per channel, so the five coefficients are
+    // read once and the two lanes run side by side (the compiler pairs them),
+    // where a section per channel copied the design across every sample.
+    // Each lane is BiquadT::process() operation for operation, in its order,
+    // so the output is the per-channel version's bit for bit.
+    for (int s = 0; s < kStages; ++s) {
+      T b0, b1, b2, a1, a2;
+      stage_[s].getCoefficients(b0, b1, b2, a1, a2);
+      for (int c = 0; c < 2; ++c) {
+        const T y = b0 * x[c] + z1_[s][c];
+        z1_[s][c] = flushDenormalT(b1 * x[c] - a1 * y + z2_[s][c]);
+        z2_[s][c] = flushDenormalT(b2 * x[c] - a2 * y);
+        x[c] = y;
+      }
+    }
     for (int c = 0; c < 2; ++c) {
-      T x = *io[c] + fbStore_[c] * feedback_;
-      for (int s = 0; s < kStages; ++s) x = stage_[c][s].process(x);
       // Finite or nothing. An Inf fed back here re-entered every sample and
       // the phaser never recovered from one bad input sample; flushDenormal
       // now clears Inf too, and this says so where it matters most.
-      fbStore_[c] = std::isfinite(x) ? flushDenormalT(x) : T(0.0);
-      *io[c] = mixer_[c].process(*io[c], x);
+      fbStore_[c] = std::isfinite(x[c]) ? flushDenormalT(x[c]) : T(0.0);
+      *io[c] = mixer_[c].process(*io[c], x[c]);
     }
   }
 
 private:
   static constexpr int kStages = 4;
   static constexpr T kDefaultMix = T(0.5);
-  BiquadT<T> stage_[2][kStages];
+  /** The design of each stage, for both channels; its own state is unused. */
+  BiquadT<T> stage_[kStages];
+  /** Each stage's two state values, per channel. */
+  T z1_[kStages][2] = {}, z2_[kStages][2] = {};
   OscillatorT<T> lfo_;
   /** One mix glide per side: one shared by both stepped twice a frame. */
   DryWetMixerT<T> mixer_[2]{DryWetMixerT<T>(kDefaultMix), DryWetMixerT<T>(kDefaultMix)};

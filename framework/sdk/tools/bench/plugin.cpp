@@ -47,12 +47,15 @@
 #include <vector>
 
 #include <gsdf/bench_extras.h>
+#include <gsdf/bench_theme.h>
 #include <gsdf/block_chain.h>
 #include <gsdf/blocks.h>
 #include <gsdf/chain_file.h>
 #include <gsdf/commands.h>
 #include <gsdf/dsp.h>
 #include <gsdf/file_dialog.h>
+#include <gsdf/gui.h>
+#include <gsdf/handover.h>
 #include <gsdf/json.h>
 #include <gsdf/number_text.h>
 #include <gsdf/path_io.h>
@@ -196,61 +199,64 @@ namespace ui {
 
 namespace gfx = gsdf::gfx;
 
-// tokens.css sizes (gsdf-style assets/plugin), in logical pixels.
-constexpr float kHeadH = 32.0f;   // --row-head: the quiet header
-constexpr float kHintH = 22.0f;   // --row-hint: the footer hint line
-constexpr float kSecH = 22.0f;    // --row-sec: a section label and its rule
-constexpr float kRowCtl = 18.0f;  // --row-ctl: a bar row, a list row
-constexpr float kCtlH = 20.0f;    // --ctl-h: buttons, the file box
-constexpr float kBarH = 12.0f;    // --bar-h: a bar's outlined box
-constexpr float kPortW = 6.0f, kPortH = 4.0f;  // --port: a node's port tab, 6x4
-constexpr float kInset = 10.0f;   // --space-3: content inset under a section label
-constexpr float kGap = 6.0f;      // --space-2: between a label, its bar and its value
-constexpr float kStackGap = 4.0f; // --space-1: between rows of a stack
-constexpr float kMark = 15.0f;    // Header.css .hd-mark svg: 15px
-constexpr float kTextMd = 11.0f, kTextSm = 10.0f, kTextName = 13.0f;  // --text-md, --text-sm, --text-name
-constexpr float kIcon = 10.0f;    // --icon: pixel icons are 10 px
-// A press that travels no further than the smallest step of the layout (--space-1) is a click; past it, a drag.
-constexpr float kDragStart = kStackGap;
+// tokens.css sizes (gsdf-style assets/plugin), in logical pixels, for the parts around the map: the default theme's
+// (<gsdf/bench_theme.h>, benchdefaults: each cites its tokens.css name). The map's own geometry is not compiled: it is
+// read from the registered theme's metrics() by geo(), below.
+using namespace gsdf::benchdefaults;
 
-// The columns, from gsdf::gfx::GenericEditor's row metrics (plugin_editor.h): kLabelWidth (108) is a box's and a list
-// label's width, kPadding (12) the margin.
-constexpr float kLabelW = gfx::GenericEditor::kLabelWidth;
-constexpr float kPad = gfx::GenericEditor::kPadding;
-constexpr float kBlocksW = kPad + kLabelW + kPad;   // 132: the block list
-constexpr float kColStep = kLabelW + 2.0f * kPad;   // 132: the Bench's column, a block's box on the map
-constexpr float kBoxW = kColStep;                   // a block's box
-constexpr float kEndW = kColStep * 0.5f;            // 66: in and out, half a box: one word and its port names
-constexpr float kColGap = 2.0f * kPad;              // between two columns of the laid-out map: two kPad gutters
-
-/** A block box's height: its title row, then per setting a label + number line and a bar under it, kStackGap apart,
- *  and kStackGap under the last; never less than a row per input port. */
-constexpr float boxHeight(int settings, int inputs) {
-  const float h = kRowCtl + (float) settings * (kStackGap + 2.0f * kRowCtl) + (settings > 0 ? kStackGap : 0.0f);
-  return h < (float) inputs * kRowCtl ? (float) inputs * kRowCtl : h;
-}
-/** Where setting `i`'s label line starts in its box. */
-// A sticky note's smallest size: one box wide, and 2 * kRowCtl high -- a row's worth of grip beside the corner plus one
-// line of text under it.
-constexpr float kNoteMinW = kBoxW, kNoteMinH = 2.0f * kRowCtl;
-// A new note is the size of a one-setting block's box (its title row, one setting and the gap under it).
-constexpr float kNoteNewW = kBoxW;
-constexpr float noteNewH() { return boxHeight(1, 1); }
-constexpr float settingTop(int i) { return kRowCtl + kStackGap + (float) i * (kStackGap + 2.0f * kRowCtl); }
-/** The centre of port `i` down a box's edge: one per kRowCtl row, the first on the title row. */
-constexpr float portY(int i) { return kRowCtl * 0.5f + (float) i * kRowCtl; }
-
-// The map's design size: GSDF Test's current.gsdf laid out (GsdfDsp::layOut) shows whole at 100 % inside kPad margins
-// (ZoomCanvas::kFitMargin). It is six columns, one node each (the longest path from in: in, drive, mix, gain, duck,
-// out): in and out kEndW wide, four kBoxW boxes, kColGap between, kPad before the first and after the last; as high as
-// its tallest box, the ducker's (three settings), and kPad above and below.
-constexpr float kMapW = kPad + kEndW + 4.0f * (kColGap + kBoxW) + kColGap + kEndW + kPad;  // 804
-constexpr float kMapH = kPad + boxHeight(3, 2) + kPad;                                   // 166
 // How far the map reaches, in map units: the widest window (kEditorSizeCeiling, 8192) at the canvas's least zoom
 // (ZoomCanvas::kMinZoom, 1/4) shows 32768 units; boxes are kept between 0 and this.
 constexpr float kMapExtent = 8192.0f * 4.0f;
-// The minimap in the map's corner: one box wide and half as high (kBoxW x kEndW), the map's own unit.
-constexpr float kMiniW = kBoxW, kMiniH = kEndW;
+
+/** The map's geometry, from a theme's sizes (gsdf::BenchMetrics). The default theme's values are benchdefaults', so with
+ *  no theme registered every number is the one the Bench was compiled with. */
+struct Geo {
+  explicit Geo(const gsdf::BenchMetrics& m)
+      : rowCtl(m.rowCtl), titleH(m.titleH), stackGap(m.stackGap), gap(m.gap), pad(m.pad), colStep(m.colStep),
+        portW(m.portW), boxW(m.colStep), endW(m.colStep * 0.5f), colGap(2.0f * m.pad), dragStart(m.stackGap),
+        noteMinW(m.colStep), noteMinH(2.0f * m.rowCtl), noteNewW(m.colStep), miniW(m.colStep),
+        miniH(m.colStep * 0.5f) {
+    mapW = pad + endW + 4.0f * (colGap + boxW) + colGap + endW + pad;
+    mapH = pad + boxHeight(3, 2) + pad;
+  }
+  float rowCtl;    // --row-ctl: a setting's label line, a bar, a list row
+  float titleH;    // a block's title row (BenchMetrics::titleH); the first port is centred on it
+  float stackGap;  // --space-1: between rows of a stack
+  float gap;       // --space-2
+  float pad;       // GenericEditor::kPadding: the margin
+  float colStep;   // a block's box width, GenericEditor::kLabelWidth + 2 * kPadding
+  float portW;     // --port width
+  float boxW;      // a block's box
+  float endW;      // in and out: half a box
+  float colGap;    // between two columns of the laid-out map: 2 * pad
+  // A press that travels no further than the smallest step of the layout (--space-1) is a click; past it, a drag.
+  float dragStart;
+  // A sticky note's smallest size: one box wide, and 2 * rowCtl high -- a row's worth of grip beside the corner plus one
+  // line of text under it. A new note is the width of a box and the height of a one-setting block's box.
+  float noteMinW, noteMinH, noteNewW;
+  // The minimap in the map's corner: one box wide and half as high (boxW x endW), the map's own unit.
+  float miniW, miniH;
+  // The map's design size: GSDF Test's current.gsdf laid out (GsdfDsp::layOut) shows whole at 100 % inside pad margins
+  // (ZoomCanvas::kFitMargin). It is six columns, one node each (the longest path from in: in, drive, mix, gain, duck,
+  // out): in and out endW wide, four boxW boxes, colGap between, pad before the first and after the last; as high as
+  // its tallest box, the ducker's (three settings), and pad above and below. (804 x 166 with the default theme.)
+  float mapW = 0.0f, mapH = 0.0f;
+
+  /** A block box's height: its title row, then per setting a label + number line and a bar under it, stackGap apart,
+   *  and stackGap under the last; never less than the title row and a row per further input port. */
+  float boxHeight(int settings, int inputs) const {
+    const float h = titleH + (float) settings * (stackGap + 2.0f * rowCtl) + (settings > 0 ? stackGap : 0.0f);
+    const float ports = inputs > 0 ? titleH + (float) (inputs - 1) * rowCtl : 0.0f;
+    return h < ports ? ports : h;
+  }
+  float noteNewH() const { return boxHeight(1, 1); }
+  /** Where setting `i`'s label line starts in its box. */
+  float settingTop(int i) const { return titleH + stackGap + (float) i * (stackGap + 2.0f * rowCtl); }
+  /** The centre of port `i` down a box's edge: the first on the title row, then one per rowCtl row under it. */
+  float portY(int i) const { return i <= 0 ? titleH * 0.5f : titleH + ((float) i - 0.5f) * rowCtl; }
+};
+/** The map's geometry now: the registered theme's metrics (the default theme's when none is). */
+inline Geo geo() { return Geo(gsdf::benchTheme().metrics()); }
 
 }  // namespace ui
 
@@ -273,12 +279,12 @@ struct MapView {
 /** A node's box size on the map: in (two outputs), out (one input), or a block of `type`. */
 inline MapPoint nodeSize(const gsdf::ChainFile& file, const std::vector<const gsdf::BlockType*>& list,
                          const std::string& id) {
-  if (id == "in") return {ui::kEndW, 2.0f * ui::kRowCtl};
-  if (id == "out") return {ui::kEndW, ui::kRowCtl};
+  if (id == "in") return {ui::geo().endW, ui::geo().titleH + ui::geo().rowCtl};
+  if (id == "out") return {ui::geo().endW, ui::geo().titleH};
   const gsdf::ChainBlock* b = findBlock(file, id);
   const gsdf::BlockType* t = b ? typeOf(list, b->block) : nullptr;
-  if (!t) return {ui::kBoxW, ui::kRowCtl};
-  return {ui::kBoxW, ui::boxHeight(t->numSettings, (int) gsdf::inputsOf(*t).size())};
+  if (!t) return {ui::geo().boxW, ui::geo().titleH};
+  return {ui::geo().boxW, ui::geo().boxHeight(t->numSettings, (int) gsdf::inputsOf(*t).size()) + gsdf::benchTheme().metrics().pictureH};
 }
 
 /** The node a wire's end names: "in", "out" or a block id ("in.sidechain" -> "in", "mix.wet" -> "mix"). */
@@ -384,11 +390,14 @@ inline std::string indented(const std::string& value) {
   return s;
 }
 
-// The top-level member `key` set to `value` (text): replaced where it is, or added after the last member.
-inline std::string withMember(const std::string& t, const std::string& key, const std::string& value) {
+// The top-level member `key` set to `value` (text): replaced where it is, or added after the last member. `indent`
+// puts the value at depth 1 (the Bench's own map); an extras' section is written exactly as it gave it (`indent` false),
+// so it reads back as the same text.
+inline std::string withMember(const std::string& t, const std::string& key, const std::string& value,
+                              bool indent = true) {
   const size_t open = skip(t, 0);
   const std::vector<Member> ms = members(t, open);
-  const std::string text = indented(value);
+  const std::string text = indent ? indented(value) : value;
   if (const Member* m = find(ms, key)) return t.substr(0, m->valueBegin) + text + t.substr(m->valueEnd);
   const std::string member = gsdf::JsonValue(key).toString() + ": " + text;
   if (ms.empty()) return t.substr(0, open + 1) + "\n  " + member + "\n" + t.substr(skip(t, open + 1));
@@ -421,15 +430,321 @@ inline std::string withRenamedNotes(const std::string& t, const std::map<std::st
 
 }  // namespace bench
 
+namespace bench {
+
+// The audio side of the extras hook: the call before the graph and the one after it, wire taps and each block's output
+// peak. Nothing here exists with no extras registered and no picture theme (active() is false and run() is today's
+// instruction for instruction). A theme with pictures (BenchMetrics::pictureH > 0) turns on the peaks alone: no taps, no
+// calls to extras. The tap set (taps, their buffers, the peak table) is built on the main thread and published with
+// gsdf::Handover, as LiveChain publishes chains: the audio thread takes it at the top of a block, the one it lets go
+// is freed by collect(). The graph reports each block's output through the one observer this is (BlockGraphObserver),
+// per slice; the node's id is looked up in the playing chain (LiveChain::playing) once per chain and node, so a tap
+// follows its block through any rebuild of the graph.
+class ExtrasAudio final : public gsdf::BlockGraphObserver, public gsdf::detail::BenchAudioSource {
+public:
+  /** What a tap reads: the main input, the sidechain input, or a block's output. */
+  enum class Kind { In, Sidechain, Block };
+
+  explicit ExtrasAudio(gsdf::LiveChain& live)
+      : live_(live), extras_(gsdf::benchExtras()), pictures_(gsdf::benchTheme().metrics().pictureH > 0.0f) {
+    if (active()) live_.setObserver(this);
+  }
+  ~ExtrasAudio() override {
+    live_.setObserver(nullptr);
+    release(handover_.withdraw());
+    release(handover_.collect());
+    release(cur_);
+  }
+  ExtrasAudio(const ExtrasAudio&) = delete;
+  ExtrasAudio& operator=(const ExtrasAudio&) = delete;
+
+  /** The registered extras (null: none, and the audio path is the plain Bench's). */
+  gsdf::BenchExtras* extras() const { return extras_; }
+  /** The audio side is built: an extra is registered, or the theme's blocks have pictures (they need each block's peak). */
+  bool active() const { return extras_ != nullptr || pictures_; }
+
+  // ── Main thread ─────────────────────────────────────────────────────────
+
+  /** The host's activate: buffers sized for the spec, the extras told. The audio is stopped, so the set the audio thread
+   *  held is replaced at once (as LiveChain::prepare replaces its chain). */
+  void prepare(const gsdf::ProcessSpec& spec) {
+    if (!active()) return;
+    rate_ = spec.sampleRate;
+    channels_ = std::max(1, (int) spec.numChannels);
+    maxFrames_ = std::max(1, (int) spec.maximumBlockSize);
+    keyChannels_ = std::max(channels_, gsdf::SidechainKeyDelay::kMinKeyChannels);  // as LiveChain's key
+    inCopy_.assign((size_t) channels_ * (size_t) maxFrames_, 0.0f);
+    inPtr_.assign((size_t) channels_, nullptr);
+    silence_.assign((size_t) keyChannels_ * (size_t) maxFrames_, 0.0f);
+    silencePtr_.assign((size_t) keyChannels_, nullptr);
+    keyPtr_.assign((size_t) keyChannels_, nullptr);
+    for (int c = 0; c < channels_; ++c) inPtr_[(size_t) c] = inCopy_.data() + (size_t) c * (size_t) maxFrames_;
+    for (int c = 0; c < keyChannels_; ++c) silencePtr_[(size_t) c] = silence_.data() + (size_t) c * (size_t) maxFrames_;
+    release(handover_.withdraw());
+    release(handover_.collect());
+    release(cur_);
+    cur_ = nullptr;
+    mainSet_ = nullptr;
+    prepared_ = true;
+    publish();
+    if (extras_) extras_->prepareAudio(rate_, maxFrames_, channels_);
+  }
+
+  /** A chain is about to be installed: its blocks are where peaks are kept and where taps are looked for. */
+  void installing(const gsdf::BlockGraph& graph) {
+    if (!active()) return;
+    nodeCap_ = std::max(nodeCap_, graph.numBlocks());  // every chain that plays was installed here: none is wider
+    peakIds_.clear();
+    for (int i = 0; i < graph.numBlocks(); ++i) peakIds_.push_back(graph.id(i));
+    publish();
+  }
+
+  /** A tap on "in", "in.sidechain" or the block `blockId`'s output; its id. */
+  int addTap(Kind kind, const std::string& blockId) {
+    defs_.push_back(Def{nextTap_, kind, blockId});
+    publish();
+    return nextTap_++;
+  }
+  void removeTap(int id) {
+    for (size_t i = 0; i < defs_.size(); ++i)
+      if (defs_[i].id == id) {
+        defs_.erase(defs_.begin() + (std::ptrdiff_t) i);
+        publish();
+        return;
+      }
+  }
+  /** The one reader of the peaks: every block's peak since the last call, read and reset, kept as "latest" until the next
+   *  call. The editor's tick calls it once; the pictures and BenchHost::blockPeak both read what it kept. */
+  void gather() {
+    latest_.clear();
+    if (!mainSet_) return;
+    for (int i = 0; i < mainSet_->numPeaks; ++i)
+      latest_[mainSet_->peaks[(size_t) i].id] = mainSet_->peaks[(size_t) i].value.exchange(0.0f, std::memory_order_relaxed);
+  }
+  /** Block `id`'s peak as the last gather() found it (0: none, or before the first). Reading does not reset it. */
+  float peak(const std::string& id) const {
+    const auto it = latest_.find(id);
+    return it == latest_.end() ? 0.0f : it->second;
+  }
+  /** Frees the set the audio thread let go of. */
+  void collect() { release(handover_.collect()); }
+
+  // ── Audio thread ────────────────────────────────────────────────────────
+
+  /** Takes the newest tap set, copies the input, fills the "in" and "in.sidechain" taps and returns what the extras are
+   *  handed; null when this block cannot be offered (nothing prepared, or longer than the prepared maximum). */
+  gsdf::BenchAudio* begin(gsdf::AudioBlock<float>& io, const gsdf::AudioBlock<float>* key) {
+    if (!active() || !prepared_) return nullptr;
+    const size_t frames = io.getNumSamples();
+    if (frames > (size_t) maxFrames_) return nullptr;  // the wrappers keep to the prepared maximum (ProcessSpec)
+    if (!extras_) {  // pictures only: the peak table is taken up, nothing is copied and no extra is called
+      if (TapSet* fresh = handover_.take()) {
+        TapSet* old = cur_;
+        cur_ = fresh;
+        handover_.retire(old);
+      }
+      return nullptr;
+    }
+    return fill(io, key, frames);
+  }
+
+  gsdf::BenchAudio& audio() { return audio_; }
+
+  // The graph's report of one block's output for one slice.
+  void blockOutput(int node, const gsdf::AudioBlock<float>& out, bool) override {
+    TapSet* s = cur_;
+    const gsdf::BlockChain* chain = live_.playing();
+    if (!s || !chain || node < 0) return;
+    if (chain != s->resolved) resolve(*s, *chain);
+    const size_t n = out.getNumSamples();
+    if ((size_t) node < s->nodeEntry.size()) {
+      int& entry = s->nodeEntry[(size_t) node];
+      if (entry == kUnresolved) entry = entryOf(*s, chain->graph().id(node));
+      if (entry >= 0) {
+        float top = 0.0f;
+        for (size_t c = 0; c < out.getNumChannels(); ++c)
+          top = std::max(top, gsdf::measureBlock(out.getChannelPointer(c), n).peak);
+        std::atomic<float>& slot = s->peaks[(size_t) entry].value;
+        float seen = slot.load(std::memory_order_relaxed);
+        while (top > seen && !slot.compare_exchange_weak(seen, top, std::memory_order_relaxed)) {
+        }
+      }
+    }
+    for (Tap& t : s->taps) {
+      if (t.kind != Kind::Block || t.node != node || t.written + n > (size_t) t.frames) continue;
+      const size_t ch = std::min(out.getNumChannels(), t.ptr.size());
+      for (size_t c = 0; c < ch; ++c) std::memcpy(t.ptr[c] + t.written, out.getChannelPointer(c), n * sizeof(float));
+      t.written += n;
+    }
+  }
+
+  // ── gsdf::detail::BenchAudioSource ──────────────────────────────────────
+  const float* tap(int tapId, int channel) const override {
+    const Tap* t = find(tapId);
+    return t && channel >= 0 && channel < t->channels ? t->ptr[(size_t) channel] : nullptr;
+  }
+  int tapChannels(int tapId) const override {
+    const Tap* t = find(tapId);
+    return t ? t->channels : 0;
+  }
+  bool setSetting(const std::string& blockId, int row, float value) const override {
+    return live_.setSetting(blockId, row, value);
+  }
+
+private:
+  struct Def {
+    int id;
+    Kind kind;
+    std::string blockId;
+  };
+  struct Tap {
+    int id = 0;
+    Kind kind = Kind::In;
+    std::string blockId;
+    int node = -1;      // in the chain TapSet::resolved
+    int channels = 0;   // this block's
+    int frames = 0;     // capacity of each channel
+    size_t written = 0; // frames of this block filled so far (blocks arrive slice by slice)
+    std::vector<float> buf;
+    std::vector<float*> ptr;
+  };
+  struct Peak {
+    std::string id;
+    std::atomic<float> value{0.0f};
+  };
+  struct TapSet {
+    std::vector<Tap> taps;
+    std::unique_ptr<Peak[]> peaks;
+    int numPeaks = 0;
+    std::vector<int> nodeEntry;  // audio thread: node -> peaks index, kUnresolved or kNone, for `resolved`
+    const gsdf::BlockChain* resolved = nullptr;
+  };
+  static constexpr int kUnresolved = -2, kNone = -1;
+
+  // Main thread: the set the definitions and the shape describe now, published.
+  void publish() {
+    if (!prepared_) return;
+    std::unique_ptr<TapSet> s(new TapSet());
+    for (const Def& d : defs_) {
+      Tap t;
+      t.id = d.id;
+      t.kind = d.kind;
+      t.blockId = d.blockId;
+      t.frames = maxFrames_;
+      t.buf.assign((size_t) channels_ * (size_t) maxFrames_, 0.0f);
+      t.ptr.assign((size_t) channels_, nullptr);
+      for (int c = 0; c < channels_; ++c) t.ptr[(size_t) c] = t.buf.data() + (size_t) c * (size_t) maxFrames_;
+      s->taps.push_back(std::move(t));
+    }
+    s->numPeaks = (int) peakIds_.size();
+    s->peaks.reset(new Peak[(size_t) std::max(1, s->numPeaks)]);
+    for (int i = 0; i < s->numPeaks; ++i) s->peaks[(size_t) i].id = peakIds_[(size_t) i];
+    s->nodeEntry.assign((size_t) nodeCap_, kUnresolved);
+    mainSet_ = s.get();
+    release(handover_.publish(s.release()));
+  }
+
+  void release(TapSet* s) {
+    if (s == mainSet_) mainSet_ = nullptr;
+    delete s;
+  }
+
+  // Audio thread: the playing chain changed (or the set is new): every lookup starts again, nothing allocated.
+  void resolve(TapSet& s, const gsdf::BlockChain& chain) {
+    std::fill(s.nodeEntry.begin(), s.nodeEntry.end(), kUnresolved);
+    for (Tap& t : s.taps) t.node = t.kind == Kind::Block ? chain.graph().find(t.blockId) : -1;
+    s.resolved = &chain;
+  }
+  static int entryOf(const TapSet& s, const std::string& id) {
+    for (int i = 0; i < s.numPeaks; ++i)
+      if (s.peaks[(size_t) i].id == id) return i;
+    return kNone;
+  }
+  const Tap* find(int tapId) const {
+    if (!cur_) return nullptr;
+    for (const Tap& t : cur_->taps)
+      if (t.id == tapId) return &t;
+    return nullptr;
+  }
+
+  gsdf::BenchAudio* fill(gsdf::AudioBlock<float>& io, const gsdf::AudioBlock<float>* key, size_t frames) {
+    if (TapSet* fresh = handover_.take()) {
+      TapSet* old = cur_;
+      cur_ = fresh;
+      handover_.retire(old);
+    }
+    const size_t ch = std::min(io.getNumChannels(), (size_t) channels_);
+    for (size_t c = 0; c < ch; ++c) std::memcpy(inPtr_[c], io.getChannelPointer(c), frames * sizeof(float));
+    audio_.sampleRate = rate_;
+    audio_.frames = (int) frames;
+    audio_.maxFrames = maxFrames_;
+    audio_.latency = live_.latencySamples();
+    audio_.input = gsdf::AudioBlock<float>(inPtr_.data(), ch, frames);
+    if (key && key->getNumChannels() > 0 && key->getNumSamples() >= frames) {
+      const size_t kc = std::min(key->getNumChannels(), keyPtr_.size());
+      for (size_t c = 0; c < kc; ++c) keyPtr_[c] = key->getChannelPointer(c);
+      audio_.sidechain = gsdf::AudioBlock<float>(keyPtr_.data(), kc, frames);
+    } else {
+      audio_.sidechain = gsdf::AudioBlock<float>(silencePtr_.data(), ch, frames);  // the host routes nothing
+    }
+    audio_.output = io;
+    audio_.source = this;
+    if (cur_)
+      for (Tap& t : cur_->taps) {
+        t.channels = (int) std::min(ch, t.ptr.size());
+        t.written = 0;
+        const size_t cap = std::min(frames, (size_t) t.frames);
+        for (size_t c = 0; c < t.ptr.size(); ++c) std::memset(t.ptr[c], 0, cap * sizeof(float));
+        const gsdf::AudioBlock<float>* from = t.kind == Kind::In ? &audio_.input
+                                              : t.kind == Kind::Sidechain ? &audio_.sidechain : nullptr;
+        if (!from) continue;
+        const size_t n = std::min(from->getNumChannels(), (size_t) t.channels);
+        for (size_t c = 0; c < n; ++c) std::memcpy(t.ptr[c], from->getChannelPointer(c), cap * sizeof(float));
+      }
+    return &audio_;
+  }
+
+  gsdf::LiveChain& live_;
+  gsdf::BenchExtras* const extras_;
+  const bool pictures_;  // the theme draws a picture under each block: their peaks are gathered with no extra
+  std::map<std::string, float> latest_;  // main thread: gather()'s result, by block id
+  gsdf::Handover<TapSet> handover_;
+  TapSet* cur_ = nullptr;      // the audio thread's (the main thread's while not playing)
+  TapSet* mainSet_ = nullptr;  // main thread: the newest published, whose peaks blockPeak reads
+  std::vector<Def> defs_;
+  std::vector<std::string> peakIds_;
+  int nextTap_ = 0, nodeCap_ = 0;
+  double rate_ = 0.0;
+  int channels_ = 0, maxFrames_ = 0, keyChannels_ = 0;
+  bool prepared_ = false;
+  std::vector<float> inCopy_, silence_;
+  std::vector<float*> inPtr_, silencePtr_, keyPtr_;
+  gsdf::BenchAudio audio_;
+};
+
+}  // namespace bench
+
 struct GsdfDsp {
   GsdfDsp() : list_(gsdf::blockList()) {}
 
   // ── Audio ────────────────────────────────────────────────────────────────
 
-  void prepare(const gsdf::ProcessSpec& spec) { live_.prepare(spec); }
+  void prepare(const gsdf::ProcessSpec& spec) {
+    rate_ = spec.sampleRate;
+    live_.prepare(spec);
+    extrasAudio_.prepare(spec);
+  }
   void reset() { live_.reset(); }
-  /** The latency of the chain playing (or being faded in); 0 with none. The wrappers announce a change. */
-  int latencySamples() const { return live_.latencySamples(); }
+  /** The rate the host last activated with (0: before activate): the window's reading of the map. */
+  double sampleRate() const { return rate_; }
+  /** The latency of the chain playing (or being faded in); 0 with none. */
+  int graphLatencySamples() const { return live_.latencySamples(); }
+  /** What the host is told: the chain's latency plus what an extra's afterGraph delays the output by (BenchExtras::outputLatency).
+   *  The wrappers announce a change. */
+  int latencySamples() const {
+    const gsdf::BenchExtras* ex = extrasAudio_.extras();
+    return live_.latencySamples() + (ex ? std::max(0, ex->outputLatency()) : 0);
+  }
 
   // The host's form (what every format calls when both exist).
   void process(gsdf::ProcessContext& ctx, const float*) {
@@ -448,6 +763,9 @@ struct GsdfDsp {
 
   /** [audio-thread] True once after each edit: the wrappers have the host's session marked changed. */
   bool consumeStateDirty() { return dirty_.exchange(false, std::memory_order_acq_rel); }
+
+  /** [main thread] The session is marked changed as an edit marks it (the extras' hook: BenchHost::markChanged). */
+  void markChanged() { dirty_.store(true, std::memory_order_release); }
 
   // ── The session ──────────────────────────────────────────────────────────
 
@@ -470,7 +788,7 @@ struct GsdfDsp {
     }
     const std::string text = bag.getString(bench::kKeyChain);
     if (text.empty()) {
-      if (open_) live_.install(gsdf::BlockChain::build(passThrough(), list_));
+      if (open_) install(gsdf::BlockChain::build(passThrough(), list_));
       model_ = gsdf::ChainFile();
       open_ = false;
       path_ = bag.getString(bench::kKeyPath);
@@ -483,6 +801,7 @@ struct GsdfDsp {
       ++serial_;
       ++openings_;
       collect();
+      announceSections();
       return;
     }
     const gsdf::ChainRead r = gsdf::readChain(text, list_);
@@ -508,11 +827,12 @@ struct GsdfDsp {
       view_ = bench::MapView();
       layOut();
     }
-    live_.install(std::move(chain));
+    install(std::move(chain));
     history_.reset(snapshot());
     ++serial_;
     ++openings_;
     collect();
+    announceSections();
   }
 
   // ── Main thread: what the window and the tests call ──────────────────────
@@ -538,12 +858,13 @@ struct GsdfDsp {
     open_ = true;
     refusal_.clear();
     readCompanionMap();
-    live_.install(std::move(chain));
+    install(std::move(chain));
     history_.reset(snapshot());
     ++serial_;
     ++openings_;
     dirty_.store(true, std::memory_order_release);
     collect();
+    announceSections();
     return std::string();
   }
 
@@ -835,7 +1156,7 @@ struct GsdfDsp {
     }
     for (const std::string& id : chosen) {
       const bench::MapPoint p = nodePosition(id);
-      positions_[fresh[id]] = held(fresh[id], bench::MapPoint{p.x, p.y + (bottom - top) + bench::ui::kPad});
+      positions_[fresh[id]] = held(fresh[id], bench::MapPoint{p.x, p.y + (bottom - top) + bench::ui::geo().pad});
     }
     placeMissing();
     return made;
@@ -921,6 +1242,7 @@ struct GsdfDsp {
     ++serial_;
     dirty_.store(true, std::memory_order_release);
     const std::string problem = writeCompanion(newExtras, carry ? oldExtras : newExtras);
+    announceSections();  // the target is the open file now: the extras are told what its companion holds
     if (problem.empty()) return true;
     if (why) *why = "the chain was saved, but " + problem;
     return false;
@@ -961,8 +1283,8 @@ struct GsdfDsp {
     bench::Note n;
     n.id = "note";
     for (int k = 2; findNote(n.id) >= 0; ++k) n.id = "note_" + std::to_string(k);
-    n.w = bench::ui::kNoteNewW;
-    n.h = bench::ui::noteNewH();
+    n.w = bench::ui::geo().noteNewW;
+    n.h = bench::ui::geo().noteNewH();
     notes_.push_back(n);
     heldNote(notes_.back(), at.x, at.y, n.w, n.h);
     dirty_.store(true, std::memory_order_release);
@@ -1107,6 +1429,7 @@ struct GsdfDsp {
   int collect() {
     int freed = 0;
     while (live_.collect() > 0) ++freed;
+    extrasAudio_.collect();
     return freed;
   }
 
@@ -1126,12 +1449,114 @@ struct GsdfDsp {
   const std::vector<const gsdf::BlockType*>& blockTypes() const { return list_; }
   gsdf::LiveChain& live() { return live_; }
 
+  /** [main thread] The extras' taps (BenchHost::addTap): `from` as a wire's source end is written. The tap's id, or -1
+   *  with the reason kept as the refusal the window shows. */
+  int addTap(const std::string& from) {
+    using Kind = bench::ExtrasAudio::Kind;
+    if (from == "in") return extrasAudio_.addTap(Kind::In, from);
+    if (from == "in.sidechain") return extrasAudio_.addTap(Kind::Sidechain, from);
+    if (open_ && bench::findBlock(model_, from)) return extrasAudio_.addTap(Kind::Block, from);
+    refuse("no tap on \"" + from + "\": it is not \"in\", \"in.sidechain\" or a block of the open graph");
+    return -1;
+  }
+  void removeTap(int id) { extrasAudio_.removeTap(id); }
+  /** [main thread] Block `id`'s output peak since the last call, linear. */
+  float blockPeak(const std::string& id) const { return extrasAudio_.peak(id); }
+  /** [main thread] Reads and resets every block's peak, once (the editor's tick): what blockPeak and the pictures return
+   *  until the next call. */
+  void gatherPeaks() { extrasAudio_.gather(); }
+
+  // ── The extras' boxes (BenchHost::setBoxes): shown on the map, kept here for the window and the undo history, and
+  // never written to the .gsdf or the companion's "map" section. ──
+
+  const std::vector<gsdf::BenchBox>& boxes() const { return boxes_; }
+  /** [main thread] The extras' boxes, replacing the last list. A tap kept for a box that is gone, or whose input
+   *  changed, is stopped; one is asked for every input the open graph has. Nothing is reported back to the extras. */
+  void setBoxes(std::vector<gsdf::BenchBox> boxes) {
+    for (auto it = boxTaps_.begin(); it != boxTaps_.end();) {
+      const auto b = std::find_if(boxes.begin(), boxes.end(), [&](const gsdf::BenchBox& x) { return x.id == it->first; });
+      if (b != boxes.end() && b->inputFrom == it->second.from) {
+        ++it;
+      } else {
+        extrasAudio_.removeTap(it->second.tap);
+        it = boxTaps_.erase(it);
+      }
+    }
+    boxes_ = std::move(boxes);
+    syncBoxTaps();
+    ++serial_;  // the window draws them afresh
+  }
+  /** [main thread] Every box dropped (the window closes), their taps stopped. */
+  void clearBoxes() {
+    for (const auto& t : boxTaps_) extrasAudio_.removeTap(t.second.tap);
+    boxTaps_.clear();
+    boxes_.clear();
+  }
+  /** [main thread] A tap on each box's input the graph can give now and has none for: after a file opens or an edit
+   *  brings the block back. A silent retry, so no refusal line is raised for an input the open graph lacks. */
+  void syncBoxTaps() {
+    for (const gsdf::BenchBox& b : boxes_) {
+      if (b.inputFrom.empty() || boxTaps_.count(b.id)) continue;
+      const bool there = b.inputFrom == "in" || b.inputFrom == "in.sidechain" || (open_ && bench::findBlock(model_, b.inputFrom));
+      if (!there) continue;
+      const int tap = addTap(b.inputFrom);
+      if (tap >= 0) boxTaps_[b.id] = BoxTap{b.inputFrom, tap};
+    }
+  }
+  int boxTap(const std::string& id) const {
+    const auto it = boxTaps_.find(id);
+    return it == boxTaps_.end() ? -1 : it->second.tap;
+  }
+  /** [main thread] Box `id`'s input set to the wire end `from` (empty: none): its tap moved, the extras told. False for
+   *  a box there is not. */
+  bool setBoxInput(const std::string& id, const std::string& from) {
+    const auto b = std::find_if(boxes_.begin(), boxes_.end(), [&](const gsdf::BenchBox& x) { return x.id == id; });
+    if (b == boxes_.end()) return false;
+    if (b->inputFrom == from) return true;
+    const auto t = boxTaps_.find(id);
+    if (t != boxTaps_.end()) {
+      extrasAudio_.removeTap(t->second.tap);
+      boxTaps_.erase(t);
+    }
+    b->inputFrom = from;
+    syncBoxTaps();
+    if (gsdf::BenchExtras* extras = gsdf::benchExtras()) extras->boxInputChanged(id, from);
+    ++serial_;
+    return true;
+  }
+  /** [main thread] Box `id` put with its top-left at `x`, `y` (a move, or an undo of one): the extras told when that is
+   *  a change. False for a box there is not. */
+  bool setBoxPlace(const std::string& id, float x, float y) {
+    const auto b = std::find_if(boxes_.begin(), boxes_.end(), [&](const gsdf::BenchBox& v) { return v.id == id; });
+    if (b == boxes_.end()) return false;
+    if (b->x == x && b->y == y) return true;
+    b->x = x;
+    b->y = y;
+    if (gsdf::BenchExtras* extras = gsdf::benchExtras()) extras->boxMoved(id, x, y);
+    return true;
+  }
+
   /** [main-thread] The Bench's window (defined below). */
   std::unique_ptr<gsdf::gfx::AudioProcessorEditor> createEditor(const gsdf::gfx::EditorHost& host);
 
 private:
+  // Hands `chain` to the audio thread (LiveChain::install), the extras' taps and peaks told its blocks first.
+  // `how`: an undo or a redo is a state jump (LiveChain::Handoff::OwnSettings): the playing chain's settings are not carried
+  // over the ones it puts back, which would leave a setting as it was before the undo.
+  void install(std::unique_ptr<gsdf::BlockChain> chain,
+               gsdf::LiveChain::Handoff how = gsdf::LiveChain::Handoff::CarrySettings) {
+    if (chain) extrasAudio_.installing(chain->graph());
+    live_.install(std::move(chain), how);
+  }
+
   void run(gsdf::AudioBlock<float>& io, const gsdf::AudioBlock<float>* key, bool offline) {
+    // With extras registered, they are called before the graph and after it (the audio they hand back is judged below
+    // as the graph's is); with none, this is the plain Bench's single call.
+    gsdf::BenchExtras* const extras = extrasAudio_.extras();
+    gsdf::BenchAudio* audio = extrasAudio_.active() ? extrasAudio_.begin(io, key) : nullptr;
+    if (audio) extras->beforeGraph(*audio);
     live_.process(io, key, offline);
+    if (audio) extras->afterGraph(*audio);
     // Anything NaN, Inf or beyond outputLimit() clears every block's history, GSDF Test's rule: everything is
     // downstream of the input, so nothing stale can circulate. The SDK's guard then silences the block itself.
     const size_t ch = io.getNumChannels(), n = io.getNumSamples();
@@ -1156,7 +1581,7 @@ private:
     model_ = next;
     open_ = true;
     refusal_.clear();
-    live_.install(std::move(chain));
+    install(std::move(chain));
     ++serial_;
     dirty_.store(true, std::memory_order_release);
     collect();
@@ -1237,8 +1662,8 @@ private:
   // Note `n` set to the box (x, y, w, h): at least the smallest size and at most the map, held inside the map.
   static void heldNote(bench::Note& n, float x, float y, float w, float h) {
     namespace ui = bench::ui;
-    n.w = std::max(ui::kNoteMinW, std::min(w, ui::kMapExtent));
-    n.h = std::max(ui::kNoteMinH, std::min(h, ui::kMapExtent));
+    n.w = std::max(ui::geo().noteMinW, std::min(w, ui::kMapExtent));
+    n.h = std::max(ui::geo().noteMinH, std::min(h, ui::kMapExtent));
     n.x = std::max(0.0f, std::min(x, ui::kMapExtent - n.w));
     n.y = std::max(0.0f, std::min(y, ui::kMapExtent - n.h));
   }
@@ -1334,13 +1759,13 @@ private:
       width[c] = std::max(width[c], size.x);
       tallest[c] = std::max(tallest[c], size.y);
     }
-    std::vector<float> x((size_t) columns, ui::kPad);
-    for (size_t c = 1; c < (size_t) columns; ++c) x[c] = x[c - 1] + width[c - 1] + ui::kColGap;
+    std::vector<float> x((size_t) columns, ui::geo().pad);
+    for (size_t c = 1; c < (size_t) columns; ++c) x[c] = x[c - 1] + width[c - 1] + ui::geo().colGap;
     std::vector<int> rows((size_t) columns, 0);
     std::map<std::string, bench::MapPoint> out;
     for (const std::string& id : placed) {
       const size_t c = (size_t) column[id];
-      out[id] = bench::MapPoint{x[c], ui::kPad + (float) rows[c]++ * (tallest[c] + ui::kPad)};
+      out[id] = bench::MapPoint{x[c], ui::geo().pad + (float) rows[c]++ * (tallest[c] + ui::geo().pad)};
     }
     return out;
   }
@@ -1360,7 +1785,7 @@ private:
         const auto from = positions_.find(src);
         if (from == positions_.end()) continue;
         const bench::MapPoint size = bench::nodeSize(model_, list_, src);
-        positions_[id] = held(id, bench::MapPoint{from->second.x + size.x + bench::ui::kColGap, from->second.y});
+        positions_[id] = held(id, bench::MapPoint{from->second.x + size.x + bench::ui::geo().colGap, from->second.y});
         done = true;
         break;
       }
@@ -1427,7 +1852,15 @@ private:
   std::string snapshot() const {
     std::string s = gsdf::chainText(model_, list_);
     s.push_back('\0');
-    return s + mapText(false);
+    s += mapText(false);
+    if (boxes_.empty()) return s;  // with no extras' boxes a snapshot is what it always was
+    // The extras' boxes' places, after a second NUL: a move of a box is a step, and undo puts it back.
+    s.push_back('\0');
+    s += "{";
+    for (size_t i = 0; i < boxes_.size(); ++i)
+      s += std::string(i ? ", " : "") + gsdf::JsonValue(boxes_[i].id).toString() + ": {\"x\": " +
+           gsdf::detail::chainfile::number(boxes_[i].x) + ", \"y\": " + gsdf::detail::chainfile::number(boxes_[i].y) + "}";
+    return s + "}";
   }
 
   // Puts a snapshot back as commit installs an edit: the graph built and crossed over, the positions set, the view and
@@ -1443,7 +1876,9 @@ private:
     model_ = r.file;
     open_ = true;
     refusal_.clear();
-    const gsdf::CommentedJson map = gsdf::parseCommentedJson(snap.substr(cut + 1));
+    const size_t boxCut = snap.find('\0', cut + 1);  // the extras' boxes' places follow it, when there were boxes
+    const gsdf::CommentedJson map =
+        gsdf::parseCommentedJson(snap.substr(cut + 1, boxCut == std::string::npos ? std::string::npos : boxCut - cut - 1));
     if (map.ok) {
       readPositions(map.root);
       readNotes(map.root);
@@ -1451,7 +1886,14 @@ private:
       placeMissing();
       notes_.clear();
     }
-    live_.install(std::move(chain));
+    install(std::move(chain), gsdf::LiveChain::Handoff::OwnSettings);
+    if (boxCut != std::string::npos) {
+      const gsdf::CommentedJson places = gsdf::parseCommentedJson(snap.substr(boxCut + 1));
+      if (places.ok)
+        for (const auto& m : places.root.members())
+          if (m.second["x"].isNumber() && m.second["y"].isNumber())
+            setBoxPlace(m.first, m.second["x"].asFloat(), m.second["y"].asFloat());
+    }
     ++serial_;
     dirty_.store(true, std::memory_order_release);
     collect();
@@ -1470,9 +1912,45 @@ private:
     layOut();
   }
 
+  // The names of the sections the registered extras claim: "map" is the Bench's own and is dropped (one line on
+  // stderr), a name claimed twice counts once.
+  static std::vector<std::string> claimedSections() {
+    std::vector<std::string> claimed;
+    gsdf::BenchExtras* extras = gsdf::benchExtras();
+    if (!extras) return claimed;
+    for (std::string& name : extras->sectionNames()) {
+      if (name == "map") {
+        std::fprintf(stderr, "gsdf bench: the extras claim the section \"map\", which is the Bench's own: ignored\n");
+        continue;
+      }
+      if (std::find(claimed.begin(), claimed.end(), name) == claimed.end()) claimed.push_back(std::move(name));
+    }
+    return claimed;
+  }
+
+  // Tells the extras what the open file's companion holds: each claimed section present, as its exact text, in the
+  // order claimed; an empty list when none is (or no companion, or one that is not a JSON object).
+  void announceSections() const {
+    gsdf::BenchExtras* extras = gsdf::benchExtras();
+    if (!extras) return;
+    std::vector<std::pair<std::string, std::string>> found;
+    std::vector<uint8_t> bytes;
+    if (!path_.empty() && bench::readBytes(bench::extrasPathOf(path_), bytes)) {
+      const std::string text(bytes.begin(), bytes.end());
+      const gsdf::CommentedJson doc = gsdf::parseCommentedJson(text);
+      if (doc.ok && doc.root.isObject()) {
+        const std::vector<bench::jsontext::Member> ms = bench::jsontext::members(text, bench::jsontext::skip(text, 0));
+        for (const std::string& name : claimedSections())
+          if (const bench::jsontext::Member* m = bench::jsontext::find(ms, name))
+            found.emplace_back(name, text.substr(m->valueBegin, m->valueEnd - m->valueBegin));
+      }
+    }
+    extras->sectionsOpened(found);
+  }
+
   // The companion at `to`, from the text at `from` (the same file, or the companion of the version saved as): its
-  // "map" section this map, the notes of blocks the format-1 reader renamed under their new ids, every other byte as
-  // it was; a new one holding the map alone when `from` is not there. Empty when written; otherwise why the map was not
+  // "map" section this map, the notes of blocks the format-1 reader renamed under their new ids, each section the
+  // extras claim as they give it now (none given: as the file has it), every other byte as it was; a new one holding the map alone when `from` is not there. Empty when written; otherwise why the map was not
   // saved. A `from` that does not read as a JSON object is left untouched (and carried byte for byte to `to`).
   std::string writeCompanion(const std::string& to, const std::string& from) {
     std::vector<uint8_t> bytes;
@@ -1488,6 +1966,17 @@ private:
       text = bench::jsontext::withMember(bench::jsontext::withRenamedNotes(text, renamed_), "map", mapText());
     } else {
       text = "{\n  \"map\": " + bench::jsontext::indented(mapText()) + "\n}\n";
+    }
+    if (gsdf::BenchExtras* extras = gsdf::benchExtras()) {
+      for (const std::string& name : claimedSections()) {
+        const std::string section = extras->sectionText(name);
+        if (section.empty()) continue;
+        if (!gsdf::parseCommentedJson(section).ok) {  // text that is not JSON would spoil the whole companion
+          std::fprintf(stderr, "gsdf bench: the section \"%s\" is not JSON: left as the file has it\n", name.c_str());
+          continue;
+        }
+        text = bench::jsontext::withMember(text, name, section, false);
+      }
     }
     if (!gsdf::detail::writeFileAtomically(to, std::vector<uint8_t>(text.begin(), text.end())))
       return "the map could not be written to " + bench::fileNameOf(to);
@@ -1510,9 +1999,17 @@ private:
 
   const std::vector<const gsdf::BlockType*> list_;
   gsdf::LiveChain live_;
+  bench::ExtrasAudio extrasAudio_{live_};  // after live_: it observes it
+  double rate_ = 0.0;  // the rate prepare() was last given
   gsdf::ChainFile model_;  // main thread: what the window shows and saving writes
   std::map<std::string, std::string> renamed_;
   std::map<std::string, bench::MapPoint> positions_;  // main thread: the map, by node id
+  struct BoxTap {
+    std::string from;
+    int tap = -1;
+  };
+  std::vector<gsdf::BenchBox> boxes_;      // main thread: the extras' boxes (never in the file or the map section)
+  std::map<std::string, BoxTap> boxTaps_;  // by box id: the tap reading its input, and the end it reads
   std::vector<bench::Note> notes_;                    // main thread: the owner's sticky notes, in the order made
   bench::MapView view_;
   gsdf::UndoHistory history_;  // main thread: 64 steps (UndoHistory's default)
@@ -1537,18 +2034,19 @@ namespace ui {
 
 namespace gfx = gsdf::gfx;
 
-// tokens.css (gsdf-style assets/plugin): the ground, the bone ladder, and this product's one colour, which passes
-// check-colour.mjs (contrast 9.5:1 on black, not a grey, not near bone or a reserved colour).
-inline gfx::Colour ground() { return gfx::Colour::fromRGB(0x000000); }   // --color-bg
-inline gfx::Colour bone() { return gfx::Colour::fromRGB(0xE8E4DA); }     // --ink-text
-inline gfx::Colour dim() { return gfx::Colour::fromRGB(0x8B8983); }      // --ink-dim
-inline gfx::Colour rule() { return gfx::Colour::fromRGB(0x5D5B57); }     // --ink-rule (disabled only)
-inline gfx::Colour line() { return gfx::Colour::fromRGB(0x383734); }     // --ink-line (section rules)
-inline gfx::Colour live() { return gfx::Colour::fromRGB(0x5AB8E8); }     // --color-product, GSDF Bench's
+// The colours are the theme's tokens (<gsdf/bench_theme.h>): ground, the bone ladder (text, dim, rule, line) and the
+// product colour. The default's values are tokens.css's (gsdf-style assets/plugin).
+inline gfx::Colour ground() { return gsdf::benchTheme().tokens().ground; }
+inline gfx::Colour bone() { return gsdf::benchTheme().tokens().text; }
+inline gfx::Colour dim() { return gsdf::benchTheme().tokens().dim; }
+inline gfx::Colour rule() { return gsdf::benchTheme().tokens().rule; }
+inline gfx::Colour line() { return gsdf::benchTheme().tokens().line; }
+inline gfx::Colour live() { return gsdf::benchTheme().tokens().product; }
 
 // The window's design size. The metrics before GsdfDsp (bench::ui, above) are tokens.css's and GenericEditor's; the
 // whole design is drawn at the window's size by a gfx::ZoomFrame, so these are laid out once.
-constexpr float kValueW = kBoxW * 0.5f - kGap;  // 60: a setting's number box, half its box less the gap to its label
+// A setting's number box: half its box less the gap to its label (60 with the default theme).
+inline float valueW() { const Geo g = geo(); return g.boxW * 0.5f - g.gap; }
 constexpr float kRefusalH = kRowCtl;            // one line under the header
 constexpr float kBodyTop = kHeadH + kRefusalH;  // the section labels
 constexpr float kMapTop = kBodyTop + kSecH;     // the list and the map
@@ -1557,159 +2055,21 @@ constexpr float kMapTop = kBodyTop + kSecH;     // the list and the map
 // - wide: the block list, the 1px bone line after it, a map showing in, two boxes and out side by side at 100 %
 //   (kStartMapW), the outer frame's 1px right line;
 // - high: the gsdf-style reference panel's height (plugin.md §5, "The reference is 420x520").
-constexpr float kStartMapW = kPad + kEndW + 2.0f * (kColGap + kBoxW) + kColGap + kEndW + kPad;  // 492
-constexpr float kDesignW = kBlocksW + 1.0f + kStartMapW + 1.0f;                                // 626
-constexpr float kDesignH = 520.0f;
 // The smallest text the Bench draws is kTextSm (numbers, port names); nothing is drawn at the style's xs.
 constexpr float kSmallestText = kTextSm;
 // gsdf-style plugin.md §4, the type scale: "xs 9" is its smallest step, so no text is ever drawn under 9 px.
 constexpr float kLegibleText = 9.0f;
 
-// The maker's mark (gsdf-style Header.tsx: the mill), drawn in currentColor.
-constexpr const char* kMarkSvg =
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"40 30 160 180\" fill=\"currentColor\"><path "
-    "fill-rule=\"evenodd\" d=\"M50.45 200V89.18C50.45 79.53 56.85 71.09 66.03 68.41C75.3 65.72 85.22 69.52 90.32 "
-    "77.68C92.92 81.3 97.56 82.87 101.82 81.48C106.18 80.18 109.06 76.2 109.06 71.65V55.24C109.06 48.93 112.95 43.18 "
-    "118.89 40.96C124.82 38.73 131.59 40.49 135.77 45.22L184.92 101.88C187.88 105.41 189.55 109.77 189.55 "
-    "114.31V176.82L143.18 200H50.45ZM125.75 118.85H102.57V130.45H125.75V118.85ZM90.97 142.04H67.79V153.63H90.97V142."
-    "04ZM90.97 118.85H67.79V130.45H90.97V118.85ZM125.75 142.04H102.57V153.63H125.75V142.04Z\"/></svg>";
-
-// Pixel icons (gsdf-style icons/pixel-icons.ts), 10 x 10, '#' = ink.
-constexpr const char* kCaretDown[10] = {"..........", "..........", "..........", ".########.", "..######..",
-                                        "...####...", "....##....", "..........", "..........", ".........."};
-constexpr const char* kMenuIcon[10] = {"..........", "..........", "##########", "..........", "..........",
-                                       "##########", "..........", "..........", "##########", ".........."};
-
-inline void fillBox(gfx::Graphics& g, const gfx::Rect& r, gfx::Colour c) {
-  g.setColour(c);
-  g.fillRect(r);
-}
-// A 1px outline inside `r`, drawn as four filled strips so it lands on whole pixels.
-inline void outline(gfx::Graphics& g, const gfx::Rect& r, gfx::Colour c) {
-  g.setColour(c);
-  g.fillRect(gfx::Rect(r.x, r.y, r.w, 1.0f));
-  g.fillRect(gfx::Rect(r.x, r.bottom() - 1.0f, r.w, 1.0f));
-  g.fillRect(gfx::Rect(r.x, r.y, 1.0f, r.h));
-  g.fillRect(gfx::Rect(r.right() - 1.0f, r.y, 1.0f, r.h));
-}
-inline void icon(gfx::Graphics& g, const char* const* rows, float x, float y, gfx::Colour c) {
-  g.setColour(c);
-  for (int r = 0; r < 10; ++r)
-    for (int k = 0; k < 10; ++k)
-      if (rows[r][k] == '#') g.fillRect(gfx::Rect(x + (float) k, y + (float) r, 1.0f, 1.0f));
-}
+inline void fillBox(gfx::Graphics& g, const gfx::Rect& r, gfx::Colour c) { gsdf::benchdraw::fill(g, r, c); }
+using gsdf::benchdraw::outline;
 
 /** What the footer says for the thing under the pointer: `name · value  sentence`. */
 struct Hint {
   std::string title, value, text;
 };
 
-/** The GSDF style for the SDK widgets this window uses: square 1px bone boxes on black, the product colour on what
- *  is hovered, dragged or selected, no gradients, radii or rings. */
-class Look : public gfx::LookAndFeel {
-public:
-  gfx::Colour background() const override { return ground(); }
-  gfx::Colour panel() const override { return ground(); }
-  gfx::Colour outline() const override { return bone(); }
-  gfx::Colour text() const override { return bone(); }
-  gfx::Colour dimText() const override { return dim(); }
-  gfx::Colour accent() const override { return live(); }
-
-  // Hover and selection are a colour change of the control's own lines (the style's rule 3): no ring.
-  void drawFocusRing(gfx::Graphics&, const gfx::Rect&) const override {}
-
-  void drawLinearBar(gfx::Graphics& g, const gfx::Rect& area, float normalised, bool vertical,
-                     const gfx::WidgetState& st) override {
-    (void) vertical;
-    const gfx::Colour ink = !st.enabled ? rule() : (st.hovered || st.pressed) ? live() : bone();
-    const gfx::Rect box(area.x, std::floor(area.centre().y - kBarH * 0.5f), area.w, kBarH);
-    fillBox(g, box, ground());
-    const float v = clamp01(normalised);
-    if (v > 0.0f) fillBox(g, gfx::Rect(box.x, box.y, std::max(1.0f, box.w * v), box.h), ink);
-    ui::outline(g, box, ink);
-  }
-
-  void drawButton(gfx::Graphics& g, const gfx::Rect& area, const std::string& label, const gfx::Font& font,
-                  const gfx::WidgetState& st) override {
-    const bool held = st.enabled && st.pressed;
-    const gfx::Colour ink = !st.enabled ? rule() : held ? bone() : st.hovered ? live() : bone();
-    fillBox(g, area, held ? bone() : ground());
-    ui::outline(g, area, ink);
-    g.setColour(held ? ground() : ink);
-    font.drawIn(g, label, area, gfx::Justify::Centred);
-  }
-
-  void drawLabel(gfx::Graphics& g, const gfx::Rect& area, const std::string& label, const gfx::Font& font,
-                 gfx::Justify justify, const gfx::WidgetState& st) override {
-    if (label.empty()) return;
-    g.setColour(!st.enabled ? rule() : st.hovered ? live() : bone());
-    font.drawIn(g, label, area, justify);
-  }
-
-  // gsdf-style List: words with a 7px square tag; the selected row's words and tag turn the product colour.
-  void drawListRow(gfx::Graphics& g, const gfx::Rect& row, const std::string& label, const gfx::Font& font,
-                   bool selected) override {
-    const gfx::Colour ink = selected ? live() : bone();
-    const float tag = 7.0f;  // List.css .li-tag: 7px
-    const gfx::Rect t(row.x + kPad, std::floor(row.centre().y - tag * 0.5f), tag, tag);
-    if (selected) fillBox(g, t, ink);
-    else ui::outline(g, t, ink);
-    g.setColour(ink);
-    font.drawIn(g, label, gfx::Rect(t.right() + kGap, row.y, row.w - t.right() - kGap, row.h), gfx::Justify::Left);
-  }
-
-  void drawScrollBar(gfx::Graphics& g, const gfx::Rect& track, const gfx::Rect& thumb, bool vertical,
-                     bool active) override {
-    (void) track;
-    const gfx::Rect t = vertical ? gfx::Rect(thumb.right() - 2.0f, thumb.y, 1.0f, thumb.h)
-                                 : gfx::Rect(thumb.x, thumb.bottom() - 2.0f, thumb.w, 1.0f);
-    fillBox(g, t, active ? live() : bone());
-  }
-
-  void drawPopupBackground(gfx::Graphics& g, const gfx::Rect& area) override {
-    fillBox(g, area, ground());
-    ui::outline(g, area, bone());
-  }
-  void drawPopupItem(gfx::Graphics& g, const gfx::Rect& row, const gfx::PopupItem& item, const gfx::Font& font,
-                     bool highlighted) override {
-    const gfx::Colour ink = item.isHeader || !item.enabled ? dim() : highlighted ? live() : bone();
-    g.setColour(ink);
-    font.drawIn(g, item.text, row.reduced(kPopupPadX, 0.0f), gfx::Justify::Left);
-  }
-  void drawPopupSeparator(gfx::Graphics& g, const gfx::Rect& row) override {
-    fillBox(g, gfx::Rect(kPopupPadX, std::floor(row.centre().y), row.w - 2.0f * kPopupPadX, 1.0f), line());
-  }
-
-  void drawTextEditorBackground(gfx::Graphics& g, const gfx::Rect& area, bool focused, bool enabled) override {
-    fillBox(g, area, ground());
-    ui::outline(g, area, !enabled ? rule() : focused ? live() : bone());
-  }
-  void drawTextEditorSelection(gfx::Graphics& g, const gfx::Rect& area) override { fillBox(g, area, line()); }
-  void drawTextEditorCaret(gfx::Graphics& g, const gfx::Rect& area) override { fillBox(g, area, bone()); }
-
-  void drawTooltip(gfx::Graphics& g, const gfx::Rect& area, const std::string& message,
-                   const gfx::Font& font) override {
-    fillBox(g, area, ground());
-    ui::outline(g, area, bone());
-    g.setColour(bone());
-    font.drawIn(g, message, area, gfx::Justify::Centred);
-  }
-};
-
-/** The fonts. The style's Mluvka and Azeret Mono ship as .woff2, which the SDK's font reader does not read
- *  (truetype.h: TrueType and OpenType), so the words are the system's interface face and the numbers its mono face. */
-struct Fonts {
-  gfx::Font word, name, num, small;
-  Fonts() {
-    std::shared_ptr<gfx::Typeface> face = gfx::systemTypeface();
-    word = gfx::Font(face, kTextMd);
-    small = gfx::Font(face, kTextSm);  // secondary words (port names) at the numbers' size
-    const gfx::FontMatch bold = gfx::FontMatcher::shared().match("system-ui, sans-serif", 700);
-    name = bold.isValid() ? bold.font(kTextName) : gfx::Font(face, kTextName);
-    const gfx::FontMatch mono = gfx::FontMatcher::shared().match("SF Mono, Menlo, ui-monospace, monospace", 400);
-    num = mono.isValid() ? mono.font(kTextSm) : gfx::Font(face, kTextSm);
-  }
-};
+/** The fonts: the theme's (the default's words are the system's interface face, its numbers the mono face). */
+using Fonts = gsdf::BenchFonts;
 
 /** A header control: the open file's name with ▾ in a 1px box, or the ≡ menu. Hover turns it the product colour. */
 class HeaderButton : public gfx::Widget {
@@ -1724,16 +2084,15 @@ public:
   const std::string& text() const { return text_; }
 
   void paint(gfx::Graphics& g) override {
-    const gfx::Rect r = localBounds();
-    const gfx::Colour ink = hovered_ || pressed_ ? live() : bone();
-    if (kind_ == Kind::Menu) {
-      icon(g, kMenuIcon, std::floor(r.centre().x - kIcon * 0.5f), std::floor(r.centre().y - kIcon * 0.5f), ink);
-      return;
-    }
-    ui::outline(g, r, ink);
-    g.setColour(ink);
-    font().drawIn(g, text_, gfx::Rect(r.x + kGap, r.y, r.w - 3.0f * kGap - kIcon, r.h), gfx::Justify::Left);
-    icon(g, kCaretDown, r.right() - kGap - kIcon, std::floor(r.centre().y - kIcon * 0.5f), ink);
+    gsdf::BenchHeaderButtonPart p;
+    p.area = localBounds();
+    p.text = text_;
+    p.isMenu = kind_ == Kind::Menu;
+    p.hovered = hovered_;
+    p.pressed = pressed_;
+    const gfx::Font f = font();
+    p.font = &f;
+    gsdf::benchTheme().drawHeaderButton(g, p);
   }
   void mouseDown(const gfx::MouseEvent&) override {
     pressed_ = true;
@@ -1758,6 +2117,16 @@ public:
   bool hot() const { return hovered_ || held; }
   bool held = false;
   std::function<void()> onHover;  // the row redraws its label and number in the bar's colour
+  // Set while the row is Filled: the whole bar is the theme's to paint (BenchTheme::drawSetting) instead of the look's.
+  std::function<void(gfx::Graphics&)> paintAs;
+  void paint(gfx::Graphics& g) override {
+    if (paintAs) {
+      paintAs(g);
+      paintFocusRing(g);
+    } else {
+      gfx::Slider::paint(g);
+    }
+  }
   void mouseEnter(const gfx::MouseEvent& e) override {
     gfx::Slider::mouseEnter(e);
     if (onHover) onHover();
@@ -1772,11 +2141,43 @@ public:
 class Number : public gfx::ValueBox {
 public:
   std::function<bool()> hot;
+  // A Filled row: the theme paints the number (BenchTheme::drawSetting), a single click opens the text box (the style's
+  // "click the number to type"; `onOpen` first, so the row can give the box room to type in), and the row is told when
+  // the pointer enters or leaves it.
+  bool filled = false;
+  std::function<void()> onOpen, onHover, onClosed;  // onClosed: the first paint after the text box closed (either way)
+  bool over() const { return hovered_; }
   void paint(gfx::Graphics& g) override {
-    if (isEditing()) return;
+    if (filled && !isEditing() && opened_) {
+      opened_ = false;
+      if (onClosed) onClosed();
+    }
+    if (isEditing() || filled) return;
     g.setColour(hovered_ || (hot && hot()) ? live() : bone());
     font().drawIn(g, text(), localBounds(), gfx::Justify::Right);
   }
+  void mouseDown(const gfx::MouseEvent& e) override {
+    if (!filled) {
+      gfx::ValueBox::mouseDown(e);
+      return;
+    }
+    if (isEditable() && !isEditing()) {
+      if (onOpen) onOpen();
+      opened_ = true;
+      beginEditing();
+    }
+  }
+  void mouseEnter(const gfx::MouseEvent& e) override {
+    gfx::ValueBox::mouseEnter(e);
+    if (onHover) onHover();
+  }
+  void mouseExit(const gfx::MouseEvent& e) override {
+    gfx::ValueBox::mouseExit(e);
+    if (onHover) onHover();
+  }
+
+private:
+  bool opened_ = false;
 };
 
 // One plain sentence about what a setting does to the sound (the style's hint rule); a registered block's setting
@@ -1810,9 +2211,18 @@ public:
     // The wheel is the map's (DeferToScroll: the canvas scrolls): a scroll over a bar pans or, with Mod, zooms, and
     // never moves a setting while the owner is only looking around; a wheel while dragging the bar is still the bar's.
     // A drag is one undo step: opened at the press, closed at the let-go, every move between is part of it.
-    bar.onDragStart = [this] { bar.held = true; dsp_.beginStep("setting"); repaint(); };
-    bar.onDragEnd = [this] { dsp_.endStep(); bar.held = false; repaint(); };
+    bar.onDragStart = [this] { bar.held = true; dsp_.beginStep("setting"); repaint(); bar.repaint(); };
+    bar.onDragEnd = [this] { dsp_.endStep(); bar.held = false; repaint(); bar.repaint(); };
     bar.onHover = [this] { repaint(); };
+    box.onHover = [this] { bar.repaint(); };
+    box.onClosed = [this] {
+      layoutNumber();  // back to the fill's edge
+      bar.repaint();
+    };
+    box.onOpen = [this] {
+      // The text box needs room: a Filled row's number is only as wide as its digits.
+      box.setBounds({localBounds().w - valueW(), 0.0f, valueW(), geo().rowCtl});
+    };
     bar.onValueChange = [this](float n) { apply((float) gsdf::toPlainValue(row_, n), false); };
     box.setFont(num);
     box.hot = [this] { return bar.hot(); };
@@ -1843,6 +2253,7 @@ public:
 
   /** The model's value, shown unless the bar is held. */
   void show(float v) {
+    if (filled_ && !box.isEditing()) layoutNumber();  // back to its place after a text box closed
     if (bar.held || v == value_) return;
     value_ = v;
     bar.setValue((float) gsdf::toNormalisedValue(row_, v), false);
@@ -1851,13 +2262,25 @@ public:
 
   void resized() override {
     const gfx::Rect r = localBounds();
-    box.setBounds({r.w - kValueW, 0.0f, kValueW, kRowCtl});
-    bar.setBounds({0.0f, kRowCtl, r.w, kRowCtl});
+    filled_ = gsdf::benchTheme().settingStyle() == gsdf::BenchSettingStyle::Filled;
+    box.filled = filled_;
+    if (filled_) {
+      // One bar over the whole row (its hit area), the number on top of it where the fill's edge puts it.
+      bar.setBounds({0.0f, 0.0f, r.w, 2.0f * geo().rowCtl});
+      bar.paintAs = [this](gfx::Graphics& g) { paintFilled(g); };
+      showValue();
+      layoutNumber();
+      return;
+    }
+    bar.paintAs = nullptr;
+    box.setBounds({r.w - valueW(), 0.0f, valueW(), geo().rowCtl});
+    bar.setBounds({0.0f, geo().rowCtl, r.w, geo().rowCtl});
     showValue();  // the digits follow the bar's width
   }
   void paint(gfx::Graphics& g) override {
+    if (filled_) return;  // the bar paints the whole row
     g.setColour(bar.hot() ? live() : bone());
-    font().drawIn(g, spoken(row_.label), gfx::Rect(0.0f, 0.0f, localBounds().w - kValueW - kGap, kRowCtl),
+    font().drawIn(g, spoken(row_.label), gfx::Rect(0.0f, 0.0f, localBounds().w - valueW() - geo().gap, geo().rowCtl),
                   gfx::Justify::Left);
   }
 
@@ -1865,6 +2288,41 @@ public:
   Number box;
 
 private:
+  float normalised() const { return (float) gsdf::toNormalisedValue(row_, value_); }
+  // Where the number goes in a Filled row: after the fill's edge plus a gap when it fits inside the bar, else before the
+  // edge less a gap; as wide as its digits (the number font's string width), as high as the row; never nearer the row's
+  // ends than a gap (as far as the row is wide enough), so a number never touches the row's edge.
+  gfx::Rect numberRect() const {
+    const gfx::Rect r = bar.bounds();
+    const float w = std::min(r.w, box.font().stringWidth(box.text()));
+    const float edge = r.w * std::max(0.0f, std::min(1.0f, normalised()));
+    const float inset = std::max(0.0f, std::min(geo().gap, (r.w - w) * 0.5f));
+    float x = edge + geo().gap;
+    if (x + w > r.w - inset) x = edge - geo().gap - w;
+    x = std::max(inset, std::min(x, r.w - inset - w));
+    return gfx::Rect(r.x + x, r.y, w, r.h);
+  }
+  void layoutNumber() {
+    if (!filled_ || box.isEditing()) return;
+    const gfx::Rect n = numberRect();
+    const gfx::Rect b = box.bounds();
+    if (n.x != b.x || n.y != b.y || n.w != b.w || n.h != b.h) box.setBounds(n);
+  }
+  void paintFilled(gfx::Graphics& g) {
+    gsdf::BenchSettingPart p;
+    p.area = bar.localBounds();
+    p.label = spoken(row_.label);
+    p.text = box.text();
+    p.normalised = normalised();
+    p.held = bar.held;
+    p.hot = bar.hot() || box.over();
+    p.editing = box.isEditing();
+    p.number = box.isEditing() ? numberRect() : box.bounds();
+    const gfx::Font words = font(), nums = box.font();
+    p.font = &words;
+    p.numFont = &nums;
+    gsdf::benchTheme().drawSetting(g, p);
+  }
   // Digits enough that one pixel of the bar moves the last one: span / bar width, as a power of ten.
   std::string text(float v) const {
     const float px = std::max(1.0f, bar.bounds().w);
@@ -1877,7 +2335,13 @@ private:
     if (row_.unit && row_.unit[0]) s += std::string(" ") + row_.unit;  // a unit after a space (style rule 4)
     return s;
   }
-  void showValue() { box.setText(text(value_)); }
+  void showValue() {
+    box.setText(text(value_));
+    if (filled_) {
+      layoutNumber();
+      bar.repaint();
+    }
+  }
   void apply(float plain, bool moveBar) {
     value_ = gsdf::blocks::detail::clampToRow(plain, row_);
     dsp_.setSetting(id_, index_, value_);
@@ -1890,6 +2354,7 @@ private:
   gsdf::ParamInfo row_;
   int index_;
   float value_;
+  bool filled_ = false;  // the theme's setting style, as the row was last laid out
 };
 
 /** A block's bypass switch: a kBarH square, filled in the product colour while the block is in the sound (the style's
@@ -1917,6 +2382,7 @@ enum class NodeKind { In, Out, Block };
 
 class Map;
 class NoteBox;
+class ExtraBox;
 
 /** One node's box on the map: a 1px box, its lowercase name on the title row (a block's bypass switch at its right),
  *  a block's settings inside. The ports and the wires are the map's (they reach outside the box). Presses that are
@@ -1948,7 +2414,7 @@ public:
         line->bar.onContextMenu = [this, line](const gfx::MouseEvent& e) { settingMenu(*line, e); };
         line->box.onContextMenu = [this, line](const gfx::MouseEvent& e) { settingMenu(*line, e); };
         addChild(line);
-        lines.back()->setBounds({kGap, settingTop(i), kBoxW - 2.0f * kGap, 2.0f * kRowCtl});
+        lines.back()->setBounds({geo().gap, geo().settingTop(i), geo().boxW - 2.0f * geo().gap, 2.0f * geo().rowCtl});
       }
     }
     for (size_t i = 0; i < lines.size() && i < b.settings.size(); ++i) lines[i]->show(b.settings[i]);
@@ -1956,6 +2422,8 @@ public:
       bypass.on = !b.bypass;
       repaint();
     }
+    // A theme whose strip is the switch has no other: the click is the map's (Map::boxReleased).
+    if (kind_ == NodeKind::Block) bypass.setVisible(!gsdf::benchTheme().stripSwitchesOff());
   }
   const std::string& typeLabel() const { return typeLabel_; }
   bool bypassed() const { return kind_ == NodeKind::Block && !bypass.on; }
@@ -1968,35 +2436,44 @@ public:
   bool selected() const { return selected_; }
 
   /** The title row, in this box's coordinates. */
-  gfx::Rect title() const { return gfx::Rect(0.0f, 0.0f, localBounds().w, kRowCtl); }
+  gfx::Rect title() const { return gfx::Rect(0.0f, 0.0f, localBounds().w, geo().titleH); }
 
   void resized() override {
     // kGap clear of the right edge's port reach (a kRowCtl square centred on the tab), so the switch never takes a
     // press meant for the output.
-    bypass.setBounds({localBounds().w - kGap - kRowCtl, 0.0f, kRowCtl, kRowCtl});
+    bypass.setBounds({localBounds().w - geo().gap - geo().rowCtl, 0.0f, geo().rowCtl, geo().titleH});
   }
 
   // A press on the edge where a port's square reaches inside the box belongs to the map's wiring.
   bool hitTestPoint(gfx::Point p) const override;
 
   void paint(gfx::Graphics& g) override {
-    const gfx::Rect r = localBounds();
-    const gfx::Colour ink = selected_ ? live() : bone();
-    fillBox(g, r, ground());
-    ui::outline(g, r, ink);
-    g.setColour(selected_ ? live() : bypassed() ? dim() : bone());
-    const float wordW = kind_ == NodeKind::Block ? r.w - 2.0f * kGap - kRowCtl : r.w - 2.0f * kGap;
-    font().drawIn(g, kind_ == NodeKind::In ? "in" : kind_ == NodeKind::Out ? "out" : spoken(id_),
-                  gfx::Rect(kGap, 0.0f, wordW, kRowCtl), gfx::Justify::Left);
-    if (kind_ == NodeKind::In && small_) {
-      // The two outputs' names beside their ports, dim (secondary words).
-      g.setColour(dim());
-      small_->drawIn(g, "main", gfx::Rect(kGap, portY(0) - kRowCtl * 0.5f, r.w - 2.0f * kGap, kRowCtl),
-                     gfx::Justify::Right);
-      small_->drawIn(g, "sidechain", gfx::Rect(kGap, portY(1) - kRowCtl * 0.5f, r.w - 2.0f * kGap, kRowCtl),
-                     gfx::Justify::Right);
+    gsdf::BenchBlockPart p;
+    p.kind = kind_ == NodeKind::In ? gsdf::BenchBlockPart::Kind::In
+             : kind_ == NodeKind::Out ? gsdf::BenchBlockPart::Kind::Out : gsdf::BenchBlockPart::Kind::Block;
+    p.area = localBounds();
+    p.title = kind_ == NodeKind::In ? "in" : kind_ == NodeKind::Out ? "out" : spoken(id_);
+    p.bypassed = bypassed();
+    p.selected = selected_;
+    p.hovered = hovered_;
+    const gfx::Font f = font();
+    p.font = &f;
+    p.small = small_;
+    p.portMain = geo().portY(0);
+    p.portSide = geo().portY(1);
+    const float pictureH = gsdf::benchTheme().metrics().pictureH;
+    if (kind_ == NodeKind::Block && pictureH > 0.0f) {
+      p.picture = gfx::Rect(0.0f, p.area.h - pictureH, p.area.w, pictureH);
+      p.pic.type = type_;
+      p.pic.id = id_;
+      p.pic.peaks = peaks;
+      p.pic.silent = peaks.empty() || peaks.back() <= 0.0f;
     }
+    gsdf::benchTheme().drawBlock(g, p);
   }
+
+  /** The last output peaks of this block, oldest first (kept only while the theme has a picture area). */
+  std::vector<float> peaks;
 
   void mouseDown(const gfx::MouseEvent& e) override;
   void mouseDrag(const gfx::MouseEvent& e) override;
@@ -2028,7 +2505,7 @@ public:
   bool hitTestPoint(gfx::Point p) const override {
     const gfx::Point q = localToParent(p);
     const gfx::Rect box = parent() ? parent()->localBounds() : gfx::Rect();
-    return !(q.x >= box.w - kRowCtl && q.y >= box.h - kRowCtl);
+    return !(q.x >= box.w - geo().rowCtl && q.y >= box.h - geo().rowCtl);
   }
 };
 
@@ -2065,12 +2542,12 @@ public:
   /** The grip: a kRowCtl square on the corner (--row-ctl, as the ports' reach), in this note's coordinates. */
   gfx::Rect gripReach() const {
     const gfx::Rect r = localBounds();
-    return gfx::Rect(r.w - kRowCtl, r.h - kRowCtl, kRowCtl, kRowCtl);
+    return gfx::Rect(r.w - geo().rowCtl, r.h - geo().rowCtl, geo().rowCtl, geo().rowCtl);
   }
   /** The words' box: the field's inside (kGap in from the edge; the field keeps its own padding), so the words do not
    *  move when the field opens. */
   gfx::Rect wordsBox() const {
-    return localBounds().reduced(kGap).reduced(gfx::TextArea::kPadding, 4.0f);  // TextArea::innerBounds: 4 top and bottom
+    return localBounds().reduced(geo().gap).reduced(gfx::TextArea::kPadding, 4.0f);  // TextArea::innerBounds: 4 top and bottom
   }
 
   /** Opens the words for writing: the field over the inside, focused, the caret after the text. */
@@ -2083,7 +2560,7 @@ public:
     repaint();
   }
 
-  void resized() override { area.setBounds(localBounds().reduced(kGap)); }
+  void resized() override { area.setBounds(localBounds().reduced(geo().gap)); }
   bool hitTestPoint(gfx::Point p) const override;
   bool keyPressed(const gfx::KeyPress& key) override {
     if (!editing_ || !key.is(gfx::KeyPress::Escape)) return false;
@@ -2093,14 +2570,15 @@ public:
   }
 
   void paint(gfx::Graphics& g) override {
-    const gfx::Rect r = localBounds();
-    const gfx::Colour ink = selected_ ? live() : dim();
-    fillBox(g, r, ground());
-    ui::outline(g, r, ink);
-    fillBox(g, gfx::Rect(r.w - kPortW, r.h - kPortW, kPortW, kPortW), ink);
-    if (editing_) return;
-    g.setColour(bone());
-    font().drawWrapped(g, text_, wordsBox(), gfx::Justify::Left);
+    gsdf::BenchNotePart p;
+    p.area = localBounds();
+    p.words = wordsBox();
+    p.text = text_;
+    p.selected = selected_;
+    p.editing = editing_;
+    const gfx::Font f = font();
+    p.font = &f;
+    gsdf::benchTheme().drawNote(g, p);
   }
 
   void mouseDown(const gfx::MouseEvent& e) override;
@@ -2119,6 +2597,60 @@ private:
   bool selected_ = false, editing_ = false, resizing_ = false;
   gfx::Rect startBounds_;
   gfx::Point startRoot_;
+};
+
+/** One of the extras' own boxes on the map (gsdf::BenchBox): a 1px box with its title on the title row, drawn as a
+ *  block's is (the product colour when selected); its inside is the extras' to paint (BenchExtras::paintBox). Its ports,
+ *  its cable and its place are the map's; a press that is not on a port selects and moves it with the blocks. Never part
+ *  of the graph. */
+class ExtraBox : public gfx::Widget {
+public:
+  ExtraBox(Map& map, std::string id) : map_(map), id_(std::move(id)) {
+    setWantsKeyboardFocus(true);  // the map's keys reach the map from a pressed box
+  }
+  const std::string& id() const { return id_; }
+  const std::string& title() const { return title_; }
+  void setTitle(const std::string& t) {
+    if (t == title_) return;
+    title_ = t;
+    repaint();
+  }
+  void setSelected(bool s) {
+    if (s == selected_) return;
+    selected_ = s;
+    repaint();
+  }
+  bool selected() const { return selected_; }
+  /** The title row, in this box's coordinates. */
+  gfx::Rect title_row() const { return gfx::Rect(0.0f, 0.0f, localBounds().w, geo().titleH); }
+  /** The area under the title row, in this box's coordinates: the extras' to draw in. */
+  gfx::Rect body() const { return gfx::Rect(0.0f, geo().titleH, localBounds().w, std::max(0.0f, localBounds().h - geo().titleH)); }
+
+  bool hitTestPoint(gfx::Point p) const override;  // a press where a port reaches inside the box is the wiring's
+
+  void paint(gfx::Graphics& g) override {
+    gsdf::BenchExtrasBoxPart p;
+    p.area = localBounds();
+    p.body = body();
+    p.title = title_;
+    p.selected = selected_;
+    if (gsdf::BenchExtras* extras = gsdf::benchExtras()) p.paintBody = [&, extras] { extras->paintBox(id_, g, p.body); };
+    const gfx::Font f = font();
+    p.font = &f;
+    gsdf::benchTheme().drawExtrasBox(g, p);
+  }
+
+  void mouseDown(const gfx::MouseEvent& e) override;
+  void mouseDrag(const gfx::MouseEvent& e) override;
+  void mouseUp(const gfx::MouseEvent& e) override;
+  void contextMenu(const gfx::MouseEvent& e) override;
+
+  gfx::ComponentDragger dragger;
+
+private:
+  Map& map_;
+  std::string id_, title_;
+  bool selected_ = false;
 };
 
 /** The map's content: every node's box as a child, drawn over the wires and the port tabs this paints. It takes a
@@ -2203,7 +2735,7 @@ public:
     return false;
   }
 
-  void resized() override { field.setBounds({0.0f, 0.0f, localBounds().w, kRowCtl}); }
+  void resized() override { field.setBounds({0.0f, 0.0f, localBounds().w, geo().rowCtl}); }
   bool hitTestPoint(gfx::Point p) const override { return localBounds().contains(p); }
   bool keyPressed(const gfx::KeyPress& key) override {
     // The field takes every letter first; Escape is the one key it leaves for whatever contains it.
@@ -2212,8 +2744,8 @@ public:
     return true;
   }
   void mouseDown(const gfx::MouseEvent& e) override {
-    const int row = (int) std::floor((e.position.y - kRowCtl) / kRowCtl);
-    if (e.position.y >= kRowCtl && row >= 0 && (size_t) row < rows_.size() && onPick) onPick(rows_[(size_t) row].type);
+    const int row = (int) std::floor((e.position.y - geo().rowCtl) / geo().rowCtl);
+    if (e.position.y >= geo().rowCtl && row >= 0 && (size_t) row < rows_.size() && onPick) onPick(rows_[(size_t) row].type);
   }
   void paint(gfx::Graphics& g) override {
     const gfx::Rect r = localBounds();
@@ -2221,7 +2753,7 @@ public:
     ui::outline(g, r, bone());
     for (size_t i = 0; i < rows_.size(); ++i) {
       g.setColour(i == 0 ? live() : bone());
-      font_.drawIn(g, rows_[i].label, gfx::Rect(kGap, kRowCtl * (float) (i + 1), r.w - 2.0f * kGap, kRowCtl),
+      font_.drawIn(g, rows_[i].label, gfx::Rect(geo().gap, geo().rowCtl * (float) (i + 1), r.w - 2.0f * geo().gap, geo().rowCtl),
                    gfx::Justify::Left);
     }
   }
@@ -2241,6 +2773,7 @@ public:
     std::string node;
     bool output = false;
     int index = -1;
+    bool extra = false;  // node is the id of one of the extras' boxes (which has one input and one output)
     bool valid() const { return index >= 0; }
   };
 
@@ -2405,9 +2938,33 @@ public:
       b->setText(note.text);
       if (!b->dragger.isDragging() && !b->resizing()) b->setBounds({note.x, note.y, note.w, note.h});
     }
+    // The extras' boxes: one each, over the notes and the nodes' boxes' wires (they are drawn last).
+    dsp_.syncBoxTaps();
+    const std::vector<gsdf::BenchBox>& boxes = dsp_.boxes();
+    for (auto it = extraBoxes_.begin(); it != extraBoxes_.end();) {
+      const bool there = std::any_of(boxes.begin(), boxes.end(), [&](const gsdf::BenchBox& b) { return b.id == it->first; });
+      if (there) {
+        ++it;
+      } else {
+        content_.removeChild(it->second.get());
+        it = extraBoxes_.erase(it);
+      }
+    }
+    for (const gsdf::BenchBox& box : boxes) {
+      std::unique_ptr<ExtraBox>& b = extraBoxes_[box.id];
+      if (!b) {
+        b.reset(new ExtraBox(*this, box.id));
+        content_.addChild(b.get());
+      }
+      b->setTitle(box.title);
+      if (!b->dragger.isDragging()) b->setBounds(extraBounds(box));
+    }
     std::vector<std::string> kept;
     for (const std::string& key : selection_.items())
-      if (isWireKey(key) ? hasWire(key) : isNoteKey(key) ? noteBoxes_.count(noteIdOf(key)) > 0 : nodes_.count(key) > 0)
+      if (isWireKey(key)   ? hasWire(key)
+          : isNoteKey(key) ? noteBoxes_.count(noteIdOf(key)) > 0
+          : isBoxKey(key)  ? extraBoxes_.count(boxIdOf(key)) > 0
+                           : nodes_.count(key) > 0)
         kept.push_back(key);
     selection_.setSelection(kept);
     showSelection();
@@ -2431,7 +2988,7 @@ public:
   void resized() override {
     ZoomCanvas::resized();
     const gfx::Rect r = localBounds();
-    minimap_.setBounds({r.w - kPad - kMiniW, r.h - kPad - kMiniH, kMiniW, kMiniH});
+    minimap_.setBounds({r.w - geo().pad - geo().miniW, r.h - geo().pad - geo().miniH, geo().miniW, geo().miniH});
     if (autoFit_) fitWhole();
   }
 
@@ -2447,6 +3004,7 @@ public:
     gfx::Rect a = viewRect();
     for (const auto& n : nodes_) a = a.united(n.second->bounds());
     for (const auto& n : noteBoxes_) a = a.united(n.second->bounds());
+    for (const auto& n : extraBoxes_) a = a.united(n.second->bounds());
     return a;
   }
   gfx::Rect viewRect() const {
@@ -2475,6 +3033,21 @@ public:
     return it == noteBoxes_.end() ? nullptr : it->second.get();
   }
   const std::map<std::string, std::unique_ptr<NoteBox>>& noteBoxes() const { return noteBoxes_; }
+  ExtraBox* extraBox(const std::string& id) {
+    const auto it = extraBoxes_.find(id);
+    return it == extraBoxes_.end() ? nullptr : it->second.get();
+  }
+  const std::map<std::string, std::unique_ptr<ExtraBox>>& extraBoxesAll() const { return extraBoxes_; }
+  /** An extras' box's selection key: "box:<id>". */
+  static std::string boxKey(const std::string& id) { return "box:" + id; }
+  static bool isBoxKey(const std::string& key) { return key.compare(0, 4, "box:") == 0; }
+  static std::string boxIdOf(const std::string& key) { return key.substr(4); }
+  /** An extras' box's input or output port (its one of each). */
+  static Port boxPort(const std::string& id, bool output) { return Port{id, output, 0, true}; }
+  /** A box's bounds as the extras gave them: its place, and its size (0: one block box wide, one setting high). */
+  static gfx::Rect extraBounds(const gsdf::BenchBox& b) {
+    return gfx::Rect(b.x, b.y, b.w > 0.0f ? b.w : geo().boxW, b.h > 0.0f ? b.h : geo().boxHeight(1, 1));
+  }
   /** A note's selection key: "note:<id>". */
   static std::string noteKey(const std::string& id) { return "note:" + id; }
   static bool isNoteKey(const std::string& key) { return key.compare(0, 5, "note:") == 0; }
@@ -2486,7 +3059,7 @@ public:
   /** The last selected block, or empty (what a double click in the list inserts after). */
   std::string selectedBlock() const {
     for (auto it = selection_.items().rbegin(); it != selection_.items().rend(); ++it)
-      if (!isWireKey(*it) && !isNoteKey(*it) && *it != "in" && *it != "out") return *it;
+      if (!isWireKey(*it) && !isNoteKey(*it) && !isBoxKey(*it) && *it != "in" && *it != "out") return *it;
     return std::string();
   }
   void selectOnly(const std::string& key) { selection_.selectOnly(key); }
@@ -2494,10 +3067,16 @@ public:
 
   /** Port `p`'s tab centre, in the content's (map) units. */
   gfx::Point portCentre(const Port& p) const {
+    if (p.extra) {
+      const auto box = extraBoxes_.find(p.node);
+      if (box == extraBoxes_.end()) return {};
+      const gfx::Rect b = box->second->bounds();
+      return {p.output ? b.right() + geo().portW * 0.5f : b.x - geo().portW * 0.5f, b.y + geo().portY(0)};
+    }
     const NodeBox* n = nodeOf(p.node);
     if (!n) return {};
     const gfx::Rect b = n->bounds();
-    return {p.output ? b.right() + kPortW * 0.5f : b.x - kPortW * 0.5f, b.y + portY(p.index)};
+    return {p.output ? b.right() + geo().portW * 0.5f : b.x - geo().portW * 0.5f, b.y + geo().portY(p.index)};
   }
   /** Port `p`'s tab centre in the root's coordinates. */
   gfx::Point portInRoot(const Port& p) const { return content_.localToRoot(portCentre(p)); }
@@ -2511,6 +3090,7 @@ public:
   /** A port's name as the graph's text writes it, for connect: in -> "in" / "in.sidechain", a block's output ->
    *  its id; out's input -> "out", a block's input -> its id for a port named "in", else "<id>.<port>". */
   std::string endName(const Port& p) const {
+    if (p.extra) return p.node;  // an extras' box: its own id (never a wire end of the graph)
     if (p.node == "in") return p.index == 1 ? "in.sidechain" : "in";
     if (p.node == "out") return "out";
     if (p.output) return p.node;
@@ -2529,15 +3109,21 @@ public:
         for (int i = 0; i < count; ++i) {
           const Port port{n.first, out == 1, i};
           const gfx::Point c = portCentre(port);
-          if (std::fabs(p.x - c.x) <= kRowCtl * 0.5f && std::fabs(p.y - c.y) <= kRowCtl * 0.5f) return port;
+          if (std::fabs(p.x - c.x) <= geo().rowCtl * 0.5f && std::fabs(p.y - c.y) <= geo().rowCtl * 0.5f) return port;
         }
+      }
+    for (const auto& b : extraBoxes_)
+      for (int out = 0; out < 2; ++out) {
+        const Port port = boxPort(b.first, out == 1);
+        const gfx::Point c = portCentre(port);
+        if (std::fabs(p.x - c.x) <= geo().rowCtl * 0.5f && std::fabs(p.y - c.y) <= geo().rowCtl * 0.5f) return port;
       }
     return Port();
   }
 
   /** The wire within kGap / 2 of `p` (map units), nearest first, as its key; empty when none. The curve is sampled
    *  once per view pixel of its length (its control polygon's, an upper bound). */
-  std::string wireAt(gfx::Point p, float reach = kGap * 0.5f) const {
+  std::string wireAt(gfx::Point p, float reach = geo().gap * 0.5f) const {
     std::string best;
     float bestD = reach;
     for (const gsdf::ChainWire& w : dsp_.model().wires) {
@@ -2563,6 +3149,7 @@ public:
     if (port.valid()) {
       regrabFrom_.clear();
       regrabTo_.clear();
+      if (port.extra) return;  // a box's output makes no wire into the graph; its input is only dropped on
       if (!port.output) {
         // An input with a wire: the wire is picked up by this end (the last one into it), to be dropped on another
         // input or let go of on empty space, which takes it away (FL Studio's Patcher: drag an input off to break it).
@@ -2591,6 +3178,8 @@ public:
     const Port to = portAt(e.position);
     dragTo_ = to.valid() && !to.output ? to : Port();
     if (!dragTo_.valid()) dragProblem_.clear();
+    else if (dragTo_.extra && regrabbing()) dragProblem_ = "a box takes a wire from an output, not one picked up";
+    else if (dragTo_.extra) dragProblem_.clear();  // a box's input takes the signal at any output
     else if (regrabbing() && endName(dragTo_) == regrabTo_) dragProblem_.clear();  // back where it was
     else if (regrabbing()) dragProblem_ = dsp_.moveProblem(regrabFrom_, regrabTo_, endName(dragTo_));
     else dragProblem_ = dsp_.wireProblem(endName(dragFrom_), endName(dragTo_));
@@ -2618,6 +3207,11 @@ public:
       edited();
       return;
     }
+    if (takes && to.extra) {
+      dsp_.setBoxInput(to.node, endName(from));  // the extras' box reads it; the graph is not touched
+      edited();
+      return;
+    }
     if (takes) {
       dsp_.connect(endName(from), endName(to));
       edited();
@@ -2637,7 +3231,7 @@ public:
   /** A block of `type` added with its title row centred on `at` (map units): into the wire under it (insertTarget), or
    *  the first block of all between in and out, else unwired. */
   void addAt(const std::string& type, gfx::Point at) {
-    const MapPoint p{at.x - kBoxW * 0.5f, at.y - kRowCtl * 0.5f};
+    const MapPoint p{at.x - geo().boxW * 0.5f, at.y - geo().titleH * 0.5f};
     std::string from, to;
     std::string id;
     if (insertTarget(at, from, to)) id = dsp_.insertBetween(type, from, to, &p);
@@ -2649,7 +3243,7 @@ public:
   /** Where a block put at `at` (map units) goes into the signal: the wire within reach (kRowCtl / 2) of it, or -- with
    *  no block on the map yet -- between in and out. False: it goes in unwired. */
   bool insertTarget(gfx::Point at, std::string& from, std::string& to) const {
-    const std::string w = wireAt(at, kRowCtl * 0.5f);
+    const std::string w = wireAt(at, geo().rowCtl * 0.5f);
     if (!w.empty()) {
       const size_t arrow = w.find('>', 5);
       from = w.substr(5, arrow - 5);
@@ -2689,13 +3283,13 @@ public:
     std::string id;
     if (!after.empty()) {
       const MapPoint a = dsp_.nodePosition(after), size = nodeSize(dsp_.model(), dsp_.blockTypes(), after);
-      const MapPoint p{a.x + size.x + kColGap, a.y};
+      const MapPoint p{a.x + size.x + geo().colGap, a.y};
       id = dsp_.insertAfter(type, after, &p);
     } else {
       const gfx::Point c = viewToContent({localBounds().w * 0.5f, localBounds().h * 0.5f});
       const gsdf::BlockType* t = typeOf(dsp_.blockTypes(), type);
-      const float h = t ? boxHeight(t->numSettings, (int) gsdf::inputsOf(*t).size()) : kRowCtl;
-      const MapPoint p{c.x - kBoxW * 0.5f, c.y - h * 0.5f};
+      const float h = t ? geo().boxHeight(t->numSettings, (int) gsdf::inputsOf(*t).size()) + gsdf::benchTheme().metrics().pictureH : geo().titleH;
+      const MapPoint p{c.x - geo().boxW * 0.5f, c.y - h * 0.5f};
       id = dsp_.addBlock(type, &p);
     }
     if (!id.empty()) selection_.selectOnly(id);
@@ -2708,7 +3302,24 @@ public:
     spliceKey_ = spliceTarget(n, e);  // lit while held over it
     content_.repaint();               // the wires follow
   }
-  void boxReleased(NodeBox& n, const gfx::MouseEvent& e) { moveEnded(n.id(), &n, e); }
+  void boxReleased(NodeBox& n, const gfx::MouseEvent& e) {
+    // A theme whose strip is the switch: a plain click (no modifier, pressed and let go on the title row, never past the
+    // drag distance) on a block's title row switches it, after the press has selected it, as one step like Mod+B.
+    const bool strip = gsdf::benchTheme().stripSwitchesOff() && n.kind() == NodeKind::Block && !moved_ &&
+                       !e.shiftDown && !e.ctrlDown && !e.altDown && !e.commandDown && n.title().contains(e.downPosition) &&
+                       n.title().contains(e.position);
+    moveEnded(n.id(), &n, e);
+    if (!strip) return;
+    GsdfDsp::StepScope step(dsp_, "bypass");
+    dsp_.setBypass(n.id(), !n.bypassed());
+    edited();
+  }
+  // An extras' box is pressed, dragged and let go as a node's is: they move together, past kDragStart.
+  void extraPressed(ExtraBox& n, const gfx::MouseEvent& e) { pressed(boxKey(n.id()), e); }
+  void extraDragged(ExtraBox& n, const gfx::MouseEvent& e) {
+    if (dragMoved(n.dragger, e)) content_.repaint();  // the cable follows
+  }
+  void extraReleased(ExtraBox& n, const gfx::MouseEvent& e) { moveEnded(boxKey(n.id()), nullptr, e); }
   // A note is pressed, dragged and let go as a box is: they move together, past kDragStart.
   void notePressed(NoteBox& n, const gfx::MouseEvent& e) { pressed(noteKey(n.id()), e); }
   void noteDragged(NoteBox& n, const gfx::MouseEvent& e) {
@@ -2741,7 +3352,7 @@ public:
   std::string spliceTarget(const NodeBox& n, const gfx::MouseEvent& e) const {
     if (n.kind() != NodeKind::Block || selection_.items().size() > 1 || hasWires(n.id())) return std::string();
     const gfx::Point at{n.bounds().x + e.position.x, n.bounds().y + e.position.y};
-    return wireAt(at, kRowCtl * 0.5f);
+    return wireAt(at, geo().rowCtl * 0.5f);
   }
   void bypassClicked(NodeBox& n) {
     dsp_.setBypass(n.id(), !n.bypassed());
@@ -2761,7 +3372,7 @@ public:
         dsp_.disconnect(key.substr(5, arrow - 5), key.substr(arrow + 1));
       }
     for (const std::string& key : keys)
-      if (!isWireKey(key) && !isNoteKey(key) && key != "in" && key != "out") dsp_.removeBlock(key);
+      if (!isWireKey(key) && !isNoteKey(key) && !isBoxKey(key) && key != "in" && key != "out") dsp_.removeBlock(key);
     edited();
   }
   /** Mod+B: each selected block's bypass flipped. */
@@ -2805,16 +3416,52 @@ public:
     }
     ZoomCanvas::mouseUp(e);
     // A click on empty space (not a pan) clears the selection.
-    if (std::hypot(e.position.x - emptyDown_.x, e.position.y - emptyDown_.y) <= kDragStart) selection_.deselectAll();
+    if (std::hypot(e.position.x - emptyDown_.x, e.position.y - emptyDown_.y) <= geo().dragStart) selection_.deselectAll();
   }
 
   // ── Right-click menus ──
 
+  // The items a registered extra adds to a menu come after the Bench's own, under ids from here up. The Bench's own
+  // are the block types 1..N (N is the block list, a few dozen) and the commands kCommandItem + Cmd (1000 + a few
+  // dozen), so a second of 1048576 (2^20) cannot meet them; an extra's id is added to it.
+  static constexpr int kExtrasItem = 1 << 20;
+
+  /** The extras' items for `target`, after a separator, appended to `m`. */
+  static void addExtrasItems(gfx::PopupMenu& m, const gsdf::BenchMenuTarget& target) {
+    gsdf::BenchExtras* extras = gsdf::benchExtras();
+    if (!extras) return;
+    const std::vector<gsdf::BenchMenuItem> items = extras->menuItems(target);
+    if (items.empty()) return;
+    m.addSeparator();
+    for (const gsdf::BenchMenuItem& it : items)
+      if (it.id >= 0) m.addItem(kExtrasItem + it.id, it.text, it.enabled);
+  }
+  /** Item `item` of a menu chosen: true (and the extras told) when it was one of theirs. */
+  static bool extrasChosen(int item, const gsdf::BenchMenuTarget& target) {
+    if (item < kExtrasItem) return false;
+    if (gsdf::BenchExtras* extras = gsdf::benchExtras()) extras->menuChosen(item - kExtrasItem, target);
+    return true;
+  }
+
+  /** Where on the map a menu opened at `at` in `on` was asked for, in map units (the content's own), into the target an
+   *  extra is told: every kind of menu says where it was opened, not only the empty map's. */
+  void atClick(gsdf::BenchMenuTarget& target, gfx::Component& on, gfx::Point at) {
+    const gfx::Point p = content_.rootToLocal(on.localToRoot(at));
+    target.mapX = p.x;
+    target.mapY = p.y;
+  }
   /** A setting: back to its default. */
   void settingMenu(SettingLine& line, gfx::Component& on, const gfx::MouseEvent& e) {
     gfx::PopupMenu m;
     m.addItem(1, "reset to default", !line.atDefault());
-    menu_.show(on, m, gfx::Rect(e.position.x, e.position.y, 1.0f, 1.0f), [this, &line](int id) {
+    gsdf::BenchMenuTarget target;
+    target.kind = gsdf::BenchMenuTarget::Kind::Setting;
+    target.blockId = line.blockId();
+    target.row = line.index();
+    atClick(target, on, e.position);
+    addExtrasItems(m, target);
+    menu_.show(on, m, gfx::Rect(e.position.x, e.position.y, 1.0f, 1.0f), [this, &line, target](int id) {
+      if (extrasChosen(id, target)) return;
       if (id != 1) return;
       line.resetToDefault();
       if (onEdited) onEdited();
@@ -2833,10 +3480,38 @@ public:
     m.addItem(kCommandItem + kDuplicate, "duplicate");
     m.addSeparator();
     m.addItem(kCommandItem + kRemove, "remove");
-    menu_.show(n, m, gfx::Rect(e.position.x, e.position.y, 1.0f, 1.0f), [this](int c) {
+    gsdf::BenchMenuTarget target;
+    target.kind = gsdf::BenchMenuTarget::Kind::Block;
+    target.blockId = n.id();
+    atClick(target, n, e.position);
+    addExtrasItems(m, target);
+    menu_.show(n, m, gfx::Rect(e.position.x, e.position.y, 1.0f, 1.0f), [this, target](int c) {
+      if (extrasChosen(c, target)) return;
       if (c <= kCommandItem) return;
       enableCommands();
       commands_.invoke(c - kCommandItem);
+    });
+  }
+  /** An extras' box (selected alone first when it is not selected already): what the extras offer for it, and taking its
+   *  input away when it has one. */
+  void extraMenu(ExtraBox& n, const gfx::MouseEvent& e) {
+    if (!selection_.isSelected(boxKey(n.id()))) selection_.selectOnly(boxKey(n.id()));
+    const std::string id = n.id();
+    const auto box = std::find_if(dsp_.boxes().begin(), dsp_.boxes().end(), [&](const gsdf::BenchBox& b) { return b.id == id; });
+    gfx::PopupMenu m;
+    const bool wired = box != dsp_.boxes().end() && !box->inputFrom.empty();
+    if (wired) m.addItem(1, "take its input away");
+    gsdf::BenchMenuTarget target;
+    target.kind = gsdf::BenchMenuTarget::Kind::Box;
+    target.boxId = id;
+    atClick(target, n, e.position);
+    addExtrasItems(m, target);
+    if (m.numItems() == 0) return;
+    menu_.show(n, m, gfx::Rect(e.position.x, e.position.y, 1.0f, 1.0f), [this, id, target](int c) {
+      if (extrasChosen(c, target)) return;
+      if (c != 1) return;
+      dsp_.setBoxInput(id, std::string());
+      edited();
     });
   }
   /** A note (selected alone first when it is not selected already): write in it, or remove it with the selection. */
@@ -2863,7 +3538,15 @@ public:
     gfx::PopupMenu m;
     if (!w.empty()) {
       m.addItem(1, "remove wire");
-      menu_.show(content_, m, gfx::Rect(e.position.x, e.position.y, 1.0f, 1.0f), [this, w](int c) {
+      const size_t at = w.find('>', 5);  // the key is "wire:" + from + ">" + to
+      gsdf::BenchMenuTarget target;
+      target.kind = gsdf::BenchMenuTarget::Kind::Wire;
+      target.from = w.substr(5, at - 5);
+      target.to = w.substr(at + 1);
+      atClick(target, content_, e.position);
+      addExtrasItems(m, target);
+      menu_.show(content_, m, gfx::Rect(e.position.x, e.position.y, 1.0f, 1.0f), [this, w, target](int c) {
+        if (extrasChosen(c, target)) return;
         if (c != 1) return;
         const size_t arrow = w.find('>', 5);
         dsp_.disconnect(w.substr(5, arrow - 5), w.substr(arrow + 1));
@@ -2893,35 +3576,38 @@ public:
       gfx::Point a, b;
       if (!wireEnds(w.from, w.to, a, b)) continue;
       const std::string key = wireKey(w.from, w.to);
-      wire(g, a, b, selection_.isSelected(key) || key == lit ? live() : bone(), hair);
+      wire(g, a, b, selection_.isSelected(key) || key == lit, hair);
     }
     if (ghost_) {
       // The block in the hand: its title row's outline centred on the pointer, dim; the wire it would go into is lit.
-      const gfx::Rect box(ghostAt_.x - kBoxW * 0.5f, ghostAt_.y - kRowCtl * 0.5f, kBoxW, kRowCtl);
+      const gfx::Rect box(ghostAt_.x - geo().boxW * 0.5f, ghostAt_.y - geo().titleH * 0.5f, geo().boxW, geo().titleH);
       ui::outline(g, box, lit.empty() ? dim() : live());
+    }
+    for (const gsdf::BenchBox& b : dsp_.boxes()) {  // each box's cable, from the output its input reads
+      const auto box = extraBoxes_.find(b.id);
+      if (b.inputFrom.empty() || box == extraBoxes_.end() || !nodeOf(nodeOfEnd(b.inputFrom))) continue;
+      const gfx::Point s = portCentre(sourcePort(b.inputFrom)), d = portCentre(boxPort(b.id, false));
+      wire(g, {s.x + geo().portW * 0.5f, s.y}, {d.x - geo().portW * 0.5f, d.y}, box->second->selected(), hair);
     }
     for (const auto& n : nodes_) {
       const NodeBox& box = *n.second;
-      const gfx::Colour ink = box.selected() ? live() : bone();
-      for (int i = 0; i < outputCount(n.first); ++i) tab(g, portCentre({n.first, true, i}), ink);
-      for (int i = 0; i < (int) inputNames(n.first).size(); ++i) tab(g, portCentre({n.first, false, i}), ink);
+      const bool lit = box.selected();
+      for (int i = 0; i < outputCount(n.first); ++i) tab(g, portCentre({n.first, true, i}), lit, hair);
+      for (int i = 0; i < (int) inputNames(n.first).size(); ++i) tab(g, portCentre({n.first, false, i}), lit, hair);
     }
+    for (const auto& n : extraBoxes_)
+      for (int out = 0; out < 2; ++out) tab(g, portCentre(boxPort(n.first, out == 1)), n.second->selected(), hair);
     if (!dragFrom_.valid()) return;
     const gfx::Point a = portCentre(dragFrom_);
-    wire(g, {a.x + kPortW * 0.5f, a.y}, dragAt_, live(), hair);
+    wire(g, {a.x + geo().portW * 0.5f, a.y}, dragAt_, true, hair);
     if (!dragTo_.valid()) return;
     // The target port: it takes the wire (the product colour), or it cannot (a bone outline, crossed).
     const gfx::Point c = portCentre(dragTo_);
-    const gfx::Rect sq(c.x - kBarH * 0.5f, c.y - kBarH * 0.5f, kBarH, kBarH);
-    if (dragProblem_.empty()) {
-      tab(g, c, live());
-      ui::outline(g, sq, live());
-    } else {
-      ui::outline(g, sq, bone());
-      g.setColour(bone());
-      g.drawLine(sq.x, sq.y, sq.right(), sq.bottom(), hair);
-      g.drawLine(sq.x, sq.bottom(), sq.right(), sq.y, hair);
-    }
+    gsdf::BenchPortPart port;
+    port.role = dragProblem_.empty() ? gsdf::BenchPortPart::Role::Target : gsdf::BenchPortPart::Role::Refused;
+    port.centre = c;
+    port.hair = hair;
+    gsdf::benchTheme().drawPort(g, port);
   }
 
   /** What the hint line says for `source` (a component inside the map) at `p` (the map's coordinates). */
@@ -2948,6 +3634,8 @@ public:
         return Hint{"note", t.substr(0, t.find('\n')),
                     "double click to write, drag to move, the corner resizes, delete removes"};
       }
+      if (const ExtraBox* x = dynamic_cast<const ExtraBox*>(c))
+        return Hint{x->title(), "", "drag the title to move it, drag an output onto its input to feed it"};
       if (const NodeBox* n = dynamic_cast<const NodeBox*>(c)) {
         if (n->kind() == NodeKind::In) return Hint{"in", "", "the plugin's input: drag from a port to wire it"};
         if (n->kind() == NodeKind::Out) return Hint{"out", "", "the plugin's output: wire into it to hear it"};
@@ -2957,6 +3645,9 @@ public:
     }
     const gfx::Point m = viewToContent(p);
     const Port port = portAt(m);
+    if (port.valid() && port.extra)
+      return Hint{endName(port), port.output ? "output" : "input",
+                  port.output ? "this box's output goes nowhere in the graph" : "drag an output here to feed it"};
     if (port.valid())
       return Hint{endName(port), port.output ? "output" : "input",
                   port.output ? "drag from here to an input to wire it"
@@ -2988,6 +3679,10 @@ private:
       NoteBox* b = noteBox(noteIdOf(key));
       return b ? Mover{(gfx::Component*) b, &b->dragger} : Mover();
     }
+    if (isBoxKey(key)) {
+      ExtraBox* b = extraBox(boxIdOf(key));
+      return b ? Mover{(gfx::Component*) b, &b->dragger} : Mover();
+    }
     NodeBox* n = node(key);
     return n ? Mover{n, &n->dragger} : Mover();
   }
@@ -3002,7 +3697,7 @@ private:
   }
   // The selection dragged with the pointer, once it is past kDragStart from `lead`'s press. False while it is not.
   bool dragMoved(gfx::ComponentDragger& lead, const gfx::MouseEvent& e) {
-    if (!moved_ && lead.distanceFrom(e) <= kDragStart) return false;
+    if (!moved_ && lead.distanceFrom(e) <= geo().dragStart) return false;
     moved_ = true;
     for (const std::string& k : selection_.items()) {
       const Mover m = mover(k);
@@ -3016,13 +3711,15 @@ private:
     const std::string splice = moved_ && lead ? spliceTarget(*lead, e) : std::string();
     const std::vector<std::string> keys = selection_.items();
     const bool onlyNotes = std::all_of(keys.begin(), keys.end(), [](const std::string& k) { return isNoteKey(k); });
-    dsp_.beginStep(onlyNotes ? "move note" : "move");
+    const bool onlyBoxes = std::all_of(keys.begin(), keys.end(), [](const std::string& k) { return isBoxKey(k); });
+    dsp_.beginStep(onlyNotes ? "move note" : onlyBoxes ? "move box" : "move");
     for (const std::string& key : keys) {
       const Mover m = mover(key);
       if (!m.component) continue;
       if (moved_) {
         const gfx::Rect b = m.component->bounds();
         if (isNoteKey(key)) dsp_.setNoteBounds(noteIdOf(key), b.x, b.y, b.w, b.h);
+        else if (isBoxKey(key)) dsp_.setBoxPlace(boxIdOf(key), b.x, b.y);  // the extras told: BenchExtras::boxMoved
         else dsp_.setNodePosition(key, b.x, b.y);
       }
       m.dragger->endDrag();
@@ -3084,23 +3781,31 @@ private:
   }
   // The empty map's menu at `at` in `on`: mapMenu(), its choice made with the title of an added block on `mapAt`.
   void addMenu(gfx::Component& on, gfx::Point at, gfx::Point mapAt) {
-    menu_.show(on, mapMenu(), gfx::Rect(at.x, at.y, 1.0f, 1.0f), [this, mapAt](int c) { mapMenuChosen(c, mapAt); });
+    gfx::PopupMenu m = mapMenu();
+    gsdf::BenchMenuTarget target;
+    target.kind = gsdf::BenchMenuTarget::Kind::Map;
+    target.mapX = mapAt.x;
+    target.mapY = mapAt.y;
+    addExtrasItems(m, target);
+    menu_.show(on, m, gfx::Rect(at.x, at.y, 1.0f, 1.0f), [this, mapAt, target](int c) {
+      if (!extrasChosen(c, target)) mapMenuChosen(c, mapAt);
+    });
   }
 
   // The matches for the typed text, listed as many as fit under the field inside the map, the box kept inside it.
   void searchChanged() {
     searchMatches_ = matchBlocks(search_.field.getText());
     const gfx::Rect r = localBounds();
-    const float x = std::max(0.0f, std::min(searchView_.x, r.w - kBoxW));
-    const float y = std::max(0.0f, std::min(searchView_.y, r.h - kRowCtl));
-    const int fit = std::max(0, (int) std::floor((r.h - y - kRowCtl) / kRowCtl));
+    const float x = std::max(0.0f, std::min(searchView_.x, r.w - geo().boxW));
+    const float y = std::max(0.0f, std::min(searchView_.y, r.h - geo().rowCtl));
+    const int fit = std::max(0, (int) std::floor((r.h - y - geo().rowCtl) / geo().rowCtl));
     std::vector<SearchBox::Row> rows;
     for (size_t i = 0; i < searchMatches_.size() && (int) i < fit; ++i) {
       const gsdf::BlockType* t = typeOf(dsp_.blockTypes(), searchMatches_[i]);
       rows.push_back({searchMatches_[i], t ? spoken(t->label) : searchMatches_[i]});
     }
     search_.setRows(rows);
-    search_.setBounds({x, y, kBoxW, kRowCtl * (float) (1 + rows.size())});
+    search_.setBounds({x, y, geo().boxW, geo().rowCtl * (float) (1 + rows.size())});
     repaint();
   }
   // Return: the top match is added where the box was opened and the box closes; with no match nothing happens.
@@ -3186,7 +3891,7 @@ private:
   std::vector<std::string> selectedBlocks() const {
     std::vector<std::string> v;
     for (const std::string& key : selection_.items())
-      if (!isWireKey(key) && !isNoteKey(key) && key != "in" && key != "out") v.push_back(key);
+      if (!isWireKey(key) && !isNoteKey(key) && !isBoxKey(key) && key != "in" && key != "out") v.push_back(key);
     return v;
   }
   // Where a key's paste goes (map units): the pointer when it is over the map, else the view's centre.
@@ -3236,6 +3941,9 @@ private:
     for (const auto& n : noteBoxes_)
       if (!box.intersection(n.second->bounds()).isEmpty() && std::find(now.begin(), now.end(), noteKey(n.first)) == now.end())
         now.push_back(noteKey(n.first));
+    for (const auto& n : extraBoxes_)
+      if (!box.intersection(n.second->bounds()).isEmpty() && std::find(now.begin(), now.end(), boxKey(n.first)) == now.end())
+        now.push_back(boxKey(n.first));
     selection_.setSelection(now);
   }
 
@@ -3297,8 +4005,8 @@ private:
     const Port dst{nodeOfEnd(to), false, index};
     if (!nodeOf(src.node) || !nodeOf(dst.node)) return false;
     const gfx::Point s = portCentre(src), d = portCentre(dst);
-    a = {s.x + kPortW * 0.5f, s.y};
-    b = {d.x - kPortW * 0.5f, d.y};
+    a = {s.x + geo().portW * 0.5f, s.y};
+    b = {d.x - geo().portW * 0.5f, d.y};
     return true;
   }
 
@@ -3311,22 +4019,22 @@ private:
     const float k0 = u * u * u, k1 = 3.0f * u * u * t, k2 = 3.0f * u * t * t, k3 = t * t * t;
     return {k0 * a.x + k1 * c1.x + k2 * c2.x + k3 * b.x, k0 * a.y + k1 * c1.y + k2 * c2.y + k3 * b.y};
   }
-  static void wire(gfx::Graphics& g, gfx::Point a, gfx::Point b, gfx::Colour c, float width) {
-    const float h = bend(a, b);
-    gfx::Path p;
-    p.moveTo(a.x, a.y);
-    p.cubicTo(a.x + h, a.y, b.x - h, b.y, b.x, b.y);
-    g.setColour(c);
-    g.strokePath(p, gfx::StrokeStyle{width});
+  static void wire(gfx::Graphics& g, gfx::Point a, gfx::Point b, bool lit, float width) {
+    gsdf::benchTheme().drawWire(g, a, b, lit, width);
   }
   // A port's tab (Patch.css: the outlet, --port 6x4) centred on `c`.
-  static void tab(gfx::Graphics& g, gfx::Point c, gfx::Colour ink) {
-    fillBox(g, gfx::Rect(c.x - kPortW * 0.5f, c.y - kPortH * 0.5f, kPortW, kPortH), ink);
+  static void tab(gfx::Graphics& g, gfx::Point c, bool lit, float hair) {
+    gsdf::BenchPortPart p;
+    p.centre = c;
+    p.lit = lit;
+    p.hair = hair;
+    gsdf::benchTheme().drawPort(g, p);
   }
 
   void showSelection() {
     for (const auto& n : nodes_) n.second->setSelected(selection_.isSelected(n.first));
     for (const auto& n : noteBoxes_) n.second->setSelected(selection_.isSelected(noteKey(n.first)));
+    for (const auto& n : extraBoxes_) n.second->setSelected(selection_.isSelected(boxKey(n.first)));
   }
   void selectionChanged() {
     showSelection();
@@ -3354,6 +4062,7 @@ private:
   std::vector<std::string> searchMatches_;
   std::map<std::string, std::unique_ptr<NodeBox>> nodes_;
   std::map<std::string, std::unique_ptr<NoteBox>> noteBoxes_;  // by note id, under the node boxes
+  std::map<std::string, std::unique_ptr<ExtraBox>> extraBoxes_;  // by the extras' box id
   gfx::SelectedItemSet<std::string> selection_;
   Port dragFrom_, dragTo_;
   gfx::Point dragAt_, emptyDown_;
@@ -3388,6 +4097,15 @@ inline void NodeBox::settingMenu(SettingLine& line, const gfx::MouseEvent& e) {
   map_.settingMenu(line, *on, e);
 }
 
+inline bool ExtraBox::hitTestPoint(gfx::Point p) const {
+  const Map::Port port = map_.portAt(localToParent(p));
+  return !port.valid() || !port.extra || port.node != id_;
+}
+inline void ExtraBox::mouseDown(const gfx::MouseEvent& e) { map_.extraPressed(*this, e); }
+inline void ExtraBox::mouseDrag(const gfx::MouseEvent& e) { map_.extraDragged(*this, e); }
+inline void ExtraBox::mouseUp(const gfx::MouseEvent& e) { map_.extraReleased(*this, e); }
+inline void ExtraBox::contextMenu(const gfx::MouseEvent& e) { map_.extraMenu(*this, e); }
+
 inline bool NoteBox::hitTestPoint(gfx::Point p) const {
   // A press where a node's port reaches over the note belongs to the wiring, as it does over a box.
   return !map_.portAt(localToParent(p)).valid();
@@ -3410,8 +4128,8 @@ inline void NoteBox::mouseDrag(const gfx::MouseEvent& e) {
   }
   // The pointer's travel in the map's units (the parent's, which carry the zoom), as ComponentDragger measures it.
   const gfx::Point from = parent()->rootToLocal(startRoot_), to = parent()->rootToLocal(e.rootPosition);
-  setBounds({startBounds_.x, startBounds_.y, std::max(ui::kNoteMinW, startBounds_.w + to.x - from.x),
-             std::max(ui::kNoteMinH, startBounds_.h + to.y - from.y)});
+  setBounds({startBounds_.x, startBounds_.y, std::max(ui::geo().noteMinW, startBounds_.w + to.x - from.x),
+             std::max(ui::geo().noteMinH, startBounds_.h + to.y - from.y)});
 }
 inline void NoteBox::mouseUp(const gfx::MouseEvent& e) {
   if (!resizing_) {
@@ -3445,23 +4163,28 @@ inline void MapContent::contextMenu(const gfx::MouseEvent& e) { map_.contentMenu
 
 inline void Minimap::paint(gfx::Graphics& g) {
   const gfx::Rect r = localBounds();
-  fillBox(g, r, ground());
-  ui::outline(g, r, bone());
+  gsdf::BenchMinimapPart part;
+  part.area = r;
   const gfx::Rect span = map_.miniSpan();
-  if (!(span.w > 0.0f) || !(span.h > 0.0f)) return;
-  const float inner = 2.0f * kStackGap;
+  if (!(span.w > 0.0f) || !(span.h > 0.0f)) {
+    gsdf::benchTheme().drawMinimap(g, part);
+    return;
+  }
+  const float inner = 2.0f * geo().stackGap;
   const float k = std::min((r.w - 2.0f * inner) / span.w, (r.h - 2.0f * inner) / span.h);
   const float ox = inner + (r.w - 2.0f * inner - span.w * k) * 0.5f, oy = inner + (r.h - 2.0f * inner - span.h * k) * 0.5f;
   auto mini = [&](const gfx::Rect& m) { return gfx::Rect(ox + (m.x - span.x) * k, oy + (m.y - span.y) * k, m.w * k, m.h * k); };
-  for (const auto& n : map_.nodes()) fillBox(g, mini(n.second->bounds()), n.second->selected() ? live() : dim());
-  for (const auto& n : map_.noteBoxes()) fillBox(g, mini(n.second->bounds()), n.second->selected() ? live() : dim());
-  ui::outline(g, mini(map_.viewRect()), bone());
+  for (const auto& n : map_.nodes()) part.items.push_back({mini(n.second->bounds()), n.second->selected()});
+  for (const auto& n : map_.noteBoxes()) part.items.push_back({mini(n.second->bounds()), n.second->selected()});
+  for (const auto& n : map_.extraBoxesAll()) part.items.push_back({mini(n.second->bounds()), n.second->selected()});
+  part.view = mini(map_.viewRect());
+  gsdf::benchTheme().drawMinimap(g, part);
 }
 inline void Minimap::jump(gfx::Point p) {
   const gfx::Rect r = localBounds();
   const gfx::Rect span = map_.miniSpan();
   if (!(span.w > 0.0f) || !(span.h > 0.0f)) return;
-  const float inner = 2.0f * kStackGap;
+  const float inner = 2.0f * geo().stackGap;
   const float k = std::min((r.w - 2.0f * inner) / span.w, (r.h - 2.0f * inner) / span.h);
   const float ox = inner + (r.w - 2.0f * inner - span.w * k) * 0.5f, oy = inner + (r.h - 2.0f * inner - span.h * k) * 0.5f;
   map_.centreOn({span.x + (p.x - ox) / k, span.y + (p.y - oy) / k});
@@ -3480,7 +4203,7 @@ public:
   }
   void mouseDrag(const gfx::MouseEvent& e) override {
     if (started_ || pressRow_ < 0 || !typeOfRow) return;
-    if (std::hypot(e.dragDistanceX(), e.dragDistanceY()) <= kDragStart) return;
+    if (std::hypot(e.dragDistanceX(), e.dragDistanceY()) <= geo().dragStart) return;
     if (gfx::MouseRouter* r = gfx::routerFor(this)) {
       r->startDrag(kBlockDrag + typeOfRow(pressRow_), this, e.rootPosition);
       started_ = true;
@@ -3513,14 +4236,56 @@ public:
   float unit = 1.0f;
   FrameLine() { setInterceptsMouse(false); }
   void paint(gfx::Graphics& g) override {
-    const gfx::Rect r = localBounds();
-    const float t = std::max(1.0f, unit);
-    g.setColour(bone());
-    g.fillRect(gfx::Rect(r.x, r.y, r.w, t));
-    g.fillRect(gfx::Rect(r.x, r.bottom() - t, r.w, t));
-    g.fillRect(gfx::Rect(r.x, r.y, t, r.h));
-    g.fillRect(gfx::Rect(r.right() - t, r.y, t, r.h));
+    gsdf::benchTheme().drawFrameLine(g, localBounds(), unit);
   }
+};
+
+/** The page chooser row an extra's pages add under the header: "map" (the Bench's own) first, then the extras' names,
+ *  drawn as the Bench draws its other rows (bone ink, the product colour for the one shown and under the pointer). */
+class PageChooser : public gfx::Widget {
+public:
+  std::function<void(int)> onChoose;  // the page chosen: -1 the map, else the extras' index
+  void setPages(std::vector<std::string> names, int shown) {
+    names_ = std::move(names);
+    shown_ = shown;
+    repaint();
+  }
+  void paint(gfx::Graphics& g) override {
+    gsdf::BenchChooserPart p;
+    for (int i = -1; i < (int) names_.size(); ++i) p.cells.push_back({cell(i), label(i)});
+    p.shown = shown_;
+    p.over = over_;
+    const gfx::Font f = font();
+    p.font = &f;
+    gsdf::benchTheme().drawPageChooser(g, p);
+  }
+  void mouseMove(const gfx::MouseEvent& e) override { setOver(at(e.position)); }
+  void mouseExit(const gfx::MouseEvent&) override { setOver(-2); }
+  void mouseDown(const gfx::MouseEvent& e) override {
+    const int i = at(e.position);
+    if (i >= -1 && onChoose) onChoose(i);
+  }
+  /** The cell of choice `i` (-1 the map), in this widget's own units. */
+  gfx::Rect cell(int i) const {
+    float x = kInset;
+    for (int k = -1; k < i; ++k) x += font().stringWidth(label(k)) + 2.0f * geo().gap;
+    return gfx::Rect(x, 0.0f, font().stringWidth(label(i)) + 2.0f * geo().gap, bounds().h);
+  }
+
+private:
+  std::string label(int i) const { return i < 0 ? std::string("map") : names_[(size_t) i]; }
+  int at(gfx::Point p) const {
+    for (int i = -1; i < (int) names_.size(); ++i)
+      if (cell(i).contains(p)) return i;
+    return -2;
+  }
+  void setOver(int i) {
+    if (i == over_) return;
+    over_ = i;
+    repaint();
+  }
+  std::vector<std::string> names_;
+  int shown_ = -1, over_ = -2;  // -2: none
 };
 
 /** The Bench's window, zoomed as one piece (gfx::ZoomFrame): the quiet header (mark, name, the open file with its
@@ -3529,10 +4294,9 @@ public:
 class Editor : public gfx::AudioProcessorEditor, public gfx::MouseListener {
 public:
   explicit Editor(GsdfDsp& dsp)
-      : dsp_(dsp), extras_(gsdf::benchExtras()), frame_(kDesignW, kDesignH, gfx::ZoomFrame::Fill), map_(dsp, fonts_) {
-    setLookAndFeel(&look_);
+      : dsp_(dsp), extras_(gsdf::benchExtras()), frame_(mt_.designW, mt_.designH, gfx::ZoomFrame::Fill), map_(dsp, fonts_) {
+    setLookAndFeel(&gsdf::benchTheme().look());
     setFont(fonts_.word);
-    mark_ = gfx::Drawable::parse(kMarkSvg);
 
     addChild(&frame_);
     addChild(&frameLine_);
@@ -3548,7 +4312,7 @@ public:
     std::vector<std::string> labels;
     for (const gsdf::BlockType* t : dsp_.blockTypes()) labels.push_back(spoken(t->label));
     blocks_.setItems(labels);
-    blocks_.setRowHeight(kRowCtl);
+    blocks_.setRowHeight(mt_.rowCtl);
     blocks_.onRowChosen = [this](int row) { addFromList(row); };
     blocks_.typeOfRow = [this](int row) {
       return row >= 0 && (size_t) row < dsp_.blockTypes().size() ? std::string(dsp_.blockTypes()[(size_t) row]->id)
@@ -3586,12 +4350,21 @@ public:
     };
     addMouseListener(this, true);
 
-    if (extras_) panel_.addChild(&extrasArea_);
-    layout(kDesignW, kDesignH);
+    if (extras_) {
+      panel_.addChild(&extrasArea_);
+      panel_.addChild(&chooser_);
+      panel_.addChild(&pageArea_);
+      chooser_.setVisible(false);
+      pageArea_.setVisible(false);
+      chooser_.onChoose = [this](int i) { showPage(i); };
+      pages_ = extras_->pageNames();
+    }
+    layout(mt_.designW, mt_.designH);
 
-    setSize(kDesignW, kDesignH);
+    setSize(mt_.designW, mt_.designH);
     refresh();
     if (extras_) {
+      extras_->connect(host_);
       extras_->attach(extrasArea_, view());
       attached_ = true;
     }
@@ -3599,12 +4372,30 @@ public:
 
   ~Editor() override {
     removeMouseListener(this);
-    if (extras_ && attached_) extras_->detach();
+    dsp_.clearBoxes();  // the extras' boxes are this window's: they list them again for the next
+    if (extras_ && attached_) {
+      if (page_ >= 0) extras_->detachPage(page_);
+      extras_->detach();
+    }
   }
 
   void editorTick(double) override {
     dsp_.collect();
     if (dsp_.serial() != seen_) refresh();
+    if (dsp_.sampleRate() != shownRate_) {  // the map section's reading: repainted when the host activates at another rate
+      shownRate_ = dsp_.sampleRate();
+      panel_.repaint();
+    }
+    dsp_.gatherPeaks();  // each block's peak, read once: the pictures and the extras see the same value
+    if (mt_.pictureH > 0.0f) {  // the blocks' pictures: a short history of each one's output peak (no work without them)
+      for (const auto& n : map_.nodes()) {
+        if (n.second->kind() != NodeKind::Block) continue;
+        std::vector<float>& h = n.second->peaks;
+        h.push_back(dsp_.blockPeak(n.first));
+        if ((int) h.size() > mt_.pictureHistory) h.erase(h.begin(), h.end() - mt_.pictureHistory);
+        n.second->repaint();
+      }
+    }
   }
 
   void resized() override {
@@ -3613,7 +4404,8 @@ public:
     frameLine_.unit = frame_.contentZoom();
   }
 
-  bool keyPressed(const gfx::KeyPress& key) override { return map_.keyPressed(key); }
+  // The map's keys act on the map: with a page shown in its place they are not the Bench's.
+  bool keyPressed(const gfx::KeyPress& key) override { return page_ < 0 && map_.keyPressed(key); }
 
   /** Everything placed for a panel `w` x `h` in design units (the frame's logical size): the header across, the list
    *  at the left, the map taking the rest, the hint line at the bottom. */
@@ -3621,19 +4413,30 @@ public:
     panelW_ = w;
     panelH_ = h;
     panel_.setBounds({0.0f, 0.0f, w, h});
-    const float mapW = w - kBlocksW - 2.0f, mapH = h - kMapTop - kHintH;
+    // With pages, a chooser row of the control row's height under the refusal line takes the body down by its height.
+    const bool paged = extras_ && !pages_.empty();
+    const float shift = paged ? mt_.rowCtl : 0.0f;
+    const float bp = mt_.bodyPad;  // the ground round the body (0: edge to edge)
+    const float mapTop = mapTop0() + shift + bp;
+    const float mapW = w - 2.0f * bp - kBlocksW - 2.0f, mapH = h - mapTop - mt_.hintH - bp;
+    chooser_.setBounds({0.0f, bodyTop0(), w, shift});
+    chooser_.setVisible(paged);
+    pageArea_.setBounds({0.0f, bodyTop0() + shift, w, h - bodyTop0() - shift - mt_.hintH});
+    chooser_.setPages(pages_, page_);
     // The left column: the list, and under it the extras area at its preferred height (the list shrinks; it keeps
     // at least one row), a bone line between.
-    const float extrasH = extras_ ? std::max(0.0f, std::min(extras_->preferredHeight(), mapH - kRowCtl - 1.0f)) : 0.0f;
+    const float extrasH = extras_ ? std::max(0.0f, std::min(extras_->preferredHeight(), mapH - mt_.rowCtl - 1.0f)) : 0.0f;
     // Each column's content starts a pixel past the bone line on its left, which it would otherwise paint over.
-    blocks_.setBounds({1.0f, kMapTop, kBlocksW - 1.0f, extras_ ? mapH - extrasH - 1.0f : mapH});
-    if (extras_) extrasArea_.setBounds({1.0f, kMapTop + mapH - extrasH, kBlocksW - 1.0f, extrasH});
-    map_.setBounds({kBlocksW + 1.0f, kMapTop, mapW, mapH});
+    blocks_.setBounds({bp + 1.0f, mapTop, kBlocksW - 1.0f, extras_ ? mapH - extrasH - 1.0f : mapH});
+    if (extras_) extrasArea_.setBounds({bp + 1.0f, mapTop + mapH - extrasH, kBlocksW - 1.0f, extrasH});
+    map_.setBounds({bp + kBlocksW + 1.0f, mapTop, mapW, mapH});
     const float fileW = 180.0f;  // Header.css .hd-preset: max-width 180px, the widest the file box is drawn
-    menuButton_.setBounds({w - kGap - kCtlH, std::floor((kHeadH - kCtlH) * 0.5f), kCtlH, kCtlH});
-    file_.setBounds({w - kGap - kCtlH - kGap - fileW, std::floor((kHeadH - kCtlH) * 0.5f), fileW, kCtlH});
+    menuButton_.setBounds({w - mt_.gap - mt_.ctlH, std::floor((mt_.headH - mt_.ctlH) * 0.5f), mt_.ctlH, mt_.ctlH});
+    file_.setBounds({w - mt_.gap - mt_.ctlH - mt_.gap - fileW, std::floor((mt_.headH - mt_.ctlH) * 0.5f), fileW, mt_.ctlH});
     panel_.repaint();
   }
+  float bodyTop0() const { return mt_.headH + mt_.rowCtl; }  // under the refusal line: the section labels
+  float mapTop0() const { return bodyTop0() + mt_.secH; }    // the list and the map
   float panelWidth() const { return panelW_; }
   float panelHeight() const { return panelH_; }
 
@@ -3656,6 +4459,29 @@ public:
   HeaderButton& fileBox() { return file_; }
   /** The extras area, or null when no extras are registered. */
   gfx::Widget* extrasArea() { return extras_ ? &extrasArea_ : nullptr; }
+  /** The page chooser row (its bounds are empty and it is hidden when the extras have no pages). */
+  PageChooser& pageChooser() { return chooser_; }
+  /** The area a shown page fills, whole window under the chooser down to the hint line. */
+  gfx::Widget& pageArea() { return pageArea_; }
+  /** The page shown: -1 the map, else the extras' page index. */
+  int page() const { return page_; }
+  /** Shows page `index` of the extras' pageNames() in place of the map and the block list (-1 or out of range: the
+   *  map back). Only hidden meanwhile, never destroyed: the map keeps its view, selection and undo history. */
+  void showPage(int index) {
+    if (!extras_ || !attached_) return;
+    if (index < 0 || (size_t) index >= pages_.size()) index = -1;
+    if (index == page_) return;
+    if (page_ >= 0) extras_->detachPage(page_);
+    page_ = index;
+    const bool onMap = page_ < 0;
+    blocks_.setVisible(onMap);
+    map_.setVisible(onMap);
+    extrasArea_.setVisible(onMap);
+    pageArea_.setVisible(!onMap);
+    chooser_.setPages(pages_, page_);
+    if (!onMap) extras_->attachPage(page_, pageArea_, view());
+    panel_.repaint();
+  }
   /** The selected block (the last one selected), or empty. */
   std::string selectedId() const { return map_.selectedBlock(); }
   /** What the footer says now: the hint of what is under the pointer, read afresh (a drag moves its value). */
@@ -3670,66 +4496,66 @@ public:
   }
 
 private:
-  void section(gfx::Graphics& g, const char* label, float x, float y, float w) {
-    g.setColour(bone());
-    const gfx::Rect r(x + kInset, y, w - 2.0f * kInset, kSecH);
-    fonts_.word.drawIn(g, label, r, gfx::Justify::Left);
-    const float after = r.x + fonts_.word.stringWidth(label) + kGap;
-    fillBox(g, gfx::Rect(after, std::floor(r.centre().y), std::max(0.0f, r.right() - after), 1.0f), line());
+  void section(gfx::Graphics& g, const char* label, float x, float y, float w, bool reading = false) {
+    gsdf::BenchSectionPart p;
+    p.label = label;
+    if (reading) {  // the map section's live reading: what is open and the rate the host activated with
+      p.blocks = dsp_.isOpen() ? (int) dsp_.model().blocks.size() : -1;
+      p.sampleRate = dsp_.sampleRate();
+    }
+    p.area = gfx::Rect(x, y, w, gsdf::benchTheme().metrics().secH);
+    gsdf::benchTheme().drawSection(g, p);
   }
 
   void paintPanel(gfx::Graphics& g) {
+    gsdf::BenchTheme& theme = gsdf::benchTheme();
     const gfx::Rect r(0.0f, 0.0f, panelW_, panelH_);
     fillBox(g, r, ground());
     // The header: mark, name; then the file and menu (children) on the right; a bone line under it.
-    const float markY = std::floor((kHeadH - kMark) * 0.5f);
-    mark_.draw(g, gfx::Rect(kInset, markY, kMark, kMark), bone());
-    g.setColour(bone());
-    fonts_.name.drawIn(g, "gsdf bench", gfx::Rect(kInset + kMark + kGap, 0.0f, kLabelW * 2.0f, kHeadH),
-                       gfx::Justify::Left);
-    fillBox(g, gfx::Rect(0.0f, kHeadH - 1.0f, r.w, 1.0f), bone());
+    gsdf::BenchHeaderPart head;
+    head.area = gfx::Rect(0.0f, 0.0f, r.w, mt_.headH);
+    head.name = theme.productName();
+    theme.drawHeader(g, head);
     // The refusal line: the last refusal, else what the last save said.
     const std::string say = !dsp_.refusal().empty() ? "refused: " + dsp_.refusal() : status_;
     if (!say.empty()) {
-      g.setColour(bone());
-      fonts_.word.drawIn(g, say, gfx::Rect(kInset, kHeadH, r.w - 2.0f * kInset, kRefusalH), gfx::Justify::Left);
+      gsdf::BenchRefusalPart refusal;
+      refusal.area = gfx::Rect(mt_.inset, mt_.headH, r.w - 2.0f * mt_.inset, mt_.rowCtl);
+      refusal.text = say;
+      theme.drawRefusal(g, refusal);
     }
-    section(g, "blocks", 0.0f, kBodyTop, kBlocksW);
-    section(g, "map", kBlocksW, kBodyTop, r.w - kBlocksW);
-    if (!dsp_.isOpen()) {
-      g.setColour(dim());
-      fonts_.word.drawIn(g, "open a .gsdf from the file box, or drag a block in",
-                         gfx::Rect(kBlocksW + kInset, kMapTop, map_.bounds().w - 2.0f * kInset, kRowCtl),
-                         gfx::Justify::Left);
+    const float bp = mt_.bodyPad;
+    const float bodyTop = bodyTop0() + (extras_ && !pages_.empty() ? mt_.rowCtl : 0.0f) + bp;  // under the chooser row, if any
+    if (page_ < 0) {  // a page fills the body: no list, map or columns
+      section(g, "blocks", bp, bodyTop, kBlocksW);
+      section(g, "map", bp + kBlocksW, bodyTop, r.w - 2.0f * bp - kBlocksW, true);
     }
-    // The columns, split by a bone line (base.css .cols); a bone line over the extras area.
+    gsdf::BenchMapFramePart frame;
+    frame.panel = r;
+    frame.body = gfx::Rect(bp, bodyTop, r.w - 2.0f * bp, map_.bounds().bottom() - bodyTop);
+    frame.bodyTop = bodyTop;
+    frame.bodyBottom = map_.bounds().bottom();
+    frame.blocksW = kBlocksW;
+    frame.chooserRule = bodyTop - bp > bodyTop0();
+    frame.page = page_ >= 0;
+    frame.empty = !dsp_.isOpen();
+    frame.emptyArea = gfx::Rect(map_.bounds().x - 1.0f + mt_.inset, map_.bounds().y, map_.bounds().w - 2.0f * mt_.inset, mt_.rowCtl);
+    if (extras_) frame.extrasRuleY = extrasArea_.bounds().y - 1.0f;
+    frame.font = &fonts_.word;
+    theme.drawMapFrame(g, frame);
+    paintFooter(g, r);
+  }
+
+  // The footer's hint line (below the bone line at the map's bottom).
+  void paintFooter(gfx::Graphics& g, const gfx::Rect& r) {
     const float bodyBottom = map_.bounds().bottom();
-    fillBox(g, gfx::Rect(kBlocksW, kBodyTop, 1.0f, bodyBottom - kBodyTop), bone());
-    if (extras_) fillBox(g, gfx::Rect(0.0f, extrasArea_.bounds().y - 1.0f, kBlocksW, 1.0f), bone());
-    // The footer: a bone line, then `name · value  sentence` for what is under the pointer.
-    fillBox(g, gfx::Rect(0.0f, bodyBottom, r.w, 1.0f), bone());
-    const gfx::Rect foot(kInset, bodyBottom + 1.0f, r.w - 2.0f * kInset, kHintH - 1.0f);
     const Hint h = hint();
-    if (h.title.empty()) {
-      g.setColour(dim());
-      fonts_.word.drawIn(g, "hover anything to see what it does", foot, gfx::Justify::Left);
-      return;
-    }
-    float x = foot.x;
-    g.setColour(bone());
-    fonts_.word.drawIn(g, h.title, gfx::Rect(x, foot.y, foot.w, foot.h), gfx::Justify::Left);
-    x += fonts_.word.stringWidth(h.title);
-    if (!h.value.empty()) {
-      const std::string sep = " \xC2\xB7 ";  // the style's "name · value"
-      fonts_.word.drawIn(g, sep, gfx::Rect(x, foot.y, foot.right() - x, foot.h), gfx::Justify::Left);
-      x += fonts_.word.stringWidth(sep);
-      fonts_.num.drawIn(g, h.value, gfx::Rect(x, foot.y, foot.right() - x, foot.h), gfx::Justify::Left);
-      x += fonts_.num.stringWidth(h.value);
-    }
-    x += 2.0f * kGap;
-    g.setColour(dim());
-    fonts_.word.drawIn(g, h.text, gfx::Rect(x, foot.y, std::max(0.0f, foot.right() - x), foot.h),
-                       gfx::Justify::Left);
+    gsdf::BenchHintPart p;
+    p.area = gfx::Rect(mt_.inset, bodyBottom + 1.0f, r.w - 2.0f * mt_.inset, mt_.hintH - 1.0f);
+    p.title = h.title;
+    p.value = h.value;
+    p.text = h.text;
+    gsdf::benchTheme().drawHint(g, p);
   }
 
   gsdf::BenchView view() const {
@@ -3744,6 +4570,14 @@ private:
   // file or session came in.
   void refresh() {
     seen_ = dsp_.serial();
+    if (extras_ && attached_) {  // the extras' pages as they are now: a shown page that is gone gives way to the map
+      std::vector<std::string> now = extras_->pageNames();
+      if (now != pages_) {
+        pages_ = std::move(now);
+        if (page_ >= (int) pages_.size()) showPage(-1);
+        layout(panelW_, panelH_);
+      }
+    }
     map_.rebuild();
     file_.setText(dsp_.path().empty() ? (dsp_.isOpen() ? "unsaved chain" : "open a chain") : fileNameOf(dsp_.path()));
     if (dsp_.openings() != shownOpenings_ || !shown_) {
@@ -3810,12 +4644,30 @@ private:
     menu_.show(menuButton_, m, menuButton_.localBounds(), [](int) {});
   }
 
+  // What the extras may do to the window (BenchExtras::connect).
+  struct Host : gsdf::BenchHost {
+    explicit Host(Editor& e) : ed(e) {}
+    void markChanged() override { ed.dsp_.markChanged(); }
+    void showPage(int index) override { ed.showPage(index); }
+    gsdf::BenchView view() const override { return ed.view(); }
+    const gsdf::ChainFile& chain() const override { return ed.dsp_.model(); }
+    int addTap(const std::string& from) override { return ed.dsp_.addTap(from); }
+    void removeTap(int tapId) override { ed.dsp_.removeTap(tapId); }
+    float blockPeak(const std::string& id) override { return ed.dsp_.blockPeak(id); }
+    void setBoxes(std::vector<gsdf::BenchBox> boxes) override {
+      ed.dsp_.setBoxes(std::move(boxes));
+      ed.map_.rebuild();
+    }
+    int boxTap(const std::string& id) const override { return ed.dsp_.boxTap(id); }
+    Editor& ed;
+  };
+
   GsdfDsp& dsp_;
   gsdf::BenchExtras* extras_;
+  Host host_{*this};
   // Declared before the widgets, destroyed after them: they draw with it.
-  Look look_;
-  Fonts fonts_;
-  gfx::Drawable mark_;
+  const gsdf::BenchMetrics mt_ = gsdf::benchTheme().metrics();  // read once, when the window opens
+  Fonts fonts_ = gsdf::benchTheme().fonts();
   gfx::ZoomFrame frame_;
   FrameLine frameLine_;
   Panel panel_;
@@ -3823,12 +4675,17 @@ private:
   BlockList blocks_;
   Map map_;
   gfx::Widget extrasArea_;
+  PageChooser chooser_;
+  gfx::Widget pageArea_;
+  std::vector<std::string> pages_;  // the extras' page names, as of the last refresh
+  int page_ = -1;                   // the page shown: -1 the map
   gfx::PopupMenuOverlay menu_;
   std::vector<std::pair<gfx::Component*, std::function<Hint(gfx::Point, gfx::Component*)>>> hints_;
   gfx::Component* hintSource_ = nullptr;  // the component the pointer is on
   std::function<Hint()> hintNow_;
   std::string status_, shownPath_;
   unsigned shownOpenings_ = 0;
+  double shownRate_ = 0.0;  // the rate the map section last showed
   bool shown_ = false;
   unsigned seen_ = 0;
   bool attached_ = false;

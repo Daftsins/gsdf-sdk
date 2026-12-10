@@ -3,11 +3,11 @@
 // Written from the signal-flow description of the plugin (the dry/wet saturator with a ducker) and its numbers,
 // NOT from test/plugin.cpp: no code is shared with it, so a mistake in one does not hide in the other.
 //
-//   input -> dry gain ---------------------------------> delay (latency) -+
+//   input -> delay (latency) ---------------------------------> dry gain -+
 //   input -> saturator (drive) -> wet gain -------------------------------+-> sum -> out gain -> ducker -> output
 //   sidechain key -> delay (latency) ---------------------------------------------------------^ (listens)
 //
-// The saturator delays by its latency; the dry path and the key are delayed by the same so they line up.
+// The saturator delays by its latency; the dry path (before its fader) and the key are delayed by the same so they line up.
 // Controls, in order: Gain dB (-60..12, default 0), Mix % (0..100, default 0), Drive x (1..20, default 2),
 // Duck % (0..100, default 0). Header-only, no platform headers.
 #pragma once
@@ -102,10 +102,11 @@ inline Result render(double rate, size_t block, unsigned channels, bool offline,
     sat.process(w);
     wet.setFaderDecibels(legDb(p[1], kWetDb), kFaderMinDb);
     wet.process(w);
-    // Clean leg, delayed to meet it.
+    // Clean leg, delayed to meet it, then its fader: both faders move on lined-up signals (the SDK's fader mix
+    // delays the dry path before its fader since 7335a66, so a Mix move is one crossfade).
+    dryDelay.process(x, lat);
     dry.setFaderDecibels(legDb(p[1], kDryDb), kFaderMinDb);
     dry.process(x);
-    dryDelay.process(x, lat);
     // The legs meet, then the output gain.
     for (unsigned c = 0; c < channels; ++c)
       for (size_t i = 0; i < n; ++i) io[c][i] = io[c][i] + wp[c][i];

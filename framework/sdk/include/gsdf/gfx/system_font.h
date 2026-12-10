@@ -127,6 +127,40 @@ inline FontBytes mapFileBytes(const char* path) {
 
 } // namespace detail
 
+namespace detail {
+/** Whether every table the directory of a single font names lies inside the bytes. Typeface::load leaves out a table
+ *  that runs past the end and reads what is left (a system font with a sloppy last length still serves); data compiled
+ *  into the binary is exact, so there a record past the end means the bytes are cut or damaged. A collection
+ *  ('ttcf') is left to Typeface::load. */
+inline bool tablesFitBytes(const uint8_t* b, size_t size) {
+  if (size < 12) return false;
+  if (b[0] == 't' && b[1] == 't' && b[2] == 'c' && b[3] == 'f') return true;
+  const size_t numTables = ((size_t) b[4] << 8) | b[5];
+  if (12 + numTables * 16 > size) return false;
+  auto u32 = [&](size_t at) {
+    return ((size_t) b[at] << 24) | ((size_t) b[at + 1] << 16) | ((size_t) b[at + 2] << 8) | b[at + 3];
+  };
+  for (size_t i = 0; i < numTables; ++i) {
+    const size_t rec = 12 + i * 16, off = u32(rec + 8), len = u32(rec + 12);
+    if (off > size || len > size - off) return false;  // never off + len: it may wrap on a 32-bit build
+  }
+  return true;
+}
+}  // namespace detail
+
+/**
+ * A typeface read from bytes where they are, without a copy: a font compiled into the binary (gsdf_embed_files,
+ * <gsdf/embedded_file.h>) is the use. The bytes must outlive the typeface, and every copy of a Font made from it, as
+ * compiled-in data does. Null for bytes that are not a font this can read, an empty range included, and for a font
+ * cut short: one whose table directory names a table past the end of the bytes.
+ */
+inline std::shared_ptr<Typeface> loadTypefaceBytes(const uint8_t* bytes, size_t size) {
+  if (!bytes || size == 0 || !detail::tablesFitBytes(bytes, size)) return nullptr;
+  auto face = std::make_shared<Typeface>();
+  if (!face->load(bytes, size)) return nullptr;
+  return face;
+}
+
 /**
  * A typeface read from a font file, mapped rather than copied into memory
  * where the system allows; null when the file cannot be read or is not a

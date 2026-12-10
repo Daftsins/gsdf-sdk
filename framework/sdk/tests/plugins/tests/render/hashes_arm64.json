@@ -218,75 +218,75 @@
   },
   "test/moved/44100/1/live": {
    "latency": 28,
-   "sha256": "e84d32780fbd43e487cbfd0711b743522f577a42c67b104f19c8c185449655b6"
+   "sha256": "9b5974f10d97debebc60f647809b071c35b1a72440e821c6c3d1393aa48477d4"
   },
   "test/moved/44100/1/offline": {
    "latency": 28,
-   "sha256": "7d4209fd87e924a8a60d46d4734f0aa5004822f3cc29279dcfb8417582ea3f43"
+   "sha256": "eb3ecacaccb2c75b65c1d269e8a4271a898e060d84961120e5ea7422ef7aea11"
   },
   "test/moved/44100/37/live": {
    "latency": 28,
-   "sha256": "e84d32780fbd43e487cbfd0711b743522f577a42c67b104f19c8c185449655b6"
+   "sha256": "9b5974f10d97debebc60f647809b071c35b1a72440e821c6c3d1393aa48477d4"
   },
   "test/moved/44100/37/offline": {
    "latency": 28,
-   "sha256": "7d4209fd87e924a8a60d46d4734f0aa5004822f3cc29279dcfb8417582ea3f43"
+   "sha256": "eb3ecacaccb2c75b65c1d269e8a4271a898e060d84961120e5ea7422ef7aea11"
   },
   "test/moved/44100/8192/live": {
    "latency": 28,
-   "sha256": "e84d32780fbd43e487cbfd0711b743522f577a42c67b104f19c8c185449655b6"
+   "sha256": "9b5974f10d97debebc60f647809b071c35b1a72440e821c6c3d1393aa48477d4"
   },
   "test/moved/44100/8192/offline": {
    "latency": 28,
-   "sha256": "7d4209fd87e924a8a60d46d4734f0aa5004822f3cc29279dcfb8417582ea3f43"
+   "sha256": "eb3ecacaccb2c75b65c1d269e8a4271a898e060d84961120e5ea7422ef7aea11"
   },
   "test/moved/48000/1/live": {
    "latency": 28,
-   "sha256": "5c4c2067c2005f5dc20550fd25e4611885e39922e705e488b0ee7485bdd29287"
+   "sha256": "70ab14c4865f2cb48914dfe0d5cb985f23f3f43a162052e617dacfd5583d566c"
   },
   "test/moved/48000/1/offline": {
    "latency": 28,
-   "sha256": "592088cb676439adacd3d57575aed360370ecdfea56079e59830a6076dc38856"
+   "sha256": "9e2e29bae445964df3eb6b924854f378aa75889f1a402657770d4b9fe97912d3"
   },
   "test/moved/48000/37/live": {
    "latency": 28,
-   "sha256": "5c4c2067c2005f5dc20550fd25e4611885e39922e705e488b0ee7485bdd29287"
+   "sha256": "70ab14c4865f2cb48914dfe0d5cb985f23f3f43a162052e617dacfd5583d566c"
   },
   "test/moved/48000/37/offline": {
    "latency": 28,
-   "sha256": "592088cb676439adacd3d57575aed360370ecdfea56079e59830a6076dc38856"
+   "sha256": "9e2e29bae445964df3eb6b924854f378aa75889f1a402657770d4b9fe97912d3"
   },
   "test/moved/48000/8192/live": {
    "latency": 28,
-   "sha256": "5c4c2067c2005f5dc20550fd25e4611885e39922e705e488b0ee7485bdd29287"
+   "sha256": "70ab14c4865f2cb48914dfe0d5cb985f23f3f43a162052e617dacfd5583d566c"
   },
   "test/moved/48000/8192/offline": {
    "latency": 28,
-   "sha256": "592088cb676439adacd3d57575aed360370ecdfea56079e59830a6076dc38856"
+   "sha256": "9e2e29bae445964df3eb6b924854f378aa75889f1a402657770d4b9fe97912d3"
   },
   "test/moved/96000/1/live": {
    "latency": 28,
-   "sha256": "b5723ab43d4c8228f6668be74e6ea8c144b2d01666d9469427d52349f4a36331"
+   "sha256": "3a3c96ab3fa1c4d72baebcc84e0949e31f1b0f82d57724c8c74f1b5e287c11dc"
   },
   "test/moved/96000/1/offline": {
    "latency": 28,
-   "sha256": "c05a1f7e3d3b723066b2669106d99349d070526fd11d29be368d35198e76cb1b"
+   "sha256": "12ca604eea564e7e469d68aba3d9b89f64806e4c7322f23738959dda24e1c96d"
   },
   "test/moved/96000/37/live": {
    "latency": 28,
-   "sha256": "b5723ab43d4c8228f6668be74e6ea8c144b2d01666d9469427d52349f4a36331"
+   "sha256": "3a3c96ab3fa1c4d72baebcc84e0949e31f1b0f82d57724c8c74f1b5e287c11dc"
   },
   "test/moved/96000/37/offline": {
    "latency": 28,
-   "sha256": "c05a1f7e3d3b723066b2669106d99349d070526fd11d29be368d35198e76cb1b"
+   "sha256": "12ca604eea564e7e469d68aba3d9b89f64806e4c7322f23738959dda24e1c96d"
   },
   "test/moved/96000/8192/live": {
    "latency": 28,
-   "sha256": "b5723ab43d4c8228f6668be74e6ea8c144b2d01666d9469427d52349f4a36331"
+   "sha256": "3a3c96ab3fa1c4d72baebcc84e0949e31f1b0f82d57724c8c74f1b5e287c11dc"
   },
   "test/moved/96000/8192/offline": {
    "latency": 28,
-   "sha256": "c05a1f7e3d3b723066b2669106d99349d070526fd11d29be368d35198e76cb1b"
+   "sha256": "12ca604eea564e7e469d68aba3d9b89f64806e4c7322f23738959dda24e1c96d"
   }
  },
  "seconds": 1.0

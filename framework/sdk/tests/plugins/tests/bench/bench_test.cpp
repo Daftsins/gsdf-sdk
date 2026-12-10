@@ -57,6 +57,19 @@
 //     note_session    notes survive saveState/loadState; a session whose bench.map has no notes opens with none
 //     note_undo       add, text, move, resize and remove note are one undo step each, and undo and redo give the
 //                     exact notes before and after
+//     extras_audio    a scratch extra on the audio thread (before and after the graph): its tap on test_chain's saturator
+//                     is, bit for bit, what a second Bench with the saturator wired straight to out plays; its
+//                     replacement of the output is what the host gets; a setting it writes by block id is the
+//                     editor's write bit for bit, the saved model not moving; the sidechain is silence with channels
+//                     when nothing is routed; BenchAudio's rate, block sizes and latency (28) are the host's; the
+//                     block peak is the largest sample of the block's output
+//     extras_sections with_notes.gsdf plus a companion holding "map", a claimed "scratch" and an unclaimed "other": the
+//                     scratch extra gets "scratch"'s exact text on open, changes it and marks the file changed; after
+//                     Save and Save As "map" is the plain Bench's map text, "scratch" the new text, "other" byte for
+//                     byte; reopened, the extra receives the new text
+//     extras_gsdf     test_chain.gsdf with two of the extras' boxes on the map (one fed from a wire, one moved), saved through
+//                     Save As: its .gsdf is, byte for byte, what a Bench with no boxes saves of the same graph (and what
+//                     gsdf::writeChainFile writes of the model), and no box id is in the .gsdf or the "map" section
 //
 // Rates, blocks, levels, the tone and the tolerance come from tests/thresholds.json.
 #include <algorithm>
@@ -845,10 +858,10 @@ int mapLayoutMode() {
   }
   // GSDF Test's current.gsdf is this graph (out read as out_2): laid out, it fits the map's design size with a kPad
   // margin all round (the window shows it whole at 100 %).
-  const float w = right - left + 2.0f * bench::ui::kPad, h = bottom - top + 2.0f * bench::ui::kPad;
-  check(w <= bench::ui::kMapW && h <= bench::ui::kMapH,
+  const float w = right - left + 2.0f * bench::ui::geo().pad, h = bottom - top + 2.0f * bench::ui::geo().pad;
+  check(w <= bench::ui::geo().mapW && h <= bench::ui::geo().mapH,
         "laid out it fits the map's design size: " + std::to_string(w) + " x " + std::to_string(h) + " in " +
-            std::to_string(bench::ui::kMapW) + " x " + std::to_string(bench::ui::kMapH));
+            std::to_string(bench::ui::geo().mapW) + " x " + std::to_string(bench::ui::geo().mapH));
   std::printf("laid out: %zu nodes, %d wires each left to right, no overlap, %g x %g\n", ids.size(), wires, w, h);
   return g_fail ? 1 : 0;
 }
@@ -1557,8 +1570,8 @@ int duplicateMode(const gsdf::JsonValue& th) {
   for (const std::string& id : originals)
     bottom = std::max(bottom, d.nodePosition(id).y + bench::nodeSize(d.model(), d.blockTypes(), id).y);
   for (const std::string& id : made) topCopies = std::min(topCopies, d.nodePosition(id).y);
-  check(near(topCopies, bottom + bench::ui::kPad), "the copies start kPad under the originals: " + std::to_string(topCopies) +
-                                                      " for " + std::to_string(bottom + bench::ui::kPad));
+  check(near(topCopies, bottom + bench::ui::geo().pad), "the copies start kPad under the originals: " + std::to_string(topCopies) +
+                                                      " for " + std::to_string(bottom + bench::ui::geo().pad));
   for (size_t i = 0; i < 2; ++i)
     check(near(d.nodePosition(made[i]).x, d.nodePosition(originals[i]).x), made[i] + " is straight under " + originals[i]);
   const std::vector<std::string> nodes = d.mapNodes();
@@ -1640,6 +1653,431 @@ int cutMode() {
   return g_fail ? 1 : 0;
 }
 
+// ── extras_sections: named sections of the companion through the extras hook ─────────────────────────────────────
+
+// A scratch extra claiming "scratch" (and "map", which is the Bench's own and must be ignored, and "idle", which it
+// never gives text for); it notes every list it is opened with.
+struct SectionExtras : gsdf::BenchExtras {
+  float preferredHeight() const override { return 0.0f; }
+  void attach(gsdf::gfx::Widget&, const gsdf::BenchView&) override {}
+  void update(const gsdf::BenchView&) override {}
+  void detach() override {}
+  void connect(gsdf::BenchHost& h) override { host = &h; }
+  std::vector<std::string> sectionNames() const override { return {"scratch", "map", "idle"}; }
+  void sectionsOpened(const std::vector<std::pair<std::string, std::string>>& sections) override {
+    opened.push_back(sections);
+  }
+  std::string sectionText(const std::string& name) const override { return name == "scratch" ? text : std::string(); }
+  gsdf::BenchHost* host = nullptr;
+  std::string text;
+  std::vector<std::vector<std::pair<std::string, std::string>>> opened;
+};
+
+// The text of top-level member `key` of the JSON object text `t` (empty: none).
+std::string memberText(const std::string& t, const std::string& key) {
+  const std::vector<bench::jsontext::Member> ms = bench::jsontext::members(t, bench::jsontext::skip(t, 0));
+  const bench::jsontext::Member* m = bench::jsontext::find(ms, key);
+  return m ? t.substr(m->valueBegin, m->valueEnd - m->valueBegin) : std::string();
+}
+
+// A scratch extra with two boxes of its own, generic names, noting what it is told.
+struct BoxExtras : gsdf::BenchExtras {
+  float preferredHeight() const override { return 0.0f; }
+  void attach(gsdf::gfx::Widget&, const gsdf::BenchView&) override {}
+  void update(const gsdf::BenchView&) override {}
+  void detach() override {}
+  void connect(gsdf::BenchHost& h) override { host = &h; }
+  void boxMoved(const std::string& id, float x, float y) override { moved.push_back(id + " " + std::to_string((int) x)); (void) y; }
+  void boxInputChanged(const std::string& id, const std::string& from) override { inputs.push_back(id + "<-" + from); }
+  gsdf::BenchHost* host = nullptr;
+  std::vector<std::string> moved, inputs;
+};
+
+int extrasGsdfMode() {
+  const fs::path dir = gsdf::testing::makeScratchDir("gsdf_bench_extras_gsdf_");
+  const std::string src = (dir / "chain.gsdf").string();
+  fs::copy_file(fixture("test_chain.gsdf"), src);
+  std::string why;
+
+  // The plain Bench's own file, saved by a Bench with no extras' boxes.
+  const std::string plain = (dir / "plain.gsdf").string(), plainExtras = (dir / "plain.extras.json").string();
+  {
+    GsdfDsp d;
+    check(d.openFile(src).empty(), "test_chain.gsdf opens");
+    check(d.saveAs(plain, &why), "the plain Bench saves: " + why);
+  }
+  const std::string plainText = textOf(bytesOf(plain));
+  check(!plainText.empty(), "the plain Bench's .gsdf has text");
+
+  static BoxExtras ex;
+  check(gsdf::registerBenchExtras(ex), "the scratch extra registers");
+  gsdf::gfx::EditorHost host;
+  GsdfDsp d;
+  std::unique_ptr<gsdf::gfx::AudioProcessorEditor> made = d.createEditor(host);
+  check(d.openFile(src).empty(), "test_chain.gsdf opens with the extra");
+  check(ex.host != nullptr, "the extra is connected to a window");
+  gsdf::BenchBox a, b;
+  a.id = "probe a";
+  a.title = "probe a";
+  a.x = 600.0f;
+  a.y = 40.0f;
+  a.inputFrom = "tanh_saturator";  // fed from a wire's end
+  b.id = "probe b";
+  b.title = "probe b";
+  b.x = 600.0f;
+  b.y = 200.0f;
+  ex.host->setBoxes({a, b});
+  check(d.boxes().size() == 2 && ex.host->boxTap("probe a") >= 0 && ex.host->boxTap("probe b") < 0,
+        "two boxes; the fed one has a tap, the other none");
+  check(d.setBoxPlace("probe b", 650.0f, 210.0f) && ex.moved == std::vector<std::string>{"probe b 650"},
+        "a box moved is told to the extra");
+  check(d.setBoxInput("probe b", "in") && ex.inputs == std::vector<std::string>{"probe b<-in"} && ex.host->boxTap("probe b") >= 0,
+        "a box's input set is told to the extra and tapped");
+
+  const std::string boxed = (dir / "boxed.gsdf").string(), boxedExtras = (dir / "boxed.extras.json").string();
+  check(d.saveAs(boxed, &why), "Save As with boxes on the map: " + why);
+  const std::string boxedText = textOf(bytesOf(boxed));
+  check(boxedText == plainText, "the .gsdf with boxes is byte for byte the plain Bench's");
+  gsdf::ChainRead r = gsdf::readChain(plainText, d.blockTypes());
+  check(r.ok && gsdf::chainText(r.file, d.blockTypes()) == boxedText, "and what gsdf::chainText writes of the model");
+  const std::string companion = textOf(bytesOf(boxedExtras));
+  check(companion.find("probe") == std::string::npos, "no box id is in the companion, so none in its \"map\" section");
+  check(boxedText.find("probe") == std::string::npos, "no box id is in the .gsdf");
+  // The map the plain Bench wrote for the same graph is the boxed one's: boxes never reach it.
+  check(textOf(bytesOf(plainExtras)) == companion, "the companion is byte for byte the plain Bench's");
+  made.reset();
+  return g_fail ? 1 : 0;
+}
+
+int extrasSectionsMode() {
+  const fs::path dir = gsdf::testing::makeScratchDir("gsdf_bench_extras_sections_");
+  // Odd spacing on purpose: a section is handed over as the file wrote it, character for character.
+  const std::string scratch0 = "{ \"v\" :1,\n      \"list\" : [ 1,2 ] }";
+  const std::string other = "{ \"keep\" :  [true,   null],\n \"n\": 1.50 }";
+  const std::string scratch1 = "{\"v\": 2,\n   \"list\": [3, 4]}";
+
+  // A companion made by the plain Bench (no extras registered yet), then given the two sections.
+  const std::string a = (dir / "a.gsdf").string(), aExtras = (dir / "a.extras.json").string();
+  fs::copy_file(fixture("with_notes.gsdf"), a);
+  fs::copy_file(fixture("with_notes.extras.json"), aExtras);
+  {
+    GsdfDsp plain;
+    check(plain.openFile(a).empty(), "with_notes.gsdf opens");
+    std::string why;
+    check(plain.save(&why), "the plain Bench saves: " + why);
+  }
+  std::string companion = textOf(bytesOf(aExtras));
+  const std::string plainMap = memberText(companion, "map");
+  check(!plainMap.empty(), "the plain Bench's companion holds its map");
+  companion = bench::jsontext::withMember(companion, "scratch", scratch0, false);
+  companion = bench::jsontext::withMember(companion, "other", other, false);
+  writeText(aExtras, companion);
+  const std::string otherFile = memberText(companion, "other");
+  check(otherFile == other && memberText(companion, "scratch") == scratch0, "the fixture holds the sections as written");
+
+  static SectionExtras ex;
+  check(gsdf::registerBenchExtras(ex), "the scratch extra registers");
+  ex.text = scratch1;
+  gsdf::gfx::EditorHost host;
+  GsdfDsp d;
+  std::unique_ptr<gsdf::gfx::AudioProcessorEditor> made = d.createEditor(host);  // the window hands the extra its host
+  check(ex.host != nullptr, "the extra is connected to a window");
+  check(d.openFile(a).empty(), "a.gsdf opens with the extra registered");
+  check(ex.opened.size() == 1 && ex.opened[0].size() == 1 && ex.opened[0][0].first == "scratch" &&
+            ex.opened[0][0].second == scratch0,
+        "opened: the extra got \"scratch\" and its exact text, and neither \"map\" nor an absent section");
+
+  d.consumeStateDirty();
+  check(!d.consumeStateDirty(), "the dirty flag is down");
+  if (ex.host) ex.host->markChanged();
+  check(d.consumeStateDirty(), "the extra's markChanged raises the dirty flag");
+
+  auto checkFile = [&](const std::string& extrasPath, const std::string& what) {
+    const std::string t = textOf(bytesOf(extrasPath));
+    check(memberText(t, "map") == plainMap, what + ": \"map\" is the plain Bench's map text");
+    check(memberText(t, "scratch") == scratch1, what + ": \"scratch\" is the extra's new text, exactly");
+    check(memberText(t, "other") == otherFile, what + ": \"other\" is byte for byte");
+    check(memberText(t, "idle").empty(), what + ": a claimed section the extra gave no text for is not made");
+    check(gsdf::parseCommentedJson(t).ok, what + ": the companion is JSON");
+    check(memberText(t, "private_gui") == "{\"x\": 1}", what + ": the fixture's own section is as it was");
+  };
+  std::string why;
+  check(d.save(&why), "save: " + why);
+  checkFile(aExtras, "saved");
+  // Saved again with nothing changed: nothing moves.
+  const std::string once = textOf(bytesOf(aExtras));
+  check(d.save(&why) && textOf(bytesOf(aExtras)) == once, "saved again, the companion is byte for byte the same");
+
+  const std::string b = (dir / "b.gsdf").string(), bExtras = (dir / "b.extras.json").string();
+  ex.text = scratch1;
+  check(d.saveAs(b, &why), "save as: " + why);
+  checkFile(bExtras, "saved as");
+  check(ex.opened.size() >= 2 && ex.opened.back().size() == 1 && ex.opened.back().back().second == scratch1,
+        "save as: the extra is told what the new companion holds");
+
+  const size_t before = ex.opened.size();
+  GsdfDsp again;
+  check(again.openFile(b).empty(), "b.gsdf reopens");
+  check(ex.opened.size() == before + 1 && ex.opened.back().size() == 1 && ex.opened.back()[0].second == scratch1,
+        "reopened, the extra receives the new text");
+
+  // A file with no companion: an empty list.
+  const std::string c = (dir / "c.gsdf").string();
+  fs::copy_file(fixture("with_notes.gsdf"), c);
+  GsdfDsp none;
+  check(none.openFile(c).empty() && ex.opened.back().empty(), "no companion: the extra is opened with an empty list");
+  made.reset();
+  return g_fail ? 1 : 0;
+}
+
+// ── extras_audio: the extras' calls on the audio thread, the taps, setting writes and block peaks ─────────────────
+
+// The window's side of BenchHost, for an extra bound to a Bench that has no window here.
+struct DspHost final : gsdf::BenchHost {
+  explicit DspHost(GsdfDsp& d) : dsp(d) {}
+  void markChanged() override { dsp.markChanged(); }
+  void showPage(int) override {}
+  gsdf::BenchView view() const override { return {}; }
+  const gsdf::ChainFile& chain() const override { return dsp.model(); }
+  int addTap(const std::string& from) override { return dsp.addTap(from); }
+  void removeTap(int id) override { dsp.removeTap(id); }
+  float blockPeak(const std::string& id) override { return dsp.blockPeak(id); }
+  GsdfDsp& dsp;
+};
+
+// A scratch extra that records what the audio calls are handed: the taps on "in", "in.sidechain" and the saturator's
+// output, the BenchAudio fields; can replace the output with the saturator's tap; can write the gain's setting by id
+// at one block. Recording allocates: this runs outside the audio guard.
+struct AudioExtras final : gsdf::BenchExtras {
+  float preferredHeight() const override { return 0.0f; }
+  void attach(gsdf::gfx::Widget&, const gsdf::BenchView&) override {}
+  void update(const gsdf::BenchView&) override {}
+  void detach() override {}
+
+  void bind(gsdf::BenchHost& h) {
+    satTap = h.addTap("tanh_saturator");
+    inTap = h.addTap("in");
+    keyTap = h.addTap("in.sidechain");
+  }
+  void clear() {
+    on = replace = false;
+    setBlock = -1;
+    blocks = 0;
+    satL.clear(); satR.clear(); inL.clear(); inR.clear(); keyL.clear(); sidechainL.clear(); beforeSat.clear();
+    rates.clear(); frames.clear(); maxFrames.clear(); latencies.clear(); satChannels.clear(); absent.clear();
+    inBefore.clear();
+    setOk = false;
+  }
+
+  void prepareAudio(double rate, int max, int channels) override { prepared = {rate, (double) max, (double) channels}; }
+  // An extra that delays the output: the host must be told the graph's latency plus this (0: the output is the graph's in time).
+  int addLatency = 0;
+  int outputLatency() const override { return addLatency; }
+
+  void beforeGraph(const gsdf::BenchAudio& a) override {
+    if (!on) return;
+    const size_t n = (size_t) a.frames;
+    const float* in0 = a.tap(inTap, 0);
+    if (in0) inBefore.insert(inBefore.end(), in0, in0 + n);
+    const float* sat0 = a.tap(satTap, 0);
+    if (sat0) beforeSat.insert(beforeSat.end(), sat0, sat0 + n);  // not run yet: silence
+    if (setBlock >= 0 && blocks == (size_t) setBlock) setOk = a.setSetting(gainId, 0, setValue);
+  }
+
+  void afterGraph(gsdf::BenchAudio& a) override {
+    if (!on) return;
+    const size_t n = (size_t) a.frames;
+    rates.push_back(a.sampleRate);
+    frames.push_back(a.frames);
+    maxFrames.push_back(a.maxFrames);
+    latencies.push_back(a.latency);
+    satChannels.push_back(a.tapChannels(satTap));
+    absent.push_back(a.tap(9999, 0) == nullptr && a.tapChannels(9999) == 0);
+    auto take = [&](Vec& to, const float* p) {
+      if (p) to.insert(to.end(), p, p + n);
+    };
+    take(satL, a.tap(satTap, 0));
+    take(satR, a.tap(satTap, 1));
+    take(inL, a.tap(inTap, 0));
+    take(inR, a.tap(inTap, 1));
+    take(keyL, a.tap(keyTap, 0));
+    if (a.sidechain.getNumChannels() > 0) take(sidechainL, a.sidechain.getChannelPointer(0));
+    sidechainWidth = (int) a.sidechain.getNumChannels();
+    if (replace)
+      for (size_t c = 0; c < a.output.getNumChannels(); ++c)
+        if (const float* t = a.tap(satTap, (int) c)) std::memcpy(a.output.getChannelPointer(c), t, n * sizeof(float));
+    ++blocks;
+  }
+
+  bool on = false, replace = false, setOk = false;
+  long setBlock = -1;
+  float setValue = -12.0f;
+  int satTap = -1, inTap = -1, keyTap = -1, sidechainWidth = 0;
+  size_t blocks = 0;
+  std::string gainId = "gain";
+  std::vector<double> prepared;
+  Vec satL, satR, inL, inR, keyL, sidechainL, beforeSat, inBefore;
+  std::vector<double> rates;
+  std::vector<int> frames, maxFrames, latencies, satChannels;
+  std::vector<char> absent;
+};
+
+int extrasAudioMode(const gsdf::JsonValue& th) {
+  static AudioExtras ex;
+  check(gsdf::registerBenchExtras(ex), "the scratch extra registers");
+  const fs::path dir = gsdf::testing::makeScratchDir("gsdf_bench_extras_audio_");
+  const std::string testChain = fixture("test_chain.gsdf"), satOnly = (dir / "sat_only.gsdf").string();
+  {  // the second Bench's file: the saturator at test_chain's own settings, wired straight to out
+    GsdfDsp d;
+    check(d.openFile(testChain).empty(), "test_chain.gsdf opens");
+    const gsdf::ChainBlock* sat = bench::findBlock(d.model(), "tanh_saturator");
+    check(sat != nullptr, "test_chain.gsdf has a block tanh_saturator");
+    if (!sat) return 1;
+    gsdf::ChainFile f;
+    f.blocks.push_back(*sat);
+    f.wires = {gsdf::ChainWire{"in", "tanh_saturator"}, gsdf::ChainWire{"tanh_saturator", "out"}};
+    std::string why;
+    check(gsdf::writeChainFile(satOnly, f, d.blockTypes(), &why), "sat_only.gsdf written: " + why);
+  }
+  const double level = gsdftest::thresholdList(th, "levels_dbfs")[1];  // -18 dBFS, the line-up level
+  int cases = 0;
+  for (double rate : gsdftest::thresholdList(th, "rates_hz"))
+    for (double blockD : gsdftest::thresholdList(th, "block_sizes")) {
+      const uint32_t block = (uint32_t) blockD;
+      const std::string t = tag(rate, block);
+      const Stim s = stimulus(th, rate, level, 0.25);
+      const size_t total = s.l.size(), blocksInRun = (total + block - 1) / block;
+      std::vector<int> expectFrames;
+      for (size_t pos = 0; pos < total; pos += block) expectFrames.push_back((int) std::min<size_t>(block, total - pos));
+
+      // The reference: a second Bench with the saturator wired straight to out. The extra is off for it.
+      ex.clear();
+      const Out ref = render(rate, block, 2, s.l, s.r, &s.key, opening(satOnly));
+
+      // A run with the extra reading taps, the key routed; it changes nothing.
+      auto bound = [&](bool replace, long setBlock) {
+        return [&, replace, setBlock](ClapTestHost&, GsdfDsp& d) {
+          if (!d.openFile(testChain).empty()) return false;
+          static std::unique_ptr<DspHost> host;
+          host.reset(new DspHost(d));
+          ex.clear();
+          ex.bind(*host);
+          ex.on = true;
+          ex.replace = replace;
+          ex.setBlock = setBlock;
+          return true;
+        };
+      };
+      const Out plain = render(rate, block, 2, s.l, s.r, &s.key, opening(testChain));
+      const Out tapped = render(rate, block, 2, s.l, s.r, &s.key, bound(false, -1));
+      check(plain.ok && tapped.ok && ref.ok, t + ": the renders ran");
+      check(sameBits(tapped, plain), t + ": taps read, the output is the plain Bench's bit for bit");
+      check(ex.blocks == blocksInRun, t + ": the extra ran for every host block (" + std::to_string(ex.blocks) + ")");
+      check(sameBits(ex.satL, ref.l) && sameBits(ex.satR, ref.r),
+            t + ": the tap on the saturator's output is not what a Bench with it wired to out gives, bit for bit");
+      check(!sameBits(ex.satL, tapped.l), t + ": the tap is the host's output (the premise: it is not)");
+      check(sameBits(ex.inL, s.l) && sameBits(ex.inR, s.r) && sameBits(ex.inBefore, s.l),
+            t + ": the tap on \"in\" is not the input (after and before the graph)");
+      check(sameBits(ex.keyL, s.key) && sameBits(ex.sidechainL, s.key),
+            t + ": the sidechain tap and BenchAudio::sidechain are not the key the host routed");
+      check(std::all_of(ex.beforeSat.begin(), ex.beforeSat.end(), [](float v) { return v == 0.0f; }) &&
+                ex.beforeSat.size() == total,
+            t + ": a block's tap read before the graph ran is not silence");
+      check(ex.frames == expectFrames, t + ": BenchAudio::frames is not each host block's length");
+      check(std::all_of(ex.rates.begin(), ex.rates.end(), [&](double r) { return r == rate; }) &&
+                std::all_of(ex.maxFrames.begin(), ex.maxFrames.end(), [&](int m) { return m == (int) block; }),
+            t + ": sampleRate or maxFrames is not what the host prepared");
+      check(plain.latency == 28 && std::all_of(ex.latencies.begin(), ex.latencies.end(), [&](int l) { return l == (int) plain.latency; }),
+            t + ": BenchAudio::latency is not the graph's 28");
+      ex.addLatency = 17;  // made up: the extra says its afterGraph delays the output 17 samples
+      const Out later = render(rate, block, 2, s.l, s.r, &s.key, bound(false, -1));
+      ex.addLatency = 0;
+      check(later.ok && later.latency == 28 + 17 &&
+                std::all_of(ex.latencies.begin(), ex.latencies.end(), [](int l) { return l == 28; }),
+            t + ": an extra's outputLatency 17: the host is told " + std::to_string(later.latency) +
+                " (graph 28 + 17), BenchAudio::latency stays the graph's");
+      check(std::all_of(ex.satChannels.begin(), ex.satChannels.end(), [](int c) { return c == 2; }) &&
+                std::all_of(ex.absent.begin(), ex.absent.end(), [](char c) { return c != 0; }),
+            t + ": a tap's channels are not 2, or a tap that is not playing is not null");
+      check(ex.prepared.size() == 3 && ex.prepared[0] == rate && ex.prepared[1] == (double) block && ex.prepared[2] == 2.0,
+            t + ": prepareAudio was not told the rate, block and width");
+
+      // No key routed: the sidechain is silence, with channels.
+      const Out nokey = render(rate, block, 2, s.l, s.r, nullptr, bound(false, -1));
+      check(nokey.ok && sameBits(ex.sidechainL, Vec(total, 0.0f)) && ex.sidechainWidth > 0,
+            t + ": with no key routed the sidechain is not silence with channels");
+
+      // The after call replaces the output: the host gets the saturator's tap, bit for bit what the second Bench plays.
+      const Out replaced = render(rate, block, 2, s.l, s.r, &s.key, bound(true, -1));
+      check(replaced.ok && sameBits(replaced.l, ref.l) && sameBits(replaced.r, ref.r),
+            t + ": what the after call wrote is not what the host gets");
+
+      // A setting written by id from the audio thread at block K moves the playing slot as the editor's write does.
+      const long K = (long) blocksInRun / 2;
+      const Out byId = render(rate, block, 2, s.l, s.r, &s.key, bound(false, K));
+      const bool wrote = ex.setOk;
+      float modelGain = 99.0f;
+      const Out byEditor = render(
+          rate, block, 2, s.l, s.r, &s.key, opening(testChain), [&](GsdfDsp& d, size_t pos) {
+            if (pos == (size_t) K * block) d.setSetting("gain", 0, -12.0f);
+            return true;
+          });
+      render(rate, block, 2, s.l, s.r, &s.key, bound(false, K), [&](GsdfDsp& d, size_t pos) {
+        if (pos == (blocksInRun - 1) * block) modelGain = bench::findBlock(d.model(), "gain")->settings[0];
+        return true;
+      });
+      check(wrote, t + ": setSetting by id said no");
+      check(sameBits(byId, byEditor), t + ": a setting written by id is not the editor's write, bit for bit");
+      check(!sameBits(byId, plain), t + ": the written setting did not move the sound");
+      check(modelGain == 0.0f, t + ": the saved model moved (gain " + std::to_string(modelGain) + ")");
+      ++cases;
+    }
+  std::printf("%d cases: a tap on the saturator's output is a Bench with it wired to out bit for bit; the after call's output "
+              "is the host's; a setting written by id is the editor's; sidechain silent with no key\n", cases);
+
+  // A key of no channels reaches the extra as silence with channels (the Bench's own two-block call, as the formats make
+  // it), and the block peak is the largest sample of the block's output since it was last read.
+  {
+    ex.clear();
+    GsdfDsp d;
+    check(d.openFile(testChain).empty(), "test_chain.gsdf opens for the direct run");
+    DspHost host(d);
+    ex.bind(host);
+    ex.on = true;
+    gsdf::ProcessSpec spec;
+    spec.sampleRate = 48000.0;
+    spec.maximumBlockSize = 37;
+    spec.numChannels = 2;
+    d.prepare(spec);
+    const Stim s = stimulus(th, 48000.0, level, 0.05);
+    float peakSeen = 0.0f;
+    Vec l(37), r(37);
+    gsdf::AudioBlock<float> none;
+    for (int b = 0; b < 4; ++b) {
+      std::copy(s.l.begin() + b * 37, s.l.begin() + (b + 1) * 37, l.begin());
+      std::copy(s.r.begin() + b * 37, s.r.begin() + (b + 1) * 37, r.begin());
+      float* ch[2] = {l.data(), r.data()};
+      gsdf::AudioBlock<float> io(ch, 2, 37);
+      d.process(io, none, nullptr);
+      d.collect();
+    }
+    for (float v : ex.satL) peakSeen = std::max(peakSeen, std::fabs(v));
+    for (float v : ex.satR) peakSeen = std::max(peakSeen, std::fabs(v));
+    check(ex.sidechainWidth > 0 && sameBits(ex.sidechainL, Vec(4 * 37, 0.0f)),
+          "a key with no channels is not silence with channels");
+    d.gatherPeaks();  // the editor's tick: the one reader of the peaks
+    check(peakSeen > 0.0f && d.blockPeak("tanh_saturator") == peakSeen,
+          "the saturator's block peak is not the largest sample of its output");
+    check(d.blockPeak("tanh_saturator") == peakSeen, "reading the block peak twice gives the same value (one reader collects)");
+    d.gatherPeaks();
+    check(d.blockPeak("tanh_saturator") == 0.0f, "the block peak is not read and reset by the tick");
+    check(d.blockPeak("no such block") == 0.0f, "a block that is not there has a peak");
+    check(d.addTap("no such block") == -1 && !d.refusal().empty(), "a tap on a block that is not there is not refused");
+    std::printf("direct run: key of no channels is silence with channels; block peak %g read once, then 0\n", peakSeen);
+  }
+  return g_fail ? 1 : 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1681,6 +2119,9 @@ int main(int argc, char** argv) {
   else if (mode == "paste_refuse") rc = pasteRefuseMode();
   else if (mode == "duplicate") rc = duplicateMode(th);
   else if (mode == "cut") rc = cutMode();
+  else if (mode == "extras_sections") rc = extrasSectionsMode();
+  else if (mode == "extras_audio") rc = extrasAudioMode(th);
+  else if (mode == "extras_gsdf") rc = extrasGsdfMode();
   else std::fprintf(stderr, "unknown mode %s\n", mode.c_str());
   std::printf("%s %s (%d failures)\n", mode.c_str(), rc == 0 ? "PASSED" : "FAILED", g_fail);
   return rc;

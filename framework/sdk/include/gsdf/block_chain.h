@@ -278,6 +278,23 @@ public:
     return done;
   }
 
+  /** [audio-thread] As setSetting(node, ...), the block named by `blockId`: resolved in each chain it writes through
+   *  that chain's own graph (BlockGraph::find compares ids in place), so a block that moved to another index in a
+   *  newer chain is still the one written, in both chains of a crossover. False when no chain written to has the id
+   *  and row. Never allocates (pass an id that already exists as a string: a literal builds one). */
+  bool setSetting(const std::string& blockId, int row, float value) {
+    adopt();
+    bool done = false;
+    if (current_ && !(incoming_ && incoming_->ownSettings_)) done = current_->setSetting(blockId, row, value) || done;
+    if (incoming_) done = incoming_->setSetting(blockId, row, value) || done;
+    return done;
+  }
+
+  /** [audio-thread] The chain playing now (the one an observer is being told about), or null with none. Only valid
+   *  during the call it is read in: a later install may retire it. For an observer that maps a node index to a
+   *  block id. */
+  const BlockChain* playing() const { return current_; }
+
   /** Main thread or before prepare(): the observer every chain that plays is reported to, so it always sees the chain
    *  the listener hears last (current_, and each chain as it becomes current_). Null: none. The observer must outlive
    *  the chains' processing. */

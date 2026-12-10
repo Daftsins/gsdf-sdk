@@ -14,7 +14,7 @@
 cmake_minimum_required(VERSION 3.21)
 # 2.0.0: the first GSDF SDK. The SDK it derives from (ORIGIN) was 1.0.0; the
 # rename to gsdf breaks every name, so the major moves (CHANGELOG.md).
-project(GsdfSDK VERSION 2.6.0 LANGUAGES CXX)
+project(GsdfSDK VERSION 2.8.0 LANGUAGES CXX)
 # Threads::Threads rather than a literal -lpthread: on Android the threads
 # are in libc, and there is no libpthread to find.
 find_package(Threads REQUIRED)
@@ -328,6 +328,16 @@ elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   target_link_libraries(images_test PRIVATE gsdf_sdk Threads::Threads)
   target_compile_definitions(images_test PRIVATE GSDF_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
   add_test(NAME images COMMAND images_test)
+  # The PNG writer against PngDecoder, and against macOS's own reader (sips) where there is one.
+  add_executable(png_write_test tests/png_write_test.cpp)
+  target_link_libraries(png_write_test PRIVATE gsdf_sdk Threads::Threads)
+  add_test(NAME png_write COMMAND png_write_test)
+  # A font compiled into the test through gsdf_embed_files, loaded in place, moved along its weight axis.
+  gsdf_embed_files(_embedded_font_src NAME gsdf_test_fonts
+                   FILES "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/svgtext/GsdfTextVar.ttf")
+  add_executable(embedded_font_test tests/embedded_font_test.cpp "${_embedded_font_src}")
+  target_link_libraries(embedded_font_test PRIVATE gsdf_sdk Threads::Threads)
+  add_test(NAME embedded_font COMMAND embedded_font_test)
   add_executable(code_editor_test tests/code_editor_test.cpp)
   target_link_libraries(code_editor_test PRIVATE gsdf_sdk Threads::Threads)
   target_include_directories(code_editor_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
@@ -469,7 +479,11 @@ elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     target_link_libraries(gsdf_sdk_tests PRIVATE
       "-framework CoreMIDI" "-framework CoreFoundation" "-framework AppKit" objc)
   endif()
-  add_test(NAME sdk_tests COMMAND gsdf_sdk_tests)
+  # Run from an empty folder of its own: the suite fails when it finds a `gsdf-` entry in the directory it ran from
+  # (litter), and the build folder holds the generated `gsdf-embedded`.
+  file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sdk_tests_run")
+  add_test(NAME sdk_tests COMMAND gsdf_sdk_tests
+           WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sdk_tests_run")
 
   # ── Windows on Arm, parsed ─────────────────────────────────────────────────
   # No ARM64 CRT is installed on the box that develops this, so nothing here
@@ -825,7 +839,10 @@ elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   gsdf_add_rt_test(rt_trim      SOURCES examples/trim/plugin.cpp)
   gsdf_add_rt_test(rt_guiprobe  SOURCES examples/guiprobe/plugin.cpp)
   gsdf_add_rt_test(rt_showcase  SOURCES examples/showcase/plugin.cpp)
-  foreach(rt saturator synth ducker splitter arp sampler reverb trim guiprobe showcase)
+  # The Bench with the extras hook in use: a scratch extra registered from a static initialiser writes a setting, reads
+  # taps and replaces the output on every block (tests/bench_extras_test_extra.cpp).
+  gsdf_add_rt_test(rt_bench_extras SOURCES tools/bench/plugin.cpp tests/bench_extras_test_extra.cpp)
+  foreach(rt saturator synth ducker splitter arp sampler reverb trim guiprobe showcase bench_extras)
     add_test(NAME rt_safety_${rt} COMMAND rt_${rt})
   endforeach()
 

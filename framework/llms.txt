@@ -9,7 +9,7 @@
 
 This file exists for language models and coding agents. It is generated from the
 headers by `scripts/llms-txt.mjs`, so it cannot describe an API the code does
-not have. 300 headers, 884 public types.
+not have. 303 headers, 912 public types.
 
 Two things are worth knowing before writing any code against it. Every claim in
 this repository has a measurement behind it in `sdk/tests`, so if you are
@@ -125,6 +125,7 @@ built binaries as a host, and compiles the same DSP to WebAssembly.
 - [audiostream.h](sdk/include/gsdf/audiostream.h): reading an audio file without holding all of it
 - [auv3_wrapper.h](sdk/include/gsdf/auv3_wrapper.h): the Audio Unit v3 format wrapper (AUAudioUnit), for macOS and iOS
 - [bench_extras.h](sdk/include/gsdf/bench_extras.h): the one hook a private Bench plugs into
+- [bench_theme.h](sdk/include/gsdf/bench_theme.h): the one hook that re-dresses the whole Bench (colours, sizes, faces, part painters, settingStyle, stripSwitchesOff)
 - [bigint.h](sdk/include/gsdf/bigint.h): BigInteger: signed integers of any size
 - [block_chain.h](sdk/include/gsdf/block_chain.h): a graph of blocks built at run time from a .gsdf, and the swap of one running graph for another
 - [block_graph.h](sdk/include/gsdf/block_graph.h): any graph of blocks (<gsdf/blocks.h>), built in code, run in signal order with every meeting lined up
@@ -149,6 +150,7 @@ built binaries as a host, and compiles the same DSP to WebAssembly.
 - [dynamic_eq.h](sdk/include/gsdf/dynamic_eq.h): The dynamic equaliser: a band that compresses itself
 - [dynamics.h](sdk/include/gsdf/dynamics.h): the rest of the dynamics family
 - [effects.h](sdk/include/gsdf/effects.h): composite effects
+- [embedded_file.h](sdk/include/gsdf/embedded_file.h): a file compiled into the binary
 - [eq.h](sdk/include/gsdf/eq.h): the parametric equaliser, as a machine
 - [expression.h](sdk/include/gsdf/expression.h): arithmetic parsed from text, with named symbols, evaluated at
 - [fader_mix.h](sdk/include/gsdf/fader_mix.h): a parallel dry/wet mix on two dB faders, the dry path delayed to line up with the wet one
@@ -354,6 +356,7 @@ built binaries as a host, and compiles the same DSP to WebAssembly.
 - [plugin_editor.h](sdk/include/gsdf/gfx/plugin_editor.h): Binding the native UI to plugin parameters, and the editor a plugin gets
 - [plugin_list.h](sdk/include/gsdf/gfx/plugin_list.h): PluginListComponent: the table a host shows of the plugins it knows about
 - [png.h](sdk/include/gsdf/gfx/png.h): PNG, into the same premultiplied RGBA a Bitmap holds
+- [png_write.h](sdk/include/gsdf/gfx/png_write.h): A Bitmap written as a PNG: lossless, so a one-pixel line stays one pixel
 - [popup.h](sdk/include/gsdf/gfx/popup.h): PopupMenu: a list that opens over everything, takes the mouse, and closes on
 - [popup_item.h](sdk/include/gsdf/gfx/popup_item.h): One row of a popup menu
 - [popup_overlay.h](sdk/include/gsdf/gfx/popup_overlay.h): A PopupMenu shown INSIDE the editor, and driven from the keyboard

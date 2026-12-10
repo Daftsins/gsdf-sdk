@@ -9,7 +9,7 @@
 
 This file exists for language models and coding agents. It is generated from the
 headers by `scripts/llms-txt.mjs`, so it cannot describe an API the code does
-not have. 300 headers, 884 public types.
+not have. 303 headers, 912 public types.
 
 Two things are worth knowing before writing any code against it. Every claim in
 this repository has a measurement behind it in `sdk/tests`, so if you are
@@ -387,9 +387,19 @@ the one hook a private Bench plugs into
 
 `sdk/include/gsdf/bench_extras.h`
 
-BenchView, BenchExtras
+BenchView, BenchAudio, BenchBox, BenchHost, BenchMenuTarget, BenchMenuItem, BenchExtras
 
 Free functions: `registerBenchExtras` (Registers the extras benchExtras() returns); `benchExtras` (The registered extras, or null when none are)
+
+### bench_theme.h
+
+the one hook that re-dresses the whole Bench (colours, sizes, faces, part painters, settingStyle, stripSwitchesOff)
+
+`sdk/include/gsdf/bench_theme.h`
+
+BenchTokens, BenchMetrics, BenchFonts, BenchPicture, BenchHeaderPart, BenchHeaderButtonPart, BenchRefusalPart, BenchChooserCell, BenchChooserPart, BenchSectionPart, BenchMinimapItem, BenchMinimapPart, BenchMapFramePart, BenchBlockPart, BenchExtrasBoxPart, BenchNotePart, BenchPortPart, BenchHintPart, BenchSettingPart, BenchTheme, BenchLook
+
+Free functions: `outline` (A 1px outline inside `r`, drawn as four filled strips so it lands on whole pixels); `registerBenchTheme` (Registers the theme benchTheme() returns); `benchTheme` (The registered theme, else a function-local default)
 
 ### bigint.h
 
@@ -594,6 +604,14 @@ composite effects
 `sdk/include/gsdf/effects.h`
 
 Reverb, ChorusT, Chorus, PhaserT, Phaser, Limiter, NoiseGateT, NoiseGate, LinkwitzRileyT, LinkwitzRiley, StereoWidenerT, StereoWidener, PannerT, Panner
+
+### embedded_file.h
+
+a file compiled into the binary
+
+`sdk/include/gsdf/embedded_file.h`
+
+EmbeddedFile
 
 ### eq.h
 
@@ -1255,6 +1273,16 @@ PNG, into the same premultiplied RGBA a Bitmap holds
 
 PngImage, PngDecoder
 
+### png_write.h
+
+A Bitmap written as a PNG: lossless, so a one-pixel line stays one pixel
+
+`sdk/include/gsdf/gfx/png_write.h`
+
+BitWriter
+
+Free functions: `putFixedSymbol` (The fixed literal/length code of RFC 1951 §3.2.6); `putFixedMatch` (A match of `length` (3..258) at `distance` (1..32768) in the fixed code); `adler32` (Adler-32 (RFC 1950 §8.2 and its sample code)); `zlibCompress` (zlib stream (RFC 1950) holding `data` as DEFLATE blocks of at most 65535 input bytes, each fixed-Huffman or stored, whichever is smaller); `putChunk` (One chunk: length, type, data, CRC-32 over type and data (§5.3)); `paeth` (The Paeth predictor (PNG §9.4)); `filtered` (Filter `type` (§9.2) of byte `i` of `row`, given the row above (zeros for the first row) and four bytes per pixel); `encodePng` (The PNG file for `bitmap`, as bytes: 8-bit RGBA, straight alpha, lossless); `writePng` (Writes `bitmap` to `path` as a PNG (UTF-8 path); false if it is empty or the file cannot be written whole)
+
 ### popup.h
 
 PopupMenu: a list that opens over everything, takes the mouse, and closes on
@@ -1385,7 +1413,7 @@ Finding a typeface on the machine the plugin is running on
 
 (no public types)
 
-Free functions: `readFileBytes` (Reads a whole file, or an empty vector); `loadTypefaceFile` (A typeface read from a font file, mapped rather than copied into memory where the system allows; null when the file cannot be read or is not a font this can read); `emojiTypeface` (The system's colour emoji face, or null: Segoe UI Emoji on Windows, Apple Color Emoji on macOS, Noto Color Emoji on Linux -- what Font draws an emoji from, in colour, wherever its text asks for an emoji's look); `systemTypeface` (The first readable typeface from the usual places, or null); `fallbackFacesRead` (How many fallback face files have been read so far, whether or not they parsed -- what a character has cost in file reads and memory); `fallbackTypeface` (A typeface on this machine with a glyph for `codepoint`, or null)
+Free functions: `readFileBytes` (Reads a whole file, or an empty vector); `loadTypefaceBytes` (A typeface read from bytes where they are, without a copy: a font compiled into the binary (gsdf_embed_files, <gsdf/embedded_file.h>) is the use); `loadTypefaceFile` (A typeface read from a font file, mapped rather than copied into memory where the system allows; null when the file cannot be read or is not a font this can read); `emojiTypeface` (The system's colour emoji face, or null: Segoe UI Emoji on Windows, Apple Color Emoji on macOS, Noto Color Emoji on Linux -- what Font draws an emoji from, in colour, wherever its text asks for an emoji's look); `systemTypeface` (The first readable typeface from the usual places, or null); `fallbackFacesRead` (How many fallback face files have been read so far, whether or not they parsed -- what a character has cost in file reads and memory); `fallbackTypeface` (A typeface on this machine with a glyph for `codepoint`, or null)
 
 ### system_tray.h
 

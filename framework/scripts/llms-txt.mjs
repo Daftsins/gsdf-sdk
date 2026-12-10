@@ -589,6 +589,24 @@ bakes nothing in.
    order while playing: \`install()\` the new chain on the main thread, write
    its controls with \`LiveChain::setSetting\` every block, and the new chain
    starts at the settings the old one had.
+5. **A private Bench is one theme and one extra, registered from the core.**
+   List the core's Bench sources in \`GSDF_CORE_BENCH_SOURCES\`
+   (\`gsdf-core.cmake\`); their static initialisers call
+   \`gsdf::registerBenchTheme\` (\`<gsdf/bench_theme.h>\`: colour tokens,
+   metrics, four fonts, a \`LookAndFeel\` and a painter for each part, the
+   setting rows' style (\`settingStyle\`: \`Filled\` has the label inside the bar and the
+   number on the fill's edge, painted by \`drawSetting\`) and \`stripSwitchesOff\` (a click
+   on a block's title strip switches it); every
+   member defaults to what the Bench always drew, so override only what
+   differs) and \`gsdf::registerBenchExtras\` (\`<gsdf/bench_extras.h>\`:
+   pages, menu items, sections of \`<name>.extras.json\`, taps, boxes, audio
+   hooks). Fonts go in the binary through \`gsdf_embed_files\`
+   (\`<gsdf/embedded_file.h>\`) and \`gfx::loadTypefaceBytes\`. Threads: the
+   theme, pages, menus, sections and \`paintBox\` run on the main thread;
+   \`prepareAudio\` is main thread and may allocate; \`beforeGraph\` and
+   \`afterGraph\` run on the audio thread and never allocate, lock or wait.
+   Boxes and sections never reach the \`.gsdf\`: the file stays a plain
+   graph the owner can apply with steps 1 to 4.
 
 ## Rules that are not guessable from the API
 
