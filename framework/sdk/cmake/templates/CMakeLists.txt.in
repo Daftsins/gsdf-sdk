@@ -65,3 +65,11 @@ if(GSDF_SDK_SOURCE)
   gsdf_add_rt_test(@TARGET@Rt SOURCES src/plugin.cpp)
   add_test(NAME realtime COMMAND @TARGET@Rt)
 endif()
+
+# A test that hangs stops at its limit. These are the programs GSDF Test's verify and realtime are: measured at
+# 0.31 s and 0.62 s (sdk/tests/plugins/test_durations.json, 2026-12-10), times 5, rounded up to the next 10 s
+# (the rule written in that file) = 10 s. Your own tests: see gsdf_test_timeouts() in GsdfSDKHelpers.cmake.
+set_tests_properties(verify PROPERTIES TIMEOUT 10)
+if(TEST realtime)
+  set_tests_properties(realtime PROPERTIES TIMEOUT 10)
+endif()

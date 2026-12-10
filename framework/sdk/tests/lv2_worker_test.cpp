@@ -259,6 +259,11 @@ int main() {
       while (!done.load()) {
         state->save(handle, storeCb, nullptr, 0, nullptr);
         state->restore(handle, retrieveCb, nullptr, 0, nullptr);
+        // A real host calls save and restore a few times a second. Back to back, this thread took the wrapper's
+        // mutex again before the woken worker ran (a sample of the stuck test, 2026-12-10, showed the main thread
+        // waiting in std::mutex::lock inside workerWork for minutes on an idle Mac, and the test passing in 1.7 s
+        // with 14 busy loops beside it): the lock is not fair, and a starved worker is no overlap to look for.
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
       }
     });
     for (int i = 0; i < kLoads; ++i) {
@@ -308,6 +313,10 @@ int main() {
         freeWheel = freeWheel >= 0.5f ? 0.0f : 1.0f;
         d->run(handle, kFrames);
         ++flips;
+        // A real audio thread waits for the next block (64 frames is over a millisecond). Back to back it took the
+        // wrapper's mutex again before the woken worker ran: sampled on an idle Mac the main thread waited in
+        // std::mutex::lock inside workerWork for minutes (the same starvation as the host loop above).
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
       }
     });
     constexpr int kLoads = 150;

@@ -996,6 +996,126 @@ function(_gsdf_link_core TARGET)
   endif()
 endfunction()
 
+# ── gsdf_test_timeouts(DURATIONS <json>) ─────────────────────────────────────
+#
+#   gsdf_test_timeouts(DURATIONS "${CMAKE_CURRENT_SOURCE_DIR}/test_durations.json")
+#
+# Put a TIMEOUT on every test registered in the calling directory, from how long
+# the test was MEASURED to take, so a test that hangs stops at a few times its
+# own run and not at ctest's default (25 minutes) or an hour a machine allows.
+# Call it last in the directory, after every add_test.
+#
+# The file is measured/rule/seconds, written by
+# tests/checks/measure_test_durations.py from ctest's own CTestCostData.txt:
+#   {"measured": {...}, "rule": {"factor": 5, "round_up_to": 10, ...},
+#    "seconds": {"<test>": <average seconds>, ...}}
+# and the rule lives there once, with the measurements that justify its factor:
+#   TIMEOUT = measured seconds x factor, rounded up to the next multiple of
+#   round_up_to (so never below round_up_to).
+# A new test: build, run ctest, then
+#   measure_test_durations.py --build-dir <build> --out <json> --only-missing
+# which adds it and leaves every measured test's limit where it was. A test
+# with no measured value gets no TIMEOUT (and a status line naming it); the
+# check that lists the build's tests (check_test_timeouts.py) then fails on it.
+function(gsdf_test_timeouts)
+  cmake_parse_arguments(ARG "" "DURATIONS" "" ${ARGN})
+  if(NOT ARG_DURATIONS OR NOT EXISTS "${ARG_DURATIONS}")
+    message(FATAL_ERROR "gsdf_test_timeouts: DURATIONS must be a measured durations file, got '${ARG_DURATIONS}'")
+  endif()
+  get_filename_component(ARG_DURATIONS "${ARG_DURATIONS}" ABSOLUTE)
+  # Reconfigure when the measurements change. Once per file for the whole project, by its normalised path: several directories
+  # read one file (one as ../x.json), and Ninja refuses a build.ninja that lists the same file as an output of its re-run rule twice.
+  get_property(_known GLOBAL PROPERTY GSDF_TEST_DURATION_FILES)
+  if(NOT "${ARG_DURATIONS}" IN_LIST _known)
+    set_property(GLOBAL APPEND PROPERTY GSDF_TEST_DURATION_FILES "${ARG_DURATIONS}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ARG_DURATIONS}")
+  endif()
+  file(READ "${ARG_DURATIONS}" _json)
+  string(JSON _factor GET "${_json}" rule factor)
+  string(JSON _step GET "${_json}" rule round_up_to)
+  # CMake's math() is integer only: work in milliseconds.
+  math(EXPR _step_ms "${_step} * 1000")
+  get_property(_tests DIRECTORY PROPERTY TESTS)
+  foreach(_t IN LISTS _tests)
+    string(JSON _sec ERROR_VARIABLE _err GET "${_json}" seconds "${_t}")
+    if(_err)
+      message(STATUS "gsdf_test_timeouts: ${_t} not measured")
+      continue()
+    endif()
+    if(NOT _sec MATCHES "^([0-9]+)(\\.([0-9]*))?$")
+      message(FATAL_ERROR "gsdf_test_timeouts: ${_t}: '${_sec}' in ${ARG_DURATIONS} is not a plain number of seconds")
+    endif()
+    set(_whole "${CMAKE_MATCH_1}")
+    set(_frac "${CMAKE_MATCH_3}000")
+    string(SUBSTRING "${_frac}" 0 3 _frac)
+    # A leading 0 would read as octal in math().
+    string(REGEX REPLACE "^0+([0-9])" "\\1" _frac "${_frac}")
+    math(EXPR _ms "${_whole} * 1000 + ${_frac}")
+    math(EXPR _limit_ms "${_ms} * ${_factor}")
+    math(EXPR _limit "((${_limit_ms} + ${_step_ms} - 1) / ${_step_ms}) * ${_step}")
+    if(_limit LESS _step)
+      set(_limit ${_step})
+    endif()
+    set_tests_properties(${_t} PROPERTIES TIMEOUT ${_limit})
+  endforeach()
+endfunction()
+
+# ── The product manifest ─────────────────────────────────────────────────────
+# What gsdf_add_plugin() ships, written where a tool can read it:
+# <build>/gsdf-products-<config>.json. Each bundle is recorded as
+# plugin|target|format|<where the build puts it> in the global property
+# GSDF_PRODUCT_BUNDLES; the file is written once, when the top-level
+# CMakeLists has been read (cmake_language(DEFER), CMake 3.19; the SDK needs
+# 3.21), so a plugin added later in the project is in it, and with
+# file(GENERATE) so a multi-config generator gets one file per configuration.
+# A target that was skipped (AAX without Avid's SDK, AU off macOS) is not recorded.
+function(_gsdf_write_products)
+  get_property(_bundles GLOBAL PROPERTY GSDF_PRODUCT_BUNDLES)
+  set(_json "{\n  \"format\": 1,\n  \"products\": [")
+  set(_sep "")
+  foreach(_b IN LISTS _bundles)
+    string(REPLACE "|" ";" _f "${_b}")
+    list(GET _f 0 _plugin)
+    list(GET _f 1 _target)
+    list(GET _f 2 _format)
+    list(GET _f 3 _path)
+    string(APPEND _json "${_sep}\n    {\"plugin\": \"${_plugin}\", \"target\": \"${_target}\", "
+                        "\"format\": \"${_format}\", \"path\": \"${_path}\"}")
+    set(_sep ",")
+  endforeach()
+  string(APPEND _json "\n  ]\n}\n")
+  file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/gsdf-products-$<CONFIG>.json" CONTENT "${_json}")
+endfunction()
+
+# _gsdf_record_product(<fixture> <plugin> <target> <format>): the bundle the
+# format helper made, unless the plugin is a FIXTURE or the target was skipped.
+function(_gsdf_record_product FIXTURE PLUGIN TARGET_NAME FORMAT)
+  if(FIXTURE OR NOT TARGET ${TARGET_NAME})
+    return()
+  endif()
+  # Where each helper puts the bundle a host scans (see gsdf_add_clap, _vst3,
+  # _au, _lv2, _auv3, _aax): a bundle directory on Apple, else the module
+  # itself (CLAP), the vst3/<target>.vst3 and aax/<target>.aaxplugin folders
+  # the helpers assemble beside it, or the <target>.lv2 folder.
+  if(APPLE AND NOT FORMAT STREQUAL "lv2")
+    set(_path "$<TARGET_BUNDLE_DIR:${TARGET_NAME}>")
+  elseif(FORMAT STREQUAL "vst3")
+    set(_path "$<TARGET_FILE_DIR:${TARGET_NAME}>/vst3/${TARGET_NAME}.vst3")
+  elseif(FORMAT STREQUAL "aax")
+    set(_path "$<TARGET_FILE_DIR:${TARGET_NAME}>/aax/${TARGET_NAME}.aaxplugin")
+  elseif(FORMAT STREQUAL "lv2")
+    set(_path "$<TARGET_FILE_DIR:${TARGET_NAME}>/${TARGET_NAME}.lv2")
+  else()
+    set(_path "$<TARGET_FILE:${TARGET_NAME}>")
+  endif()
+  set_property(GLOBAL APPEND PROPERTY GSDF_PRODUCT_BUNDLES "${PLUGIN}|${TARGET_NAME}|${FORMAT}|${_path}")
+  get_property(_deferred GLOBAL PROPERTY GSDF_PRODUCTS_WRITE_DEFERRED)
+  if(NOT _deferred)
+    set_property(GLOBAL PROPERTY GSDF_PRODUCTS_WRITE_DEFERRED TRUE)
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _gsdf_write_products)
+  endif()
+endfunction()
+
 # ── gsdf_add_plugin(<name> SOURCES a.cpp [CLAP <t>] [VST3 <t>] [AU <t>] [AUV3 <t>] [LV2 <t>] [AAX <t>]) ──
 #
 #   gsdf_add_plugin(MyPlugin SOURCES plugin.cpp
@@ -1004,7 +1124,13 @@ endfunction()
 #     [AUV3_CONTAINER MyPluginApp])
 #     AU_VENDOR "My Company" AU_NAME "My Plugin" AU_BUNDLE_ID com.mycompany.myplugin
 #     AAX_MANUFACTURER "Manu" AAX_PRODUCT "Mypl"
-#     [UI_DIR ui UI_ENTRY index.html])
+#     [UI_DIR ui UI_ENTRY index.html] [FIXTURE])
+#
+# FIXTURE: a plugin your tests build, never shipped. `gsdf kit validate` and
+# `gsdf kit install` skip it. Every other plugin's bundles are recorded in
+# <build>/gsdf-products-<config>.json (one file per configuration), which is
+# what those two read: {"format": 1, "products": [{"plugin", "target",
+# "format": "clap|vst3|au|auv3|lv2|aax", "path": <absolute path of the bundle>}]}.
 #
 # One compile of the source, then one bundle per format named, each the same
 # artifact the single-format helper would have produced under that name. AU
@@ -1026,7 +1152,7 @@ endfunction()
 # UI_DIR (and UI_ENTRY) is gsdf_add_ui() on each of those compiles: the
 # shared object, and AUv3's and AAX's own.
 function(gsdf_add_plugin NAME)
-  cmake_parse_arguments(ARG "" "CLAP;VST3;AU;AUV3;LV2;AAX;AU_SUBTYPE;AU_MANUFACTURER;AU_TYPE;AU_VENDOR;AU_NAME;AU_BUNDLE_ID;AUV3_SUBTYPE;AUV3_CONTAINER;AAX_MANUFACTURER;AAX_PRODUCT;VERSION;UI_DIR;UI_ENTRY"
+  cmake_parse_arguments(ARG "FIXTURE" "CLAP;VST3;AU;AUV3;LV2;AAX;AU_SUBTYPE;AU_MANUFACTURER;AU_TYPE;AU_VENDOR;AU_NAME;AU_BUNDLE_ID;AUV3_SUBTYPE;AUV3_CONTAINER;AAX_MANUFACTURER;AAX_PRODUCT;VERSION;UI_DIR;UI_ENTRY"
                         "SOURCES" ${ARGN})
   if(NOT ARG_SOURCES)
     message(FATAL_ERROR "gsdf_add_plugin(${NAME}): SOURCES is required")
@@ -1080,6 +1206,7 @@ function(gsdf_add_plugin NAME)
     if(_ui_args AND TARGET ${ARG_AUV3})
       gsdf_add_ui(${ARG_AUV3} ${_ui_args})
     endif()
+    _gsdf_record_product("${ARG_FIXTURE}" ${NAME} ${ARG_AUV3} auv3)
   endif()
   if(ARG_AAX)
     set(_aax_args)
@@ -1095,6 +1222,7 @@ function(gsdf_add_plugin NAME)
     if(_ui_args AND TARGET ${ARG_AAX})
       gsdf_add_ui(${ARG_AAX} ${_ui_args})
     endif()
+    _gsdf_record_product("${ARG_FIXTURE}" ${NAME} ${ARG_AAX} aax)
   endif()
   if(NOT (ARG_CLAP OR ARG_VST3 OR ARG_AU OR ARG_LV2))
     return()
@@ -1137,9 +1265,11 @@ function(gsdf_add_plugin NAME)
 
   if(ARG_CLAP)
     gsdf_add_clap(${ARG_CLAP} OBJECTS ${_obj})
+    _gsdf_record_product("${ARG_FIXTURE}" ${NAME} ${ARG_CLAP} clap)
   endif()
   if(ARG_VST3)
     gsdf_add_vst3(${ARG_VST3} OBJECTS ${_obj})
+    _gsdf_record_product("${ARG_FIXTURE}" ${NAME} ${ARG_VST3} vst3)
   endif()
   if(ARG_AU)
     set(_au_args)
@@ -1152,9 +1282,11 @@ function(gsdf_add_plugin NAME)
       list(APPEND _au_args VERSION "${ARG_VERSION}")
     endif()
     gsdf_add_au(${ARG_AU} OBJECTS ${_obj} ${_au_args})
+    _gsdf_record_product("${ARG_FIXTURE}" ${NAME} ${ARG_AU} au)
   endif()
   if(ARG_LV2)
     gsdf_add_lv2(${ARG_LV2} OBJECTS ${_obj})
+    _gsdf_record_product("${ARG_FIXTURE}" ${NAME} ${ARG_LV2} lv2)
   endif()
 endfunction()
 

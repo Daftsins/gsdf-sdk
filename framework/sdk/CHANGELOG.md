@@ -3,6 +3,21 @@
 The GSDF SDK's own versions. What came before 2.0.0 is the Sonore SDK's history,
 kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 
+## 3.1.0 — 2026-12-10
+
+- `gsdf_test_timeouts(DURATIONS <json>)` puts a TIMEOUT on every test of the calling directory from how long the test
+  was measured to take. The file holds the measurements and the rule (`TIMEOUT` = measured seconds x factor, rounded up
+  to the next 10 s), written by `measure_test_durations.py` from ctest's own cost data. A new test needs
+  `measure_test_durations.py --build-dir <build> --out <json> --only-missing`, which adds it and moves no existing limit.
+  A test with no measurement gets no TIMEOUT and a status line naming it.
+- `gsdf_add_plugin(... FIXTURE)` marks a plugin your tests build and never ship. Every other plugin's bundles are written
+  to `<build>/gsdf-products-<config>.json` (what `gsdf kit validate` and `gsdf kit install` read), one file per
+  configuration.
+- The SDK's own hand-set TIMEOUTs (900, 300, 600, 60, 1800 s, none with a source) are replaced by the helper, and the
+  generated project's `verify` and `realtime` tests carry a measured TIMEOUT.
+
+Migration: none needed. A test plugin a project builds for its tests should add `FIXTURE`.
+
 ## 3.0.0 — 2026-12-10
 
 The public GSDF Bench left GSDF by the owner's decision of 2026-12-10. Tuning a plugin's sound becomes a GSDF workflow

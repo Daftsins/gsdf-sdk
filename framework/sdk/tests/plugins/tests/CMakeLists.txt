@@ -26,3 +26,7 @@ foreach(_t IN LISTS _all_tests)
     set_tests_properties(${_t} PROPERTIES LABELS realtime RUN_SERIAL TRUE)
   endif()
 endforeach()
+
+# A time limit on every test the areas registered, rt tests included, from the measured durations; the rule is
+# written in that file (gsdf_test_timeouts). A new test: tests/checks/measure_test_durations.py --only-missing.
+gsdf_test_timeouts(DURATIONS "${CMAKE_CURRENT_SOURCE_DIR}/../test_durations.json")

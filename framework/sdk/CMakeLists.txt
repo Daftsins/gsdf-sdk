@@ -14,7 +14,7 @@
 cmake_minimum_required(VERSION 3.21)
 # 2.0.0: the first GSDF SDK. The SDK it derives from (ORIGIN) was 1.0.0; the
 # rename to gsdf breaks every name, so the major moves (CHANGELOG.md).
-project(GsdfSDK VERSION 3.0.0 LANGUAGES CXX)
+project(GsdfSDK VERSION 3.1.0 LANGUAGES CXX)
 # Threads::Threads rather than a literal -lpthread: on Android the threads
 # are in libc, and there is no libpthread to find.
 find_package(Threads REQUIRED)
@@ -296,7 +296,6 @@ elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
                    "-DTOOLSET=${CMAKE_GENERATOR_TOOLSET}"
                    "-DPLUGIN=${CMAKE_CURRENT_SOURCE_DIR}/examples/trim/plugin.cpp"
                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/install_consume.cmake")
-  set_tests_properties(install_consume PROPERTIES TIMEOUT 900)
   # cmake/gsdf_new_plugin.cmake, run as a new user runs it, and its project
   # built and tested.
   add_test(NAME new_plugin
@@ -305,7 +304,14 @@ elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
                    "-DGEN=${CMAKE_GENERATOR}" "-DPLATFORM=${CMAKE_GENERATOR_PLATFORM}"
                    "-DTOOLSET=${CMAKE_GENERATOR_TOOLSET}"
                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/new_plugin.cmake")
-  set_tests_properties(new_plugin PROPERTIES TIMEOUT 900)
+  # gsdf_add_plugin's manifest of the bundles it ships (and the FIXTURE it leaves out), read
+  # from a scratch project's build.
+  add_test(NAME products_manifest
+           COMMAND "${CMAKE_COMMAND}" "-DSDK=${CMAKE_CURRENT_SOURCE_DIR}"
+                   "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/products_manifest" "-DCONFIG=$<CONFIG>"
+                   "-DGEN=${CMAKE_GENERATOR}" "-DPLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+                   "-DTOOLSET=${CMAKE_GENERATOR_TOOLSET}"
+                   -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/products_manifest.cmake")
   # The widgets with RTTI off, which a dynamic_cast once made throw.
   add_executable(no_rtti_test tests/no_rtti_test.cpp)
   target_link_libraries(no_rtti_test PRIVATE gsdf_sdk)
@@ -342,7 +348,6 @@ elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   target_link_libraries(code_editor_test PRIVATE gsdf_sdk Threads::Threads)
   target_include_directories(code_editor_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
   add_test(NAME code_editor COMMAND code_editor_test)
-  set_tests_properties(opengl PROPERTIES TIMEOUT 300)
   if(UNIX AND NOT APPLE)
     target_link_libraries(opengl_test PRIVATE dl)
   endif()
@@ -751,12 +756,6 @@ elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   target_link_libraries(fuzz_hosted PRIVATE gsdf_sdk)
   gsdf_enable_hosting(fuzz_hosted)
   add_test(NAME fuzz_hosted COMMAND fuzz_hosted "${GSDF_PLUGIN_DIR}" --steps $<IF:$<CONFIG:Debug>,300,3000>)
-  set_tests_properties(fuzz_parsers fuzz_state fuzz_calls_synth fuzz_calls_ducker fuzz_calls_splitter
-                       fuzz_ui fuzz_widgets fuzz_graphics fuzz_hosted fuzz_midi_osc
-                       fuzz_core_crypto fuzz_audio_io fuzz_core_data fuzz_plugin_state fuzz_user_presets
-                       fuzz_gui_widgets fuzz_images fuzz_gui_infra fuzz_code_editor fuzz_system fuzz_modules
-                       fuzz_javascript fuzz_app_infra
-                       PROPERTIES TIMEOUT 600)
   # Every kind of MIDI a hosted VST3 emits, kept by the host.
   add_executable(vst3_host_midi_test tests/vst3_host_midi_test.cpp)
   target_link_libraries(vst3_host_midi_test PRIVATE gsdf_sdk)
@@ -1374,7 +1373,7 @@ elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     # registration in the wrapper and WebView2 serving them. The page checks
     # its modules, its bytes and WebGL2 before it moves the parameter.
     gsdf_add_plugin(GsdfUiFolderProbe SOURCES tests/ui_folder_fixture.cpp
-      CLAP GsdfUiFolderProbe
+      CLAP GsdfUiFolderProbe FIXTURE
       UI_DIR tests/data/ui_folder UI_ENTRY index.html)
     add_test(NAME clap_ui_folder
              COMMAND clap_host_test $<TARGET_FILE:GsdfUiFolderProbe> --expect-web-editor
@@ -1482,6 +1481,12 @@ elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
       set_tests_properties(${_serial} PROPERTIES RUN_SERIAL TRUE)
     endif()
   endforeach()
+
+  # A time limit on every test above, from how long it was measured to take
+  # (tests/test_durations.json; the rule and its measurements are in that file
+  # and at gsdf_test_timeouts). A new test is added to the file with
+  # tests/checks/measure_test_durations.py --only-missing.
+  gsdf_test_timeouts(DURATIONS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_durations.json")
 endif()
 
 # The demo executable and the ASIO probe are SDK-internal, like the examples and

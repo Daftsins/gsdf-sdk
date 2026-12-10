@@ -188,6 +188,12 @@ add_subdirectory(sdk)
 gsdf_add_plugin(MyPlugin SOURCES plugin.cpp)   # CLAP, VST3, AU, LV2, standalone
 ```
 
+A plugin your tests build and never ship takes `FIXTURE` (`gsdf_add_plugin(... FIXTURE)`);
+every other plugin's bundles are listed in `<build>/gsdf-products-<config>.json`.
+Every test gets a time limit from its measured duration with
+`gsdf_test_timeouts(DURATIONS <json>)`, called last in the directory that registers
+them (`sdk/docs/guides/testing.md`, "Time limits").
+
 A private core registered with `gsdf core set` is picked up by
 `gsdf_add_plugin` (its headers) with nothing named in the project: see `sdk/cmake/GsdfSDKHelpers.cmake`.
 

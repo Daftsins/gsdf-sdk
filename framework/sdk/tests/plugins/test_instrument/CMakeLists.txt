@@ -30,3 +30,6 @@ add_test(NAME verify_instrument COMMAND GSDFTestInstrumentApp --verify)
 # plugin's own source, so it needs the SDK's test sources.
 gsdf_add_rt_test(GSDFTestInstrumentRt SOURCES plugin.cpp)
 add_test(NAME realtime_instrument COMMAND GSDFTestInstrumentRt)
+
+# A time limit from the measured durations, the rule written in that file (gsdf_test_timeouts).
+gsdf_test_timeouts(DURATIONS "${CMAKE_CURRENT_SOURCE_DIR}/../test_durations.json")

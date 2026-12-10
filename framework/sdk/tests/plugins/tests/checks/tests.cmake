@@ -52,4 +52,11 @@ add_test(NAME no_tuning_selftest COMMAND Python3::Interpreter "${_checks}/check_
 # the SDK alone; the name is in no GSDF file and no byte of the no-core plugin (check_core.py). Two nested builds: run
 # alone, with time for both.
 add_test(NAME core_scratch COMMAND Python3::Interpreter "${_checks}/check_core.py" --root "${_gsdf_root}")
-set_tests_properties(core_scratch PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800)
+set_tests_properties(core_scratch PROPERTIES RUN_SERIAL TRUE)
+
+# Every test of this build has a TIMEOUT (set by gsdf_test_timeouts from ../../test_durations.json); the check
+# names any that has none. Its self-test plants a two-test project, one limited and one not.
+add_test(NAME test_timeouts COMMAND Python3::Interpreter "${_checks}/check_test_timeouts.py" --build-dir "${CMAKE_BINARY_DIR}"
+  --ctest "${CMAKE_CTEST_COMMAND}")
+add_test(NAME test_timeouts_selftest COMMAND Python3::Interpreter "${_checks}/check_test_timeouts.py" --self-test
+  --ctest "${CMAKE_CTEST_COMMAND}")

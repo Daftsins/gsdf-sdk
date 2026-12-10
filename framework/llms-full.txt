@@ -88,6 +88,12 @@ add_subdirectory(sdk)
 gsdf_add_plugin(MyPlugin SOURCES plugin.cpp)   # CLAP, VST3, AU, LV2, standalone
 ```
 
+A plugin your tests build and never ship takes `FIXTURE` (`gsdf_add_plugin(... FIXTURE)`);
+every other plugin's bundles are listed in `<build>/gsdf-products-<config>.json`.
+Every test gets a time limit from its measured duration with
+`gsdf_test_timeouts(DURATIONS <json>)`, called last in the directory that registers
+them (`sdk/docs/guides/testing.md`, "Time limits").
+
 `npm run verify:sdk` builds the examples, runs the DSP measurements, drives the
 built binaries as a host, and compiles the same DSP to WebAssembly.
 

@@ -74,6 +74,24 @@ Register it like any program: `add_executable`, `target_link_libraries(... gsdf_
 `add_test`. Check against a number you can defend (the standard, the paper, the
 analytic result), not against what the code printed last time.
 
+## Time limits
+
+A test that hangs should stop at a few times its own run, not at an hour.
+`gsdf_test_timeouts(DURATIONS <json>)` sets a TIMEOUT on every test of the
+directory it is called in (call it last, after every `add_test`). The JSON is
+the measured seconds of each test plus one rule: TIMEOUT is the measured
+seconds times a factor (5, with the measurements that justify it written in the
+file), rounded up to the next 10 s. To add a test, build it, run ctest once,
+then run `measure_test_durations.py --build-dir <build> --out <json>
+--only-missing`: the new test is measured and no other limit moves. A test with
+no measurement gets no TIMEOUT, and a check that lists the build's tests
+(`ctest --show-only=json-v1`) can name it.
+
+A plugin your tests build and never ship (a fixture for a host test) takes
+`FIXTURE` in `gsdf_add_plugin`: `gsdf kit validate` and `gsdf kit install` read
+`<build>/gsdf-products-<config>.json`, which lists the bundles of every other
+plugin and leaves that one out.
+
 ## The format owners' validators
 
 What a host vendor or a store runs first:
