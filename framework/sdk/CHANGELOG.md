@@ -3,6 +3,20 @@
 The GSDF SDK's own versions. What came before 2.0.0 is the Sonore SDK's history,
 kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 
+## 3.2.0 — 2026-12-10
+
+- `<gsdf/block_chain.h>` (`gsdf::BlockChain`, `gsdf::LiveChain`) and `<gsdf/chain_file.h>` (`gsdf::ChainFile`,
+  `readChain`, `readChainFile`, `chainText`, `writeChainFile`) are back. 3.0.0 took them out as the Bench's own, but
+  a plugin whose stage order the user can change runs on `LiveChain` (its click-free crossover and carried-over
+  settings) and a private core built on GSDF used them, so they are general SDK parts. Their tests are back with them
+  (`tests/sdk/chain_file_test.cpp`, `block_chain_test.cpp`, `live_chain_test.cpp`, `live_chain_settings_test.cpp`), the
+  format-1 sample files now beside them in `tests/sdk/fixtures/chain_file/`.
+- Their messages no longer name the Bench: "is not in the block list", "is newer than this SDK reads".
+- The Bench itself, `gsdf_add_bench()`, `<gsdf/bench_extras.h>` and `<gsdf/bench_theme.h>` stay removed.
+
+Migration: none for 3.1.0 code. A project that used 2.x's chain file or live chain builds again unchanged, except for
+code that matched the old "this Bench" message text.
+
 ## 3.1.0 — 2026-12-10
 
 - `gsdf_test_timeouts(DURATIONS <json>)` puts a TIMEOUT on every test of the calling directory from how long the test

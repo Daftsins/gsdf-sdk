@@ -71,7 +71,7 @@ method you have not seen in this SDK:
   a complete working plugin of a given kind, and `gsdf-sdk:gsdf_rules`
   the rules below.
 - **Without it**, read `llms-full.txt` at the SDK root for the classes and
-  structs: every one in every header (299 headers, 878
+  structs: every one in every header (301 headers, 884
   types), so a class that is not in it does not exist. Free functions that have
   a comment are listed under their header; methods, uncommented functions and
   aliases of anything but a listed class are not, so search the headers for

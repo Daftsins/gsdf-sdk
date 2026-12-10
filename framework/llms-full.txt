@@ -9,7 +9,7 @@
 
 This file exists for language models and coding agents. It is generated from the
 headers by `scripts/llms-txt.mjs`, so it cannot describe an API the code does
-not have. 299 headers, 878 public types.
+not have. 301 headers, 884 public types.
 
 Two things are worth knowing before writing any code against it. Every claim in
 this repository has a measurement behind it in `sdk/tests`, so if you are
@@ -396,6 +396,14 @@ BigInteger: signed integers of any size
 
 BigInteger
 
+### block_chain.h
+
+a graph of blocks built at run time from a .gsdf, and the swap of one running graph for another
+
+`sdk/include/gsdf/block_chain.h`
+
+BlockChain, LiveChain
+
 ### block_graph.h
 
 any graph of blocks (<gsdf/blocks.h>), built in code, run in signal order with every meeting lined up
@@ -431,6 +439,16 @@ BluetoothMidiDevicePairingDialogue
 `sdk/include/gsdf/broadcaster.h`
 
 ChangeListener, ChangeBroadcaster, LambdaChangeListener
+
+### chain_file.h
+
+the .gsdf file: a graph of blocks from the block list, as a text file a person can read and diff
+
+`sdk/include/gsdf/chain_file.h`
+
+ChainBlock, ChainWire, ChainFile, ChainRead
+
+Free functions: `readChain` (The graph in `text`, judged against the block types of `list` (blockList())); `readChainFile` (readChain on the file at `path` (UTF-8)); `chainFileProblem` (Empty when `file` is a graph readChain would accept from its text: the current format, every type in `list`, one setting per row of its type and each inside its row, every id non-empty, used once and not one the graph reserves, every wire one graphWireProblem accepts in order); `chainFileOf` (The graph `g` as a file: its blocks in add order, each setting as its slot holds it now, its bypasses, its wires in order with each `to` as chainText writes it); `chainText` (`file` as .gsdf text: plain JSON, 2-space indent, keys in the order format, blocks, wires / id, block, settings, bypass (written only when true), settings in row order, each number the shortest of %.1g..%.9g that reads back as the same float, one wire per line as {"from", "to"} with `to` as "<id>" for a port named "in", "<id>.<port>" for any other, or "out"; and a trailing newline); `writeChainFile` (Writes `file` to `path` (UTF-8) as chainText, atomically (detail::writeFileAtomically: a temporary and a rename, so a failed write leaves the old file whole))
 
 ### channel_matrix.h
 
