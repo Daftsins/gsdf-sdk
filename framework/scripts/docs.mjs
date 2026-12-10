@@ -73,7 +73,6 @@ const AREAS = [
     headers: [
       "audio.h", "plugin.h", "state_bag.h", "presets.h", "user_presets.h", "preset_file.h",
       "value_tree_state.h", "undo.h", "version.h", "plugin_host_type.h", "output_guard.h", "license_slot.h",
-      "chain_file.h", "bench_extras.h",
     ],
   },
   {
@@ -91,7 +90,7 @@ const AREAS = [
       "fast_math.h", "denormals.h", "interpolation.h", "phase.h", "polynomial.h", "matrix.h",
       "special.h", "statistics.h", "channel_matrix.h", "sampler.h", "impulse.h", "convolution.h", "scope_buffer.h",
       "spectrum_feed.h", "load.h", "ducker.h", "tanh_saturator.h", "instruments.h", "fader_mix.h",
-      "sidechain_key.h", "blocks.h", "block_chain.h",
+      "sidechain_key.h", "blocks.h",
     ],
   },
   {

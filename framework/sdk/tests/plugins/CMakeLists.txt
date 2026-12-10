@@ -38,7 +38,4 @@ target_link_libraries(gsdf_test_plugins_common INTERFACE gsdf_sdk)
 enable_testing()
 add_subdirectory(test)
 add_subdirectory(test_instrument)
-# GSDF Bench, the SDK's own (sdk/tools/bench/plugin.cpp): built and installed with the test plugins, in no
-# product's release.
-gsdf_add_bench()
 add_subdirectory(tests)

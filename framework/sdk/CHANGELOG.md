@@ -3,6 +3,28 @@
 The GSDF SDK's own versions. What came before 2.0.0 is the Sonore SDK's history,
 kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 
+## 3.0.0 — 2026-12-10
+
+The public GSDF Bench left GSDF by the owner's decision of 2026-12-10. Tuning a plugin's sound becomes a GSDF workflow
+step done with Claude, with a plugin's tuning values as plain constants in `plugin.cpp`; a private bench keeps its own
+copy of what it needs. Public headers went, so this is a new major version. Nothing a shipped plugin used is removed.
+
+Removed:
+
+- The GSDF Bench (`sdk/tools/bench`), `gsdf_add_bench()` and its bundles.
+- `<gsdf/bench_extras.h>` (`BenchExtras`, `registerBenchExtras`, `outputLatency`) and `<gsdf/bench_theme.h>`
+  (`registerBenchTheme`).
+- `GSDF_CORE_BENCH_SOURCES`: a core's `gsdf-core.cmake` may still set it; it is ignored.
+- `<gsdf/chain_file.h>`: the `.gsdf` chain file and its `.extras.json` companion.
+- `<gsdf/block_chain.h>`: `gsdf::BlockChain` and `gsdf::LiveChain`.
+
+Migration: wire stages as a `gsdf::BlockGraph` in code.
+
+Kept: `<gsdf/blocks.h>`, `<gsdf/block_graph.h>` with `registerBlocks`, `blockList` and `BlockGraphObserver`,
+`<gsdf/gfx/png_write.h>`, `gsdf_embed_files`, the phaser.
+
+The sound of every plugin is unchanged: every reference recording and render hash matches, none re-recorded.
+
 ## 2.8.0 — 2026-12-09
 
 - `<gsdf/gfx/png_write.h>`: `encodePng` and `writePng` write a Bitmap as a lossless PNG (DEFLATE with fixed Huffman

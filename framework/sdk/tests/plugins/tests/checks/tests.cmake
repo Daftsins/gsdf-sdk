@@ -6,9 +6,8 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 get_filename_component(_checks "${CMAKE_CURRENT_LIST_DIR}/../../../../../../../tests/checks" ABSOLUTE)
 get_filename_component(_gsdf_root "${_checks}/../.." ABSOLUTE)
 
-# Every bundle (CLAP, VST3, AU) of both test plugins and of GSDF Bench, and both standalone executables.
-set(_bundle_targets GSDFTest GSDFTestVST3 GSDFTestAU GSDFTestInstrument GSDFTestInstrumentVST3 GSDFTestInstrumentAU
-  GSDFBench GSDFBenchVST3 GSDFBenchAU)
+# Every bundle (CLAP, VST3, AU) of both test plugins, and both standalone executables.
+set(_bundle_targets GSDFTest GSDFTestVST3 GSDFTestAU GSDFTestInstrument GSDFTestInstrumentVST3 GSDFTestInstrumentAU)
 set(_app_targets GSDFTestApp GSDFTestInstrumentApp)
 set(_binary_args)
 foreach(_t IN LISTS _bundle_targets _app_targets)
@@ -44,13 +43,13 @@ endif()
 add_test(NAME leakcheck_selftest COMMAND Python3::Interpreter "${_checks}/leakcheck.py" --self-test)
 
 # No shipped plugin reads or carries a tuning file: no .gsdf, .extras.json or tuning folder in any bundle, and no
-# shipped plugin source includes the chain reader (GSDF Bench is its one reader).
+# shipped plugin source or SDK header names one.
 add_test(NAME no_tuning COMMAND Python3::Interpreter "${_checks}/check_no_tuning.py" --build-dir "${CMAKE_BINARY_DIR}"
   --root "${_gsdf_root}")
 add_test(NAME no_tuning_selftest COMMAND Python3::Interpreter "${_checks}/check_no_tuning.py" --self-test)
 
-# A private core under a random name reaches a scratch plugin.cpp and the Bench (its block and its one extra); with
-# the core file pointing at nothing everything builds with the SDK's four blocks and no extra; the name is in no GSDF
-# file and no byte of the no-core Bench (check_core.py). Two nested builds: run alone, with time for both.
+# A private core under a random name reaches a scratch plugin.cpp; with the core file pointing at nothing it builds on
+# the SDK alone; the name is in no GSDF file and no byte of the no-core plugin (check_core.py). Two nested builds: run
+# alone, with time for both.
 add_test(NAME core_scratch COMMAND Python3::Interpreter "${_checks}/check_core.py" --root "${_gsdf_root}")
 set_tests_properties(core_scratch PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800)

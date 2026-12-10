@@ -9,7 +9,7 @@
 
 This file exists for language models and coding agents. It is generated from the
 headers by `scripts/llms-txt.mjs`, so it cannot describe an API the code does
-not have. 303 headers, 912 public types.
+not have. 299 headers, 878 public types.
 
 Two things are worth knowing before writing any code against it. Every claim in
 this repository has a measurement behind it in `sdk/tests`, so if you are
@@ -79,6 +79,7 @@ static const gsdf::PluginDescriptor kDesc = {
 - **A meter or an analyzer shows what the plugin measured.** A web page reads `onLevel`, `onVU`, `onGR` and `onSpectrum` from the bridge; a native editor reads an `AudioScopeBuffer` or a `SpectrumFeed` that `process()` fills. Gain reduction comes from the DSP declaring `float gainReduction() const`, in positive dB. A display animated with random numbers looks alive and tells the user nothing.
 - **A page's files ship in a folder compiled into the plugin.** `gsdf_add_ui(target DIR ui ENTRY index.html)` (or `UI_DIR` and `UI_ENTRY` on `gsdf_add_plugin`) serves the folder at the page's own origin on every backend, so `import * as THREE from "./three.module.js"` and a loader fetching `studio.hdr` work by relative URL. Nothing loads from the network: a CDN address never resolves inside a plugin, and a file the folder lacks is a 404.
 - **A picture per stage is a page feed, not a bigger meter.** Declare `gsdf::PageFeeds` (`<gsdf/page_feed.h>`: at most 32 named feeds of at most 1024 floats) behind `const gsdf::PageFeeds& pageFeeds() const`, `publish()` a frame from `process()` (wait-free, latest wins), and the page hears it with `gsdf.onFeed(name, cb)` at most 30 times a second. A `gsdf::BlockGraph` reports each block's output through `setObserver()` to feed from.
+- **Fonts go in the binary, never beside it.** Fonts go in the binary through `gsdf_embed_files` (`<gsdf/embedded_file.h>`) and `gfx::loadTypefaceBytes`.
 
 ## Building
 
@@ -124,15 +125,11 @@ built binaries as a host, and compiles the same DSP to WebAssembly.
 - [audiofile_codecs.h](sdk/include/gsdf/audiofile_codecs.h): the lossy decoders, vendored
 - [audiostream.h](sdk/include/gsdf/audiostream.h): reading an audio file without holding all of it
 - [auv3_wrapper.h](sdk/include/gsdf/auv3_wrapper.h): the Audio Unit v3 format wrapper (AUAudioUnit), for macOS and iOS
-- [bench_extras.h](sdk/include/gsdf/bench_extras.h): the one hook a private Bench plugs into
-- [bench_theme.h](sdk/include/gsdf/bench_theme.h): the one hook that re-dresses the whole Bench (colours, sizes, faces, part painters, settingStyle, stripSwitchesOff)
 - [bigint.h](sdk/include/gsdf/bigint.h): BigInteger: signed integers of any size
-- [block_chain.h](sdk/include/gsdf/block_chain.h): a graph of blocks built at run time from a .gsdf, and the swap of one running graph for another
 - [block_graph.h](sdk/include/gsdf/block_graph.h): any graph of blocks (<gsdf/blocks.h>), built in code, run in signal order with every meeting lined up
 - [blocks.h](sdk/include/gsdf/blocks.h): the block list: every sound-shaping stage a plugin is built from, a DSP class plus its setting rows
 - [bluetooth_midi.h](sdk/include/gsdf/bluetooth_midi.h): Pairing a Bluetooth LE MIDI device: the system's own dialogue, where there is
 - [broadcaster.h](sdk/include/gsdf/broadcaster.h): "Something changed": told to whoever asked, without either side knowing the
-- [chain_file.h](sdk/include/gsdf/chain_file.h): the .gsdf file: a graph of blocks from the block list, as a text file a person can read and diff
 - [channel_matrix.h](sdk/include/gsdf/channel_matrix.h): mixing between channel layouts
 - [circuit.h](sdk/include/gsdf/circuit.h): a nodal circuit engine (the DK method)
 - [clap_wrapper.h](sdk/include/gsdf/clap_wrapper.h): the CLAP format wrapper

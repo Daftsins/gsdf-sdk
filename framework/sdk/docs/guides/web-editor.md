@@ -178,8 +178,7 @@ The plugin sends a frame at most once per page tick (about 30 times a second) an
 published; `gsdf.feeds` lists the names, `gsdf.feed(name)` is the last frame or null. The limits are 32 feeds
 (a six-column product with two rows of windows and two pictures per window is 24) and 1024 floats a frame (four
 times the 256-value spectrum frame). A feed nobody subscribed to costs the page nothing. A graph of blocks reports
-each block's output to a `gsdf::BlockGraphObserver` (`BlockGraph::setObserver`, or the same on a `BlockChain` and a
-`LiveChain`): measure there, publish a frame per stage, and the page has a window per stage.
+each block's output to a `gsdf::BlockGraphObserver` (`BlockGraph::setObserver`): measure there, publish a frame per stage, and the page has a window per stage.
 
 ## State from the page
 

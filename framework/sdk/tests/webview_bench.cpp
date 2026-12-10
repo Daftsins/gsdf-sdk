@@ -218,7 +218,7 @@ int main(int argc, char** argv) {
 
   static clap_host_t host{};
   host.clap_version = CLAP_VERSION;
-  host.name = "GSDF WebView Bench";
+  host.name = "GSDF webview_bench";
   host.vendor = "GSDF";
   host.url = "";
   host.version = "1.0.0";
@@ -269,7 +269,7 @@ int main(int argc, char** argv) {
     ed.gui->get_size(ed.plugin, &w, &h);
     RECT want{0, 0, (LONG) w, (LONG) h};
     AdjustWindowRect(&want, WS_OVERLAPPEDWINDOW, FALSE);
-    ed.parent = CreateWindowExW(0, L"STATIC", L"GSDF bench", WS_OVERLAPPEDWINDOW,
+    ed.parent = CreateWindowExW(0, L"STATIC", L"webview_bench", WS_OVERLAPPEDWINDOW,
                                 40 + 30 * i, 40 + 30 * i, want.right - want.left,
                                 want.bottom - want.top, nullptr, nullptr,
                                 GetModuleHandleW(nullptr), nullptr);

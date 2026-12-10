@@ -71,7 +71,8 @@ int main(int argc, char** argv) {
           if (planted && k == 5) pm.load(index[1], nullptr);
           gsdf_rtguard_disarm();
           blocks.store(++k);
-          std::this_thread::sleep_for(std::chrono::milliseconds(1));  // keeps the audio thread near the main thread's pace
+          // No timed sleep: the main thread counts blocks, not time, so the audio thread runs free like a host's
+          // (a 1 ms sleep here stretched up to 20x on a busy Mac and let a run hit its 120 s limit).
         }
       });
 

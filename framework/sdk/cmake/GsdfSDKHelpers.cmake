@@ -894,8 +894,7 @@ endfunction()
 # Compiles files into the binary, for a font, a table or any data a plugin carries. At CONFIGURE time it writes
 # ${CMAKE_BINARY_DIR}/gsdf-embedded/<NAME>.cpp, each file as \xNN literal pieces of 3000 bytes (the writer of
 # gsdf_add_ui, cmake/GsdfEmbedLiteral.cmake, with its MSVC reason) and a table of gsdf::EmbeddedFile
-# (<gsdf/embedded_file.h>), and puts that path in <out var> to add to any target's sources, or to
-# GSDF_CORE_BENCH_SOURCES from a private core's gsdf-core.cmake. The code looks a file up by its file name:
+# (<gsdf/embedded_file.h>), and puts that path in <out var> to add to any target's sources. The code looks a file up by its file name:
 #
 #   const gsdf::EmbeddedFile* NAME(const char* fileName);   // null when there is no such file
 #
@@ -942,19 +941,17 @@ function(gsdf_embed_files OUT)
 endfunction()
 
 # ── The private core ───────────────────────────────────────────────────────
-# A plugin maker's private core (CORE-BLUEPRINT.md) reaches plugin.cpp as headers and GSDF Bench as blocks and one
-# extra, and the SDK never names it. The core folder is GSDF_CORE_DIR when set; else the "path" of the JSON file
+# A plugin maker's private core (CORE-BLUEPRINT.md) reaches plugin.cpp as headers, and the SDK never names it. The core
+# folder is GSDF_CORE_DIR when set; else the "path" of the JSON file
 # $ENV{GSDF_CORE_FILE}, or $ENV{HOME}/.claude/gsdf/core.json, which is where `gsdf core set` writes (bin/gsdf
 # CORE_FILE). That file is a configure dependency, so a new registration reconfigures the next build. A missing file is
 # not one (a missing configure dependency would rerun the configure on every build): a first registration needs one
 # fresh configure.
 #
-# The folder holds gsdf-core.cmake, which defines the INTERFACE target gsdf_core (its include folders) and may set
-# GSDF_CORE_BENCH_SOURCES, .cpp files that call gsdf::registerBlocks and gsdf::registerBenchExtras from static
-# initialisers. gsdf_add_plugin, gsdf_add_standalone and gsdf_add_rt_test link gsdf_core; gsdf_add_bench compiles
-# GSDF_CORE_BENCH_SOURCES into the Bench. A folder without gsdf-core.cmake, or one whose gsdf-core.cmake defines no
-# gsdf_core, stops the configure naming the file. No core: nothing changes. Resolved once per build (a GLOBAL
-# property), wherever this file is included from.
+# The folder holds gsdf-core.cmake, which defines the INTERFACE target gsdf_core (its include folders).
+# gsdf_add_plugin, gsdf_add_standalone and gsdf_add_rt_test link gsdf_core. A folder without gsdf-core.cmake, or one
+# whose gsdf-core.cmake defines no gsdf_core, stops the configure naming the file. No core: nothing changes. Resolved
+# once per build (a GLOBAL property), wherever this file is included from.
 # Skipped in script mode (`cmake -P`, CMAKE_SCRIPT_MODE_FILE set): a script builds no targets, and the core's
 # add_library is not scriptable there (tests/au_plist_check.cmake includes this file that way).
 get_property(_gsdf_core_resolved GLOBAL PROPERTY GSDF_CORE_RESOLVED SET)
@@ -985,17 +982,10 @@ if(NOT _gsdf_core_resolved AND NOT CMAKE_SCRIPT_MODE_FILE)
       message(FATAL_ERROR "the private core: ${_gsdf_core_cmake} is not there (a core folder holds gsdf-core.cmake, "
                           "which defines the INTERFACE target gsdf_core)")
     endif()
-    set(GSDF_CORE_BENCH_SOURCES "")
     include("${_gsdf_core_cmake}")
     if(NOT TARGET gsdf_core)
       message(FATAL_ERROR "the private core: ${_gsdf_core_cmake} defines no gsdf_core target")
     endif()
-    set(_gsdf_core_bench "")
-    foreach(_s IN LISTS GSDF_CORE_BENCH_SOURCES)
-      get_filename_component(_s "${_s}" ABSOLUTE BASE_DIR "${_gsdf_core_dir}")
-      list(APPEND _gsdf_core_bench "${_s}")
-    endforeach()
-    set_property(GLOBAL PROPERTY GSDF_CORE_BENCH_SOURCES "${_gsdf_core_bench}")
   endif()
 endif()
 
@@ -1165,46 +1155,6 @@ function(gsdf_add_plugin NAME)
   endif()
   if(ARG_LV2)
     gsdf_add_lv2(${ARG_LV2} OBJECTS ${_obj})
-  endif()
-endfunction()
-
-# ── gsdf_add_bench() ───────────────────────────────────────────────────────
-# GSDF Bench: the one effect plugin that opens, plays, edits and saves a .gsdf
-# chain of the SDK's blocks (tools/bench/plugin.cpp), as CLAP, VST3 and AU, no
-# standalone: it lives in a DAW and processes what the session sends it. Once
-# per build, whoever calls it first; part of no product's release. Its identity
-# is frozen from its first build (sessions carry it): the CLAP id in its
-# plugin.cpp, the bundle ids and AU codes below. It is versioned with the SDK
-# whose blocks it holds, read from version.h as gsdf_new_plugin.cmake does.
-function(gsdf_add_bench)
-  if(TARGET GSDFBench)
-    return()
-  endif()
-  set(_src "${GSDF_SDK_DIR}/tools/bench/plugin.cpp")
-  if(NOT EXISTS "${_src}")
-    message(FATAL_ERROR "gsdf_add_bench(): the Bench's source (tools/bench/plugin.cpp) is in a source "
-                        "checkout of the SDK only")
-  endif()
-  set(_versionHeader "${GSDF_SDK_DIR}/include/gsdf/version.h")
-  file(STRINGS "${_versionHeader}" _verLine REGEX "^#define GSDF_SDK_VERSION_STRING ")
-  if(NOT _verLine MATCHES "GSDF_SDK_VERSION_STRING \"([0-9]+\\.[0-9]+\\.[0-9]+)\"")
-    message(FATAL_ERROR "gsdf_add_bench(): cannot read the SDK's version from ${_versionHeader}")
-  endif()
-  set(_version "${CMAKE_MATCH_1}")
-  # A registered private core's Bench sources (its blocks and its one extra) join the Bench's own; none without one.
-  get_property(_core_bench GLOBAL PROPERTY GSDF_CORE_BENCH_SOURCES)
-  gsdf_add_plugin(GSDFBench SOURCES "${_src}" ${_core_bench}
-    CLAP GSDFBench
-    VST3 GSDFBenchVST3
-    AU   GSDFBenchAU
-    AU_TYPE aufx  AU_SUBTYPE "GBen"
-    AU_MANUFACTURER "Daft"  AU_VENDOR "Daftsins"
-    AU_NAME "GSDF Bench"  AU_BUNDLE_ID com.daftsins.gsdfbench
-    VERSION ${_version})
-  # The helpers default the CLAP and VST3 bundle ids to the SDK's vendor prefix; these are the Bench's.
-  if(APPLE)
-    set_target_properties(GSDFBench PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER com.daftsins.gsdfbench.clap)
-    set_target_properties(GSDFBenchVST3 PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER com.daftsins.gsdfbench.vst3)
   endif()
 endfunction()
 

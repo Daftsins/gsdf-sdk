@@ -76,6 +76,10 @@ int main(int argc, char** argv) {
 
       std::atomic<bool> stop{false};
       std::atomic<uint64_t> phrases{0};
+      // The phrase the main thread will read next. The audio thread never runs kRingSize phrases past it, so the
+      // slot being read is never overwritten: the pace comes from the data, not from a timer (a timed sleep here
+      // stretched up to 20x on a busy Mac and let a run hit its 120 s limit).
+      std::atomic<uint64_t> reading{0};
       std::vector<std::atomic<float>> peaks(kRingSize);
       for (auto& v : peaks) v.store(0.0f);
 
@@ -94,6 +98,7 @@ int main(int argc, char** argv) {
         if (phraseBlocks == 1) on.addEvent(gsdf::MidiMessage::controlChange(0, 120, 0), (int) block - 1);
         uint64_t k = 0;
         while (!stop.load()) {
+          if (k >= reading.load() + (uint64_t) kRingSize) { std::this_thread::yield(); continue; }
           float peak = 0;
           // The planted break: a bank-like object made off the guard and deleted on it, as a handover that
           // freed the old bank on the audio thread would.
@@ -111,7 +116,6 @@ int main(int argc, char** argv) {
           peaks[k % kRingSize].store(peak);
           ++k;
           phrases.store(k);
-          std::this_thread::sleep_for(std::chrono::milliseconds(1));  // keeps the audio thread near the main thread's pace
         }
       });
 
@@ -122,6 +126,7 @@ int main(int argc, char** argv) {
         // Read after the load returns: it is published by then, and reading the count before it let the audio
         // thread finish phrases of the old file while the file was being read.
         const uint64_t base = phrases.load();
+        reading.store(base + 1);
         // The phrase after the one that was running at the load is wholly the new file (takePending runs at the
         // top of the next block, before that phrase's note-on).
         while (phrases.load() < base + 2 && !timedOut()) std::this_thread::yield();

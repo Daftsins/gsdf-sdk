@@ -17,7 +17,7 @@
 // from atomic slots, set(), its inputs gathered, process(io, {key, offline, second}), then the observer (setObserver) told its output. A bypassed block outputs its
 // first input delayed by its own latency (and its main-input delay), so nothing downstream moves in time.
 //
-// The wire refusals come from graphWireProblem and graphBlockIdProblem, which a file reader calls too: one reason,
+// The wire refusals come from graphWireProblem and graphBlockIdProblem, which any code that wires blocks calls too: one reason,
 // one place. Header-only, no platform headers; a plugin may include it.
 #pragma once
 
@@ -48,7 +48,7 @@ struct GraphBlockRef {
 namespace detail {
 namespace blockgraph {
 
-// The fixed ends' names, as a file writes them.
+// The fixed ends' names, as a wire names them.
 inline const char* inName() { return "in"; }
 inline const char* sidechainName() { return "in.sidechain"; }
 inline const char* outName() { return "out"; }
@@ -88,7 +88,7 @@ inline std::string sinkOf(const std::vector<GraphBlockRef>& blocks, const std::s
 }  // namespace detail
 
 /** Empty when `id` can name a new block among `blocks`; else why not: empty, "in" or "out" (the graph's ends), a dot
- *  in it (a dot separates a block from its port in a file), or used already. */
+ *  in it (a dot separates a block from its port in a wire), or used already. */
 inline std::string graphBlockIdProblem(const std::vector<GraphBlockRef>& blocks, const std::string& id) {
   namespace bg = detail::blockgraph;
   if (id.empty()) return "a block needs an id";
@@ -252,7 +252,7 @@ public:
    *  atomic pointer); the observer must outlive the graph's processing. */
   void setObserver(BlockGraphObserver* o) { observer_.store(o, std::memory_order_relaxed); }
 
-  // ---- Read-backs, for the editor and a file writer: the blocks in add order, the wires in order. ----
+  // ---- Read-backs, for an editor or any code that lists the graph: the blocks in add order, the wires in order. ----
   int numBlocks() const { return (int) nodes_.size(); }
   const std::string& id(int node) const { return nodes_[(size_t) node].id; }
   const BlockType& type(int node) const { return *nodes_[(size_t) node].type; }

@@ -136,7 +136,7 @@ private:
 };
 
 /** RETIRED in 2.5.0, out of blockList(): wire a DryWet in a gsdf::BlockGraph instead (in -> wet blocks -> mix.wet,
- *  in -> mix.dry), which the graph lines up itself; a format-1 .gsdf's parallel is read as exactly that. Kept so old
+ *  in -> mix.dry), which the graph lines up itself. Kept so old
  *  plugin code still builds, and still what it was: the input split into a dry path and a wet chain, met again on
  *  equal-power dB faders with the dry path delayed by the wet chain's latency (gsdf::FaderDryWetMix). Row: GSDF
  *  Test's Mix row, 0..100 %, default 0. With a wet chain: set, beginWet, the wet chain on the block it returns, then
@@ -236,7 +236,7 @@ class BlockRuntime;
 
 /** One block type of the list: what a chain needs to know and make of it. */
 struct BlockType {
-  const char* id;               ///< stable, unique in the list: what a chain file names
+  const char* id;               ///< stable, unique in the list: what blockList() and BlockGraph::add name it by
   const char* label;            ///< shown to a person
   const ParamInfo* settings;    ///< the rows, in order
   int numSettings;
@@ -393,7 +393,7 @@ inline std::string blockListProblem(const std::vector<const BlockType*>& list) {
     if (t->numInputs < 0 || (t->numInputs > 0 && !t->inputs)) return name + ": inputs missing for their count";
     const std::vector<const char*> ports = inputsOf(*t);
     for (size_t p = 0; p < ports.size(); ++p) {
-      // A port is named in a file as <block>.<port>: never empty, never with a dot of its own.
+      // A port is named in a wire as <block>.<port>: never empty, never with a dot of its own.
       if (!ports[p] || !ports[p][0] || std::strchr(ports[p], '.'))
         return name + ": input " + std::to_string(p) + " needs a name without a dot";
       for (size_t q = 0; q < p; ++q)

@@ -126,12 +126,11 @@ void paramsLoading(const float* values);  // [main-thread], all GSDF_NUM_PARAMS 
 
 It is called for every whole set (a factory or user preset, a session, a
 host's preset change on the main thread, in every format) before the audio
-thread sees the values, and before the DSP's `loadState`. A plugin that runs a
-`gsdf::LiveChain` builds a chain at those values there and installs it with
-`LiveChain::Handoff::OwnSettings`: the chain going out keeps the state it had
-while the new one is crossed over to in 10 ms. In `process()` it then writes
-into the chain only the controls that moved since its last block, so the new
-values arriving do not move the sound playing out. VST3's program change
+thread sees the values, and before the DSP's `loadState`. A DSP that wants one
+crossfade builds the new state there, keeps the outgoing state playing and
+crosses over to it in `process()`; it then writes only the controls that moved
+since its last block, so the new values arriving do not move the sound playing
+out. VST3's program change
 inside `process()` arrives on the audio thread and is not announced.
 
 Deleting a preset moves the file to the Recycle Bin or Trash where the platform

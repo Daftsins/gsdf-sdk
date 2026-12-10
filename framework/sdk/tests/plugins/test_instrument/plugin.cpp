@@ -44,7 +44,7 @@ constexpr float kAttackMin = 0.001f, kAttackMax = 2.0f;
 constexpr float kReleaseMin = 0.01f, kReleaseMax = 4.0f;
 constexpr float kCutoffMin = 80.0f, kCutoffMax = 16000.0f;
 constexpr float kBendMin = 1.0f, kBendMax = 24.0f;
-// Notes at once per player, fixed by the first release's patch (test_instrument.gsdf `tuned`): 8.
+// Notes at once per player, fixed by the first release's patch: 8.
 constexpr float kVoices = 8.0f;
 
 float clampTo(float v, float lo, float hi) { return std::min(std::max(v, lo), hi); }
@@ -167,9 +167,7 @@ struct GsdfDsp {
   // (engine.h kBlowUpLinear). The SDK's guard silences a finite blow-up beyond this in every format.
   float outputLimit() const { return 1000.0f; }
 
-  // The players, each through its level, meeting in the output block: 0 + synth + keys. Public so the null check
-  // (tests/render/render_plugin.cpp, GSDF_RENDER_VOICES) can render the voices alone and feed their sum to GSDF Bench
-  // running tuning/current.gsdf, the effects that follow them.
+  // The players, each through its level, meeting in the output block: 0 + synth + keys.
   void processVoices(gsdf::ProcessContext& ctx, const float* p) {
     gsdf::AudioBlock<float>& io = ctx.main;
     const size_t n = io.getNumSamples();

@@ -636,7 +636,7 @@ struct HasPresetOptions<T, std::void_t<decltype(T::presetOptions(std::declval<co
  *  What it is for: a load is a jump, not a move. A DSP that ramps each setting to
  *  its new value on its own ramp plays the states in between, which neither end
  *  has (a drive still high under an output trim already raised); one that builds
- *  the new state here and crossfades to it (gsdf::LiveChain::Handoff::OwnSettings)
+ *  the new state here and crossfades to it
  *  is heard going from one settled sound to the other. The values the audio
  *  thread then reads are the same ones, so a DSP that pushes only the values that
  *  changed since its last block does not move the old state towards them. */

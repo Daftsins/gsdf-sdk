@@ -14,7 +14,7 @@
 cmake_minimum_required(VERSION 3.21)
 # 2.0.0: the first GSDF SDK. The SDK it derives from (ORIGIN) was 1.0.0; the
 # rename to gsdf breaks every name, so the major moves (CHANGELOG.md).
-project(GsdfSDK VERSION 2.8.0 LANGUAGES CXX)
+project(GsdfSDK VERSION 3.0.0 LANGUAGES CXX)
 # Threads::Threads rather than a literal -lpthread: on Android the threads
 # are in libc, and there is no libpthread to find.
 find_package(Threads REQUIRED)
@@ -839,10 +839,7 @@ elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   gsdf_add_rt_test(rt_trim      SOURCES examples/trim/plugin.cpp)
   gsdf_add_rt_test(rt_guiprobe  SOURCES examples/guiprobe/plugin.cpp)
   gsdf_add_rt_test(rt_showcase  SOURCES examples/showcase/plugin.cpp)
-  # The Bench with the extras hook in use: a scratch extra registered from a static initialiser writes a setting, reads
-  # taps and replaces the output on every block (tests/bench_extras_test_extra.cpp).
-  gsdf_add_rt_test(rt_bench_extras SOURCES tools/bench/plugin.cpp tests/bench_extras_test_extra.cpp)
-  foreach(rt saturator synth ducker splitter arp sampler reverb trim guiprobe showcase bench_extras)
+  foreach(rt saturator synth ducker splitter arp sampler reverb trim guiprobe showcase)
     add_test(NAME rt_safety_${rt} COMMAND rt_${rt})
   endforeach()
 

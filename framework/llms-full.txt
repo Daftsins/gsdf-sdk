@@ -9,7 +9,7 @@
 
 This file exists for language models and coding agents. It is generated from the
 headers by `scripts/llms-txt.mjs`, so it cannot describe an API the code does
-not have. 303 headers, 912 public types.
+not have. 299 headers, 878 public types.
 
 Two things are worth knowing before writing any code against it. Every claim in
 this repository has a measurement behind it in `sdk/tests`, so if you are
@@ -79,6 +79,7 @@ static const gsdf::PluginDescriptor kDesc = {
 - **A meter or an analyzer shows what the plugin measured.** A web page reads `onLevel`, `onVU`, `onGR` and `onSpectrum` from the bridge; a native editor reads an `AudioScopeBuffer` or a `SpectrumFeed` that `process()` fills. Gain reduction comes from the DSP declaring `float gainReduction() const`, in positive dB. A display animated with random numbers looks alive and tells the user nothing.
 - **A page's files ship in a folder compiled into the plugin.** `gsdf_add_ui(target DIR ui ENTRY index.html)` (or `UI_DIR` and `UI_ENTRY` on `gsdf_add_plugin`) serves the folder at the page's own origin on every backend, so `import * as THREE from "./three.module.js"` and a loader fetching `studio.hdr` work by relative URL. Nothing loads from the network: a CDN address never resolves inside a plugin, and a file the folder lacks is a 404.
 - **A picture per stage is a page feed, not a bigger meter.** Declare `gsdf::PageFeeds` (`<gsdf/page_feed.h>`: at most 32 named feeds of at most 1024 floats) behind `const gsdf::PageFeeds& pageFeeds() const`, `publish()` a frame from `process()` (wait-free, latest wins), and the page hears it with `gsdf.onFeed(name, cb)` at most 30 times a second. A `gsdf::BlockGraph` reports each block's output through `setObserver()` to feed from.
+- **Fonts go in the binary, never beside it.** Fonts go in the binary through `gsdf_embed_files` (`<gsdf/embedded_file.h>`) and `gfx::loadTypefaceBytes`.
 
 ## Building
 
@@ -381,26 +382,6 @@ EventHeader, ParameterEvent, MidiEvent, UmpPacket, UmpEventList, MidiEventListEv
 
 Free functions: `callBlock` (Call a block: its invoke function, with the block itself first); `string` (An autoreleased NSString, through CF (toll-free bridged)); `setError` (Write `status` into an NSError** the caller may have passed); `announce` (A key-value notification, both halves: how a host learns a property an AU owns has moved (latency, every parameter at once)); `onMainThread` (Run `fn(context)` on the main thread, later); `copyBlock` (Copy a block a host handed over, so it outlives the call that gave it); `unitFor` (The unit enum a host draws a parameter with; the same choice AUv2 makes (au_wrapper.h), restated because an iOS build has no AUv2 to borrow from); `flagsFor` (AudioUnitParameterOptions, read as AUv2 reads ParamInfo (see au_wrapper.h for why automatable and hidden have no AU spelling)); `publishingHere` (Set while this thread is pushing the plugin's own values into its parameters: setValue: calls the observer back synchronously, and the value it hands over may already be older than one the render thread has applied since -- written back, it would undo that one); `observeValue` ([any thread] The host, or its generic editor, set a value); `provideValue` ([any thread] The value the host reads); `stringFromValue` ([any thread] The text a host shows: the same text every format shows); `valueFromString` ([any thread] A value typed into the host's field); `buildParameterTree` (The tree, built once at init: one AUParameter per descriptor entry, its address the index, in the descriptor's groups); `tellHost` ([main-thread] Tell the host one parameter moved because the PLUGIN moved it -- an editor's knob -- with the gesture phase AUv3 lets us say); `publishParameters` ([main-thread] Every value the plugin moved itself, into its AUParameter, which is what a host reads (see Unit::published)); `announceAllParameters` ([main-thread] Every parameter moved at once -- a preset, a restored state -- and the host wrote none of them: each pushed into its AUParameter, and AUv3's one notification for the lot); `applyFactoryPreset` ([main-thread] Factory preset `index`, as AUv2's PresentPreset applies one: the whole set in one step, through the bounded helper); `buildState` (The state as AUv2's ClassInfo dictionary: the identity fields a host checks, the preset's name, and the same versioned SNRS blob every format writes); `applyState` (Apply a dictionary buildState() wrote -- or AUv2's ClassInfo, which is the same layout); `housekeepingTick` ([main-thread] What render could only record, told to the host: the latency and tail (key-value notifications a host re-reads them on), the output guard's report, and state no parameter carries); `ownStateLoaded` (The plugin changed its own state from its editor (a preset, an undo)); `readTransport` ([audio-thread] The host's timeline, from the two blocks it may have set); `advanceTransport` (`info` moved on by `frames`, for a piece that starts later in the block); `eventOffset` (Where in this block an event falls, 0..frames-1); `pieceEnd` (Where the piece starting at `start` ends: the next parameter change at least `granularity` frames in, as clapwrap::pieceEnd cuts a CLAP block); `applyEvent` ([audio-thread] One render event into the block: a parameter written, a MIDI message queued at its offset within the piece); `drainUiEvents` ([audio-thread] What the editors queued, applied before the block); `renderPiece` ([audio-thread] One piece of the block through the DSP: frames [start, start + len) of every bus, with the MIDI already queued for it); `render` (The render block's invoke function: AUInternalRenderBlock); `makeBus` (A bus at `channels` deinterleaved floats: AVAudioFormat's standard format); `auInit` (-initWithComponentDescription:options:error:); `teardownUnit` ([main-thread] What only the main thread may take down: the clock and an open editor); `auDealloc` (-dealloc); `auAllocate` (-allocateRenderResourcesAndReturnError:); `auChannelCapabilities` (Pairs of input/output channel counts: N in, N out for every N the DSP handles; an instrument has no input (0)); `auSetShouldBypass` (The bypass is ours, not the superclass's: the shared crossfade, with the dry path delayed by the latency, as every other format bypasses); `auSetContextName` (The track's name, which a host sets on the unit: the DSP is told, as every format with a way to say it tells it); `auShouldChangeToFormat` (A host proposing a bus format: refused when the DSP cannot run at it, before it is set rather than at allocation); `addOverride` (An override, registered with the encoding of the method it replaces); `audioUnitClass` (The AUAudioUnit subclass, registered once per image); `createUnit` (Make one unit, as the extension's factory or an in-process host does); `editorMessage` ([main-thread] A message from the web editor: an edit is told to the host through its AUParameter, with the gesture AUv3 has words for); `makeEditorHost` (The native editor's host, with every edit also told to the AU host); `editorTick` ([main-thread] The web page's clock: what moved since the page last heard); `openEditor` ([main-thread] The editor, into `container`: native or web, by the same choice every format makes); `attachIfReady` ([main-thread] When both halves exist -- the unit and the view, which a host may ask for in either order -- the editor goes into the view); `vcCreateAudioUnit` (-createAudioUnitWithComponentDescription:error: (AUAudioUnitFactory)); `vcLoadView` (-loadView: the container the editor is drawn into); `vcViewDidLayout` (-viewDidLayoutSubviews (UIKit) / -viewDidLayout (AppKit): the host resized the editor's view; a native editor lays itself out to it, as a web page does by itself); `factoryProtocol` (The protocol the extension point checks its principal class for); `viewControllerClass` (The extension's principal class: an AUViewController that is also the unit factory)
 
-### bench_extras.h
-
-the one hook a private Bench plugs into
-
-`sdk/include/gsdf/bench_extras.h`
-
-BenchView, BenchAudio, BenchBox, BenchHost, BenchMenuTarget, BenchMenuItem, BenchExtras
-
-Free functions: `registerBenchExtras` (Registers the extras benchExtras() returns); `benchExtras` (The registered extras, or null when none are)
-
-### bench_theme.h
-
-the one hook that re-dresses the whole Bench (colours, sizes, faces, part painters, settingStyle, stripSwitchesOff)
-
-`sdk/include/gsdf/bench_theme.h`
-
-BenchTokens, BenchMetrics, BenchFonts, BenchPicture, BenchHeaderPart, BenchHeaderButtonPart, BenchRefusalPart, BenchChooserCell, BenchChooserPart, BenchSectionPart, BenchMinimapItem, BenchMinimapPart, BenchMapFramePart, BenchBlockPart, BenchExtrasBoxPart, BenchNotePart, BenchPortPart, BenchHintPart, BenchSettingPart, BenchTheme, BenchLook
-
-Free functions: `outline` (A 1px outline inside `r`, drawn as four filled strips so it lands on whole pixels); `registerBenchTheme` (Registers the theme benchTheme() returns); `benchTheme` (The registered theme, else a function-local default)
-
 ### bigint.h
 
 BigInteger: signed integers of any size
@@ -408,14 +389,6 @@ BigInteger: signed integers of any size
 `sdk/include/gsdf/bigint.h`
 
 BigInteger
-
-### block_chain.h
-
-a graph of blocks built at run time from a .gsdf, and the swap of one running graph for another
-
-`sdk/include/gsdf/block_chain.h`
-
-BlockChain, LiveChain
 
 ### block_graph.h
 
@@ -425,7 +398,7 @@ any graph of blocks (<gsdf/blocks.h>), built in code, run in signal order with e
 
 GraphWire, GraphBlockRef, BlockGraphObserver, BlockGraph
 
-Free functions: `graphBlockIdProblem` (Empty when `id` can name a new block among `blocks`; else why not: empty, "in" or "out" (the graph's ends), a dot in it (a dot separates a block from its port in a file), or used already); `graphWireProblem` (Empty when the wire `from` -> `to` may join `wires` among `blocks`; else why not, and nothing changes: a wire into `in`, out of `out`, from or to a block that is not there, into an input the block does not have, the same wire twice, or a loop (naming its blocks in signal order: "a loop: drive → gain → drive"))
+Free functions: `graphBlockIdProblem` (Empty when `id` can name a new block among `blocks`; else why not: empty, "in" or "out" (the graph's ends), a dot in it (a dot separates a block from its port in a wire), or used already); `graphWireProblem` (Empty when the wire `from` -> `to` may join `wires` among `blocks`; else why not, and nothing changes: a wire into `in`, out of `out`, from or to a block that is not there, into an input the block does not have, the same wire twice, or a loop (naming its blocks in signal order: "a loop: drive → gain → drive"))
 
 ### blocks.h
 
@@ -452,16 +425,6 @@ BluetoothMidiDevicePairingDialogue
 `sdk/include/gsdf/broadcaster.h`
 
 ChangeListener, ChangeBroadcaster, LambdaChangeListener
-
-### chain_file.h
-
-the .gsdf file: a graph of blocks from the block list, as a text file a person can read and diff
-
-`sdk/include/gsdf/chain_file.h`
-
-ChainBlock, ChainWire, ChainFile, ChainRead
-
-Free functions: `readChain` (The graph in `text`, judged against the block types of `list` (blockList())); `readChainFile` (readChain on the file at `path` (UTF-8)); `chainFileProblem` (Empty when `file` is a graph readChain would accept from its text: the current format, every type in `list`, one setting per row of its type and each inside its row, every id non-empty, used once and not one the graph reserves, every wire one graphWireProblem accepts in order); `chainFileOf` (The graph `g` as a file: its blocks in add order, each setting as its slot holds it now, its bypasses, its wires in order with each `to` as chainText writes it); `chainText` (`file` as .gsdf text: plain JSON, 2-space indent, keys in the order format, blocks, wires / id, block, settings, bypass (written only when true), settings in row order, each number the shortest of %.1g..%.9g that reads back as the same float, one wire per line as {"from", "to"} with `to` as "<id>" for a port named "in", "<id>.<port>" for any other, or "out"; and a trailing newline); `writeChainFile` (Writes `file` to `path` (UTF-8) as chainText, atomically (detail::writeFileAtomically: a temporary and a rename, so a failed write leaves the old file whole))
 
 ### channel_matrix.h
 

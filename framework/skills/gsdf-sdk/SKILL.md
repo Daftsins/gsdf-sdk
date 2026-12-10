@@ -71,7 +71,7 @@ method you have not seen in this SDK:
   a complete working plugin of a given kind, and `gsdf-sdk:gsdf_rules`
   the rules below.
 - **Without it**, read `llms-full.txt` at the SDK root for the classes and
-  structs: every one in every header (303 headers, 912
+  structs: every one in every header (299 headers, 878
   types), so a class that is not in it does not exist. Free functions that have
   a comment are listed under their header; methods, uncommented functions and
   aliases of anything but a listed class are not, so search the headers for
@@ -142,7 +142,7 @@ static const gsdf::PluginDescriptor kDesc = {
 #include <gsdf/formats.h> // CLAP, and every format this target is built as
 ```
 
-## Tuning in the Bench
+## Wiring a plugin's stages
 
 A plugin is one plain `plugin.cpp`. Its stages are the blocks of
 `<gsdf/blocks.h>` (`gsdf::blocks::Gain`, `TanhSaturator`, `Ducker`,
@@ -152,71 +152,19 @@ id, wires from `in`, `in.sidechain` or a block to a block's input
 (`<id>`, `<id>.<port>`: `mix.dry`, `mix.wet`, `duck.key`) or `out`. A
 second wire out of one output splits it; wires meeting at one input are summed
 in wire order; the graph lines every meeting up itself.
-`<plugin dir>/tuning/current.gsdf` is that graph as `plugin.cpp` runs it,
-with every control at its default. The owner opens it in GSDF Bench, tunes by
-ear (adds, inserts, rewires, bypasses), and saves versions beside it
-(`<name>.gsdf`, notes in `<name>.extras.json`: `notes.overall`,
-`notes.blocks.<id>`, and the owner's sticky notes on the map, their words in
-`map.notes[].text`). You apply the version the owner names into
-`plugin.cpp`. The shipped plugin never reads a `.gsdf`, and the release
-bakes nothing in.
+The plugin's tuning values are plain constants in `plugin.cpp`; it reads no
+tuning file and the release bakes nothing in.
 
-1. **Write or refresh `tuning/current.gsdf` whenever you build or change a
-   plugin.** The file is the plugin's graph: every block (its id the one
-   `plugin.cpp` adds it with, its type, each setting what it runs at with
-   every control at its default, `"bypass": true` for a bypassed one) and
-   every wire in the order `plugin.cpp` connects them. An instrument's file
-   holds the effects after its voices (`in` is the voices' sum). Write it with
-   `gsdf::writeChainFile` (or GSDF Bench's Save As), so it is in
-   `gsdf::chainText`'s form, without comments: the Bench's first save would
-   drop them.
-2. **Build the graph in the constructor.** One `gsdf::BlockGraph` member;
-   `add<gsdf::blocks::...>(id, start)` each block with the ids of the file
-   (the member that holds its index named the same: `mix_` is `mix`) and
-   `start` the settings the control DEFAULTS give (never the current
-   values); `connect` the same wires in the same order (the order is the sum
-   order). `prepare(spec)` the graph in `prepare`, and in `process` write
-   each control into its block's settings once per host block
+1. **Build the graph in the constructor.** One `gsdf::BlockGraph` member;
+   `add<gsdf::blocks::...>(id, start)` each block with an id chosen in
+   `plugin.cpp` (the member that holds its index named the same: `mix_` is
+   `mix`) and `start` the settings the control DEFAULTS give (never the
+   current values); `connect` the wires in the order they sum (the order is
+   the sum order). `prepare(spec)` the graph in `prepare`, and in `process`
+   write each control into its block's settings once per host block
    (`setSetting(index, row, value)`), then `process(io, key, offline)`. A
-   stage the block list lacks goes into `<gsdf/blocks.h>` in the same change,
-   so the Bench can play it.
-3. **Apply a version `<name>.gsdf`.** Read it and `<name>.extras.json`: its
-   `notes` and the words of every sticky note, `map.notes[].text`. Tell the
-   owner each note by its words and what you did about it (or why you did not
-   act on it). A note's place and size, like the rest of `map`, are the
-   Bench's layout only and never go into code. Rebuild the graph to the version's blocks, wires (in its order) and
-   bypasses (`add(..., bypass)`), its fixed settings as constants with a
-   comment naming the version. Keep every setting a control drives at what the
-   control gives at its default: when the file wants another value there, tell
-   the owner and leave the shipped default alone (`gsdf::paramLockProblem`
-   refuses a moved default). Then refresh `tuning/current.gsdf` and run the
-   null check (the plugin's render against the Bench running
-   `current.gsdf`, every sample).
-4. **A plugin never reads or ships a `.gsdf`:** GSDF Bench is their one
-   reader. A plugin may run a `gsdf::LiveChain` (`<gsdf/block_chain.h>`)
-   over chains it builds in code (`gsdf::BlockChain::build` with a
-   `ChainFile` made in code and its own block list) to change its stage
-   order while playing: `install()` the new chain on the main thread, write
-   its controls with `LiveChain::setSetting` every block, and the new chain
-   starts at the settings the old one had.
-5. **A private Bench is one theme and one extra, registered from the core.**
-   List the core's Bench sources in `GSDF_CORE_BENCH_SOURCES`
-   (`gsdf-core.cmake`); their static initialisers call
-   `gsdf::registerBenchTheme` (`<gsdf/bench_theme.h>`: colour tokens,
-   metrics, four fonts, a `LookAndFeel` and a painter for each part, the
-   setting rows' style (`settingStyle`: `Filled` has the label inside the bar and the
-   number on the fill's edge, painted by `drawSetting`) and `stripSwitchesOff` (a click
-   on a block's title strip switches it); every
-   member defaults to what the Bench always drew, so override only what
-   differs) and `gsdf::registerBenchExtras` (`<gsdf/bench_extras.h>`:
-   pages, menu items, sections of `<name>.extras.json`, taps, boxes, audio
-   hooks). Fonts go in the binary through `gsdf_embed_files`
-   (`<gsdf/embedded_file.h>`) and `gfx::loadTypefaceBytes`. Threads: the
-   theme, pages, menus, sections and `paintBox` run on the main thread;
-   `prepareAudio` is main thread and may allocate; `beforeGraph` and
-   `afterGraph` run on the audio thread and never allocate, lock or wait.
-   Boxes and sections never reach the `.gsdf`: the file stays a plain
-   graph the owner can apply with steps 1 to 4.
+   stage the block list lacks goes into `<gsdf/blocks.h>` in the same
+   change.
 
 ## Rules that are not guessable from the API
 
@@ -231,6 +179,7 @@ bakes nothing in.
 - **A meter or an analyzer shows what the plugin measured.** A web page reads `onLevel`, `onVU`, `onGR` and `onSpectrum` from the bridge; a native editor reads an `AudioScopeBuffer` or a `SpectrumFeed` that `process()` fills. Gain reduction comes from the DSP declaring `float gainReduction() const`, in positive dB. A display animated with random numbers looks alive and tells the user nothing.
 - **A page's files ship in a folder compiled into the plugin.** `gsdf_add_ui(target DIR ui ENTRY index.html)` (or `UI_DIR` and `UI_ENTRY` on `gsdf_add_plugin`) serves the folder at the page's own origin on every backend, so `import * as THREE from "./three.module.js"` and a loader fetching `studio.hdr` work by relative URL. Nothing loads from the network: a CDN address never resolves inside a plugin, and a file the folder lacks is a 404.
 - **A picture per stage is a page feed, not a bigger meter.** Declare `gsdf::PageFeeds` (`<gsdf/page_feed.h>`: at most 32 named feeds of at most 1024 floats) behind `const gsdf::PageFeeds& pageFeeds() const`, `publish()` a frame from `process()` (wait-free, latest wins), and the page hears it with `gsdf.onFeed(name, cb)` at most 30 times a second. A `gsdf::BlockGraph` reports each block's output through `setObserver()` to feed from.
+- **Fonts go in the binary, never beside it.** Fonts go in the binary through `gsdf_embed_files` (`<gsdf/embedded_file.h>`) and `gfx::loadTypefaceBytes`.
 
 ## Building
 
@@ -240,8 +189,7 @@ gsdf_add_plugin(MyPlugin SOURCES plugin.cpp)   # CLAP, VST3, AU, LV2, standalone
 ```
 
 A private core registered with `gsdf core set` is picked up by
-`gsdf_add_plugin` (its headers) and `gsdf_add_bench` (its blocks and Bench
-extras) with nothing named in the project: see `sdk/cmake/GsdfSDKHelpers.cmake`.
+`gsdf_add_plugin` (its headers) with nothing named in the project: see `sdk/cmake/GsdfSDKHelpers.cmake`.
 
 ## Done means built and validated
 
