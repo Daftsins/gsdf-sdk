@@ -3,6 +3,20 @@
 The GSDF SDK's own versions. What came before 2.0.0 is the Sonore SDK's history,
 kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 
+## 3.4.0 — 2026-12-11
+
+- `gsdf::osc::Receiver::listensBeyondThisMachine()`: true when the receiver was opened with `fromNetwork` (bound to
+  every address), false when only this machine can reach it or it is not open. A plugin can show it; the SDK's own
+  check uses it instead of sending a datagram across the network.
+- The SDK's own tests no longer depend on macOS's Local Network permission: a freshly built test program is blocked from
+  the local network until someone answers a prompt, so the network-delivery check failed after rebuilds. The bound
+  address is checked every run; delivery is checked when the OS allows it and says so when not.
+- `tests/test_sdk.sh` no longer reruns failed tests (`--repeat until-pass:2` hid that failure and would hide any other).
+  Without it, a second hidden race showed: the ProgressBar check skipped every tick when its writer thread finished
+  first; it now ticks once before testing, and `tests/sdk/progress_source_test.cpp` pins that order.
+
+Migration: none.
+
 ## 3.3.0 — 2026-12-10
 
 - `<gsdf/tuning.h>`: numbers worth tuning by ear, in one table in `plugin.cpp` (`gsdf::TuningValue`: name, value, min,

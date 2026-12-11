@@ -6941,12 +6941,18 @@ static void testOsc() {
       };
       Receiver local;
       if (local.open(0)) {
+        check(!local.listensBeyondThisMachine(), "by default the receiver is bound to this machine only");
         check(!arrivesFromNetwork(local),
               "by default the receiver hears only this machine, not the network it is on");
       }
       Receiver open;
       if (open.open(0, true)) {
-        check(arrivesFromNetwork(open), "...and hears the network when the plugin asks to");
+        check(open.listensBeyondThisMachine(), "...and to every address when the plugin asks for the network");
+        // Delivery across the network needs macOS's Local Network permission, which a freshly built program lacks
+        // until someone answers its prompt (2026-12-11: the check failed after rebuilds and was retried until it
+        // passed). The bound address above is the SDK's decision; delivery is the OS's, checked only when allowed.
+        if (arrivesFromNetwork(open)) check(true, "...and hears the network when the plugin asks to");
+        else std::printf("  ---- this program may not use the local network (macOS Local Network privacy): delivery not exercised ----\n");
       }
     }
   }
@@ -23764,8 +23770,11 @@ static void testGfxContainers() {
     std::thread loader([&shared]() {
       for (int i = 1; i <= 2000; ++i) shared.store((double) i / 2000.0);
     });
-    while (fed.progress() < 1.0)
+    // do-while: when the writer finished before this first looked (a busy machine allows it), `while` never ticked
+    // and "0 ticks that moved" failed a correct bar (2026-12-11; tests/sdk/progress_source_test.cpp pins that order).
+    do {
       if (fed.tick()) ++changed;
+    } while (fed.progress() < 1.0);
     loader.join();
     std::snprintf(msg, sizeof(msg), "and follows a writer on another thread to the end (%.2f, %d "
                   "ticks that moved)", fed.progress(), changed);

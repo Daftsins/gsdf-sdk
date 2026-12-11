@@ -896,6 +896,18 @@ public:
     return true;
   }
 
+  /** True when anybody on the network can reach this receiver (it was opened with `fromNetwork`), false when
+   *  only this machine can or it is not open. Read from the address the socket is bound to, so a plugin can show
+   *  it, and a test can check the choice without sending a datagram across the network (which macOS's Local
+   *  Network privacy blocks for a freshly built program until someone answers its prompt). */
+  bool listensBeyondThisMachine() const {
+    if (socket_ < 0) return false;
+    sockaddr_in addr{};
+    SockLen len = (SockLen) sizeof(addr);
+    if (::getsockname((SocketHandle) socket_, (sockaddr*) &addr, &len) != 0) return false;
+    return ntohl(addr.sin_addr.s_addr) != INADDR_LOOPBACK;
+  }
+
   /** Stop listening; harmless when not open. open() may follow. */
   void close() {
     if (socket_ >= 0) {
