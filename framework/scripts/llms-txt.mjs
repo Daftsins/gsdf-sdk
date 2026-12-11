@@ -552,8 +552,9 @@ id, wires from \`in\`, \`in.sidechain\` or a block to a block's input
 (\`<id>\`, \`<id>.<port>\`: \`mix.dry\`, \`mix.wet\`, \`duck.key\`) or \`out\`. A
 second wire out of one output splits it; wires meeting at one input are summed
 in wire order; the graph lines every meeting up itself.
-The plugin's tuning values are plain constants in \`plugin.cpp\`; it reads no
-tuning file and the release bakes nothing in.
+Numbers worth tuning by ear are rows of one table in \`plugin.cpp\` (see
+"Tuning values by ear" below). Only a dev build reads a tuning file; every
+other build is the constant and reads nothing.
 
 1. **Build the graph in the constructor.** One \`gsdf::BlockGraph\` member;
    \`add<gsdf::blocks::...>(id, start)\` each block with an id chosen in
@@ -565,6 +566,28 @@ tuning file and the release bakes nothing in.
    (\`setSetting(index, row, value)\`), then \`process(io, key, offline)\`. A
    stage the block list lacks goes into \`<gsdf/blocks.h>\` in the same
    change.
+
+## Tuning values by ear
+
+Mark a number worth tuning as one row of a table, \`{name, value, min, max,
+unit}\` (\`min\` and \`max\` are the stage's own limits), and read it through
+one member (\`<gsdf/tuning.h>\`):
+
+\`\`\`cpp
+static constexpr gsdf::TuningValue kTuning[] = {{"duck_release_ms", 120.0f, 10.0f, 1000.0f, "ms"}};
+gsdf::Tuning<std::size(kTuning)> tuning_{kTuning};  // a member of the plugin
+// prepare():  tuning_.prepare(sampleRate);
+// process():  tuning_.advance(numSamples);  then  tuning_[0]
+\`\`\`
+
+The dev build (\`-DGSDF_TUNING=ON\`; \`gsdf tune start\`) reads
+\`<source folder>/tuning/values.json\` live, with a 10 ms glide, and refuses a
+bad file. Every other build is the constant: \`prepare\` and \`advance\` do
+nothing, no path, no reader. \`gsdf tune bake\` writes the chosen values into the
+table with \`// set by ear, <date>, tuning session N\`, and \`gsdf rebuild\`
+installs the release. Use the CLAP or VST3 in a DAW: an AU in Logic runs in a
+sandbox that may not let the plugin read the file. Guide:
+\`sdk/docs/guides/tuning.md\`.
 
 ## Rules that are not guessable from the API
 

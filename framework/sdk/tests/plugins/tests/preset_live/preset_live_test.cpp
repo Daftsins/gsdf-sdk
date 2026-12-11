@@ -20,6 +20,7 @@
 #include <gsdf/testing/clap_test_host.h>
 #include "../thresholds_read.h"
 #include "../helpers/render_blocks.h"
+#include "../helpers/click_rule.h"
 #include "preset_live_common.h"
 
 using namespace presetlive;
@@ -34,10 +35,7 @@ void check(bool ok, const std::string& what) {
   if (g_fail <= 30) std::printf("FAIL %s\n", what.c_str());
 }
 
-struct Out {
-  Vec l, r;
-  bool ok = false;
-};
+using Out = gsdftest::StereoOut;  // the render and the click rule: tests/helpers/click_rule.h
 
 enum class Change { None, Load, Events };
 
@@ -81,30 +79,10 @@ Out render(double rate, uint32_t block, const Vec& x, const double* start, Chang
   return res;
 }
 
-double maxAbs(const Vec& v) {
-  double m = 0;
-  for (float s : v) m = std::max(m, (double) std::fabs(s));
-  return m;
-}
-double maxStep(const Vec& v) {
-  double m = 0;
-  for (size_t i = 1; i < v.size(); ++i) m = std::max(m, std::fabs((double) v[i] - (double) v[i - 1]));
-  return m;
-}
-double maxStep(const Out& o) { return std::max(maxStep(o.l), maxStep(o.r)); }
-// Largest |a - b| over both channels, relative to the largest |b| (no free normalisation).
-double relDiff(const Out& a, const Out& b) {
-  if (a.l.size() != b.l.size()) return 1e9;
-  double d = 0, peak = std::max(maxAbs(b.l), maxAbs(b.r));
-  for (size_t i = 0; i < a.l.size(); ++i)
-    d = std::max({d, std::fabs((double) a.l[i] - b.l[i]), std::fabs((double) a.r[i] - b.r[i])});
-  return peak == 0.0 ? d : d / peak;
-}
-bool finite(const Out& o) {
-  for (float s : o.l) if (!std::isfinite(s)) return false;
-  for (float s : o.r) if (!std::isfinite(s)) return false;
-  return true;
-}
+using gsdftest::maxAbs;
+using gsdftest::maxStep;
+using gsdftest::relDiff;
+using gsdftest::finite;
 
 // Mean and peak of the last whole number of tone cycles within 0.1 s: the settled sound after the change (a DC
 // offset or silence shows here). `n` returns the window length: a window off by up to one sample from whole

@@ -152,6 +152,7 @@
     "standalone_unicode_path": 0.021,
     "state_race": 1.047,
     "system": 21.935,
+    "tuning_define": 10.899,
     "two_translation_units": 0.009,
     "user_presets": 1.208,
     "vst3_aux_outs": 0.047,
@@ -174,5 +175,8 @@
     "vst3_split": 0.037,
     "vst3_tuning": 0.01,
     "wasm_pool": 0.008
+  },
+  "added": {
+    "tuning_define": "2026-12-10, 2 runs"
   }
 }

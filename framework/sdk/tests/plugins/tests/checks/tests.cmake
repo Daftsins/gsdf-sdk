@@ -42,11 +42,15 @@ endif()
 # The leak check on a planted word, key and history; it is run over the real tree by `gsdf verify` (leaks).
 add_test(NAME leakcheck_selftest COMMAND Python3::Interpreter "${_checks}/leakcheck.py" --self-test)
 
-# No shipped plugin reads or carries a tuning file: no .gsdf, .extras.json or tuning folder in any bundle, and no
-# shipped plugin source or SDK header names one.
+# No shipped plugin reads or carries a tuning file: no .gsdf, .extras.json, values.json, status.txt or tuning folder in
+# any bundle, no shipped plugin source or SDK header names one, and no shipped binary holds the dev reader's tag or the
+# tuning file's path (bin/gsdf's TUNING_MARKS). no_tuning_catches_dev shows it failing on a real dev-compiled GSDF Test.
 add_test(NAME no_tuning COMMAND Python3::Interpreter "${_checks}/check_no_tuning.py" --build-dir "${CMAKE_BINARY_DIR}"
-  --root "${_gsdf_root}")
+  --root "${_gsdf_root}" ${_binary_args})
 add_test(NAME no_tuning_selftest COMMAND Python3::Interpreter "${_checks}/check_no_tuning.py" --self-test)
+add_test(NAME no_tuning_catches_dev COMMAND Python3::Interpreter "${_checks}/check_no_tuning.py"
+  --binary "$<TARGET_FILE:gsdftest_tuning_live>" --root "${_gsdf_root}")
+set_tests_properties(no_tuning_catches_dev PROPERTIES PASS_REGULAR_EXPRESSION "FAIL [^\n]*holds gsdf-tuning-reader")
 
 # A private core under a random name reaches a scratch plugin.cpp; with the core file pointing at nothing it builds on
 # the SDK alone; the name is in no GSDF file and no byte of the no-core plugin (check_core.py). Two nested builds: run

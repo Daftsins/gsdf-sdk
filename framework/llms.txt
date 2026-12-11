@@ -9,7 +9,7 @@
 
 This file exists for language models and coding agents. It is generated from the
 headers by `scripts/llms-txt.mjs`, so it cannot describe an API the code does
-not have. 301 headers, 884 public types.
+not have. 302 headers, 888 public types.
 
 Two things are worth knowing before writing any code against it. Every claim in
 this repository has a measurement behind it in `sdk/tests`, so if you are
@@ -270,6 +270,7 @@ built binaries as a host, and compiles the same DSP to WebAssembly.
 - [tone.h](sdk/include/gsdf/tone.h): the two tone controls every second plugin has, done once
 - [transport.h](sdk/include/gsdf/transport.h): musical time
 - [tube.h](sdk/include/gsdf/tube.h): a valve gain stage and the tone stack after it
+- [tuning.h](sdk/include/gsdf/tuning.h): numbers worth tuning by ear, in one table, live in a dev build and a constant in a release
 - [turtle.h](sdk/include/gsdf/turtle.h): enough Turtle to read an LV2 bundle
 - [ui_assets.h](sdk/include/gsdf/ui_assets.h): the files a web editor's page brings with it
 - [ump.h](sdk/include/gsdf/ump.h): Universal MIDI Packets: the MIDI 2.0 wire format

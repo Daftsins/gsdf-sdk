@@ -1,0 +1,4 @@
+// gsdf tune: the values the dev build plays instead of plugin.cpp's. Move them with `gsdf tune set`.
+// duck_attack_ms  0.1 to 100 ms  (plugin.cpp: 5)
+// duck_release_ms  10 to 1000 ms  (plugin.cpp: 120)
+{}

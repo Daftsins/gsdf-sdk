@@ -61,6 +61,7 @@
     "no_network": 0.438,
     "no_network_selftest": 0.191,
     "no_tuning": 0.088,
+    "no_tuning_catches_dev": 0.022,
     "no_tuning_selftest": 0.049,
     "platform_selftest": 0.04,
     "platform_shared": 0.094,
@@ -113,11 +114,24 @@
     "session_roundtrip": 0.228,
     "test_timeouts": 0.045,
     "test_timeouts_selftest": 0.164,
+    "tuning_bake": 11.69,
+    "tuning_bake_selftest": 11.9,
+    "tuning_live": 3.9,
+    "tuning_live_click_selftest": 0.16,
+    "tuning_live_rt": 58.3,
+    "tuning_live_rt_catches": 12.9,
     "verify": 0.311,
     "verify_instrument": 0.292
   },
   "added": {
     "test_timeouts": "2026-12-10, 1 runs",
-    "test_timeouts_selftest": "2026-12-10, 1 runs"
+    "test_timeouts_selftest": "2026-12-10, 1 runs",
+    "tuning_live": "2026-12-10, 2 runs, the ctest times of the two full runs",
+    "tuning_live_click_selftest": "2026-12-10, 2 runs, the ctest times of the two full runs",
+    "tuning_live_rt": "2026-12-10, 2 runs, the ctest times of the two full runs",
+    "tuning_live_rt_catches": "2026-12-10, 2 runs, the ctest times of the two full runs",
+    "tuning_bake": "2026-12-11, 2 runs, the ctest times of the two runs (the cost file's average came out 5.84 s, half of the 11.7 s ctest printed for each passing run; the passing run's time is used, as for the tuning_live tests)",
+    "tuning_bake_selftest": "2026-12-11, 2 runs, the ctest times of the two runs (the cost file's 5.88 s is half of the 11.8 s ctest printed for each passing run)",
+    "no_tuning_catches_dev": "2026-12-11, 2 runs"
   }
 }

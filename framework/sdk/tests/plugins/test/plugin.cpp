@@ -10,18 +10,24 @@
 // dry input (applied before the dry fader) and delays the key by the same 28 to meet the ducker's input, so everything
 // lines up.
 //
+// Tuning: the ducker's attack and release are the two rows of kTuning (<gsdf/tuning.h>). A release build plays the
+// table's constants; a dev build (GSDF_TUNING_FILE defined) plays the values of a tuning file that can change while
+// it runs, gliding to each change.
+//
 // How it is built: tests/plugins/test/CMakeLists.txt makes the CLAP, VST3, AU and the standalone app from this one
 // file (gsdf_add_plugin, gsdf_add_standalone), and a real-time audit target (gsdf_add_rt_test).
 #define GSDF_NUM_PARAMS 4
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <vector>
 
 #include <gsdf/block_graph.h>
 #include <gsdf/dsp.h>
 #include <gsdf/license_slot.h>
 #include <gsdf/state_bag.h>
+#include <gsdf/tuning.h>
 #include <gsdf/user_presets.h>
 
 namespace {
@@ -30,9 +36,13 @@ namespace {
 // saved session and preset, so rows are only ever appended (frozen saved identity).
 constexpr int kGain = 0, kMix = 1, kDrive = 2, kDuck = 3;
 
-// The ducker's attack and release, fixed by the first release's patch (test.gsdf `tuned`): a quick 5 ms dip and a
-// 120 ms return.
-constexpr float kDuckAttackMs = 5.0f, kDuckReleaseMs = 120.0f;
+// What a tuning session may move (gsdf tune). Values: the first release's patch, 5 ms dip and 120 ms return (frozen
+// saved sound: the reference recordings hold them). Ranges: gsdf::blocks::Ducker's own attack and release rows.
+static constexpr gsdf::TuningValue kTuning[] = {
+    {"duck_attack_ms", 5.0f, 0.1f, 100.0f, "ms"},
+    {"duck_release_ms", 120.0f, 10.0f, 1000.0f, "ms"},
+};
+constexpr int kTuneDuckAttack = 0, kTuneDuckRelease = 1;
 
 // What the four controls set on the blocks, each as the block's settings in its row order (gsdf::blocks::*
 // kSettings); every block clamps them to its own rows. Mix runs the mix's faders along equalPowerFaderDb.
@@ -40,14 +50,14 @@ struct Targets {
   float mix[1], outDb[1], drive[1], duck[3];
 };
 
-Targets targetsFrom(const float* p) {
+Targets targetsFrom(const float* p, float duckAttackMs, float duckReleaseMs) {
   Targets t;
   t.mix[0] = p[kMix];
   t.outDb[0] = p[kGain];
   t.drive[0] = p[kDrive];
   t.duck[0] = p[kDuck];
-  t.duck[1] = kDuckAttackMs;
-  t.duck[2] = kDuckReleaseMs;
+  t.duck[1] = duckAttackMs;
+  t.duck[2] = duckReleaseMs;
   return t;
 }
 
@@ -60,7 +70,7 @@ struct GsdfDsp {
     gsdf::LicenseCache::get().startOnce(gsdf::licenseSlot());
     // The blocks start where the control DEFAULTS put them, not where the current values are (prepare starts every
     // block at the settings it was added with).
-    const Targets t = targetsFrom(kDefaults);
+    const Targets t = targetsFrom(kDefaults, kTuning[kTuneDuckAttack].value, kTuning[kTuneDuckRelease].value);
     mix_ = graph_.add<gsdf::blocks::DryWet>("mix", t.mix);
     drive_ = graph_.add<gsdf::blocks::TanhSaturator>("drive", t.drive);
     gain_ = graph_.add<gsdf::blocks::Gain>("gain", t.outDb);
@@ -81,6 +91,7 @@ struct GsdfDsp {
 
   void prepare(const gsdf::ProcessSpec& spec) {
     nch_ = (int) spec.numChannels;
+    tuning_.prepare(spec.sampleRate);
     graph_.prepare(spec);
   }
 
@@ -124,7 +135,8 @@ private:
   void run(gsdf::AudioBlock<float>& io, const gsdf::AudioBlock<float>* key, const float* p, bool offline) {
     // The four controls' targets, once per host block; the graph reads them at each slice of at most
     // maximumBlockSize.
-    const Targets t = targetsFrom(p);
+    tuning_.advance(io.getNumSamples());
+    const Targets t = targetsFrom(p, tuning_[kTuneDuckAttack], tuning_[kTuneDuckRelease]);
     graph_.setSetting(mix_, 0, t.mix[0]);
     graph_.setSetting(drive_, 0, t.drive[0]);
     graph_.setSetting(gain_, 0, t.outDb[0]);
@@ -146,6 +158,7 @@ private:
 
   // The graph and its blocks, each index named as the block's id: mix, drive (the mix's wet input), gain, duck.
   gsdf::BlockGraph graph_;
+  gsdf::Tuning<std::size(kTuning)> tuning_{kTuning};  // the ducker times; the file in a dev build, constants in a release
   int mix_ = -1, drive_ = -1, gain_ = -1, duck_ = -1;
   int nch_ = 2;  // until prepare(): ProcessSpec's own default
   bool lastOffline_ = false;

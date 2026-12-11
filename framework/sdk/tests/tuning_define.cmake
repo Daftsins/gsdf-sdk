@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: Apache-2.0
+# GSDF_TUNING=ON makes gsdf_add_plugin() give its plugin's objects the path of
+# <folder of the first source>/tuning/values.json as GSDF_TUNING_FILE, and the plugin then carries the
+# live tuning reader (<gsdf/tuning.h>). OFF defines nothing and carries neither the path nor the reader.
+#
+# A scratch project in a folder with a space in its name, whose plugin source is src/plugin.cpp (the trim
+# example plus a one-row tuning table). It is configured and built twice, ON and OFF (a fresh build folder
+# each). ON: the compile command of src/plugin.cpp carries GSDF_TUNING_FILE naming the absolute path, and the
+# built CLAP binary holds the reader's tag and that same path. OFF: the compile command has no
+# GSDF_TUNING_FILE and the binary holds neither the tag nor the path.
+#
+#   cmake -DSDK=<sdk dir> -DWORK=<scratch dir> -DCONFIG=<Release> -DGEN=<generator>
+#         [-DPLATFORM=<x64>] [-DTOOLSET=<ClangCL>] -P tuning_define.cmake
+
+foreach(arg SDK WORK CONFIG GEN)
+  if(NOT DEFINED ${arg})
+    message(FATAL_ERROR "tuning_define.cmake needs -D${arg}=...")
+  endif()
+endforeach()
+file(REMOVE_RECURSE "${WORK}")
+set(proj "${WORK}/with space")
+file(MAKE_DIRECTORY "${proj}/src")
+
+# The plugin: trim, plus a tuning table and a member that is constructed with the plugin's DSP.
+file(READ "${SDK}/examples/trim/plugin.cpp" trim)
+set(edited "${trim}")
+string(REPLACE "#include <gsdf/dsp.h>"
+  "#include <gsdf/dsp.h>\n#include <gsdf/tuning.h>\nstatic const gsdf::TuningValue kTuning[] = {\n    {\"trim_db\", 0.0f, -12.0f, 12.0f, \"dB\"},\n};\n"
+  edited "${edited}")
+string(REPLACE "  gsdf::Smooth gainSm;" "  gsdf::Smooth gainSm;\n  gsdf::Tuning<1> tuning{kTuning};" edited "${edited}")
+string(REPLACE "    const size_t nch = io.getNumChannels();" "    const size_t nch = io.getNumChannels();\n    (void) tuning[0];" edited "${edited}")
+if(edited STREQUAL trim OR NOT edited MATCHES "tuning\\[0\\]" OR NOT edited MATCHES "Tuning<1> tuning" OR NOT edited MATCHES "kTuning\\[\\]")
+  message(FATAL_ERROR "examples/trim/plugin.cpp no longer has the lines this test adds the tuning table to; update tuning_define.cmake")
+endif()
+file(WRITE "${proj}/src/plugin.cpp" "${edited}")
+
+file(WRITE "${proj}/CMakeLists.txt" "cmake_minimum_required(VERSION 3.21)
+if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE ${CONFIG} CACHE STRING \"\")
+endif()
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+project(Tuned VERSION 1.0.0 LANGUAGES CXX)
+add_subdirectory(\"${SDK}\" gsdf-sdk EXCLUDE_FROM_ALL)
+gsdf_add_plugin(Tuned SOURCES src/plugin.cpp CLAP TunedClap)
+")
+
+get_filename_component(expected "${proj}/src/tuning/values.json" ABSOLUTE)
+
+# Builds the scratch project with GSDF_TUNING=${mode}; sets haveDefine, haveTag, havePath, compileCommands.
+function(build_and_inspect mode)
+  set(bdir "${WORK}/build-${mode}")
+  set(configure "${CMAKE_COMMAND}" -S "${proj}" -B "${bdir}" -G "${GEN}" -DGSDF_GUI=OFF -DGSDF_TUNING=${mode})
+  if(PLATFORM)
+    list(APPEND configure -A "${PLATFORM}")
+  endif()
+  if(TOOLSET)
+    list(APPEND configure -T "${TOOLSET}")
+  endif()
+  execute_process(COMMAND ${configure} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE out)
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "configuring with GSDF_TUNING=${mode} failed (${rc}):\n${out}")
+  endif()
+  set(statusLine "")
+  if(out MATCHES "GSDF_TUNING is ON: Tuned reads [^\n]*")
+    set(statusLine "${CMAKE_MATCH_0}")
+  endif()
+  execute_process(COMMAND "${CMAKE_COMMAND}" --build "${bdir}" --config "${CONFIG}"
+                  RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE out)
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "building with GSDF_TUNING=${mode} failed (${rc}):\n${out}")
+  endif()
+
+  # The compile command of src/plugin.cpp, where the generator writes compile_commands.json.
+  set(haveDefine "n/a")
+  set(cc "${bdir}/compile_commands.json")
+  if(EXISTS "${cc}")
+    file(READ "${cc}" ccText)
+    string(JSON n LENGTH "${ccText}")
+    math(EXPR last "${n} - 1")
+    set(haveDefine OFF)
+    set(found OFF)
+    foreach(i RANGE ${last})
+      string(JSON file GET "${ccText}" ${i} file)
+      if(file MATCHES "src/plugin\\.cpp$")
+        set(found ON)
+        string(JSON cmd GET "${ccText}" ${i} command)
+        string(REPLACE "\\" "" cmd "${cmd}")  # the shell escapes of the quotes
+        if(cmd MATCHES "GSDF_TUNING_FILE=\"+([^\"]*)\"")
+          set(haveDefine "${CMAKE_MATCH_1}")
+        endif()
+      endif()
+    endforeach()
+    if(NOT found)
+      message(FATAL_ERROR "GSDF_TUNING=${mode}: compile_commands.json has no entry for src/plugin.cpp")
+    endif()
+  endif()
+
+  # The built CLAP binary (searched by name: the bundle's binary).
+  file(GLOB_RECURSE bins "${bdir}/*TunedClap*")
+  set(haveTag OFF)
+  set(havePath OFF)
+  set(checked 0)
+  foreach(b ${bins})
+    if(IS_DIRECTORY "${b}" OR b MATCHES "\\.(o|obj|json|ninja|cmake|txt|d|log)$" OR b MATCHES "CMakeFiles")
+      continue()
+    endif()
+    math(EXPR checked "${checked} + 1")
+    file(STRINGS "${b}" tagHit REGEX "gsdf-tuning-reader" LIMIT_COUNT 1)
+    if(tagHit)
+      set(haveTag ON)
+    endif()
+    file(STRINGS "${b}" pathHit REGEX "src/tuning/values\\.json" LIMIT_COUNT 1)
+    if(pathHit)
+      set(havePath ON)
+      set(pathText "${pathHit}")
+    endif()
+  endforeach()
+  if(checked EQUAL 0)
+    message(FATAL_ERROR "GSDF_TUNING=${mode}: no built TunedClap binary under ${bdir}")
+  endif()
+  set(haveDefine "${haveDefine}" PARENT_SCOPE)
+  set(haveTag "${haveTag}" PARENT_SCOPE)
+  set(havePath "${havePath}" PARENT_SCOPE)
+  set(pathText "${pathText}" PARENT_SCOPE)
+  set(statusLine "${statusLine}" PARENT_SCOPE)
+endfunction()
+
+build_and_inspect(ON)
+if(NOT haveDefine STREQUAL "n/a" AND NOT haveDefine STREQUAL expected)
+  message(FATAL_ERROR "GSDF_TUNING=ON: GSDF_TUNING_FILE for src/plugin.cpp is '${haveDefine}', expected '${expected}'")
+endif()
+if(NOT haveTag)
+  message(FATAL_ERROR "GSDF_TUNING=ON: the built CLAP does not contain the reader's tag gsdf-tuning-reader")
+endif()
+if(NOT havePath OR NOT pathText MATCHES "${expected}")
+  message(FATAL_ERROR "GSDF_TUNING=ON: the built CLAP does not hold the whole path '${expected}' (found '${pathText}')")
+endif()
+if(NOT statusLine)
+  message(FATAL_ERROR "GSDF_TUNING=ON: configure did not say 'GSDF_TUNING is ON: Tuned reads <path>'")
+endif()
+
+build_and_inspect(OFF)
+if(NOT haveDefine STREQUAL "n/a" AND NOT haveDefine STREQUAL "OFF")
+  message(FATAL_ERROR "GSDF_TUNING=OFF: GSDF_TUNING_FILE is still defined for src/plugin.cpp ('${haveDefine}')")
+endif()
+if(haveTag)
+  message(FATAL_ERROR "GSDF_TUNING=OFF: the built CLAP contains the reader's tag gsdf-tuning-reader")
+endif()
+if(havePath)
+  message(FATAL_ERROR "GSDF_TUNING=OFF: the built CLAP contains a tuning path (${pathText})")
+endif()
+if(statusLine)
+  message(FATAL_ERROR "GSDF_TUNING=OFF: configure still announced a dev build: ${statusLine}")
+endif()
+message(STATUS "GSDF_TUNING=ON defines ${expected} and carries the reader; OFF defines and carries nothing")

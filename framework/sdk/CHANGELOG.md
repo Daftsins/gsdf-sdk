@@ -3,6 +3,25 @@
 The GSDF SDK's own versions. What came before 2.0.0 is the Sonore SDK's history,
 kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 
+## 3.3.0 — 2026-12-10
+
+- `<gsdf/tuning.h>`: numbers worth tuning by ear, in one table in `plugin.cpp` (`gsdf::TuningValue`: name, value, min,
+  max, unit, one row per line) read through one member, `gsdf::Tuning<N>`. In a release that is `TuningConst<N>`: the
+  table's constants, no path, no reader, no thread. In a dev build it is `TuningLive<N>`: the plugin reads
+  `<its source folder>/tuning/values.json` at construction (the first block already plays it), looks at it again every
+  100 ms (`kTuningWatchMs`: REQ-58's 500 ms budget less a 186 ms host block and a 30 ms glide) on a thread of its own, and
+  hands each good set to the audio thread through `gsdf::Handover`. Every value glides there with a 10 ms time constant
+  (`kTuningSmoothMs`, the SDK's `ramp_ms`) and lands exactly.
+- A broken file, a name that is not in the table, a value that is not a number or outside its min and max is refused with
+  its line and name (`readTuningText`); the previous values keep playing. The reader writes `status.txt` beside the file
+  (a tag line `gsdf-tuning-reader/1`, then `loaded <FNV-1a hash of the file>`, `refused ...` or `no file ...`) so a tool
+  can tell the plugin heard its write.
+- `gsdf_add_plugin()` honours the new CMake option `GSDF_TUNING` (default OFF): ON defines `GSDF_TUNING_FILE` for the
+  objects of the CLAP, VST3, AU and LV2 formats as the absolute path of `<folder of the first source>/tuning/values.json`
+  and says so at configure time. AUv3 and AAX are never dev builds. Test: `tests/tuning_define.cmake`.
+
+Migration: none.
+
 ## 3.2.0 — 2026-12-10
 
 - `<gsdf/block_chain.h>` (`gsdf::BlockChain`, `gsdf::LiveChain`) and `<gsdf/chain_file.h>` (`gsdf::ChainFile`,

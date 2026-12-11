@@ -9,7 +9,7 @@
 
 This file exists for language models and coding agents. It is generated from the
 headers by `scripts/llms-txt.mjs`, so it cannot describe an API the code does
-not have. 301 headers, 884 public types.
+not have. 302 headers, 888 public types.
 
 Two things are worth knowing before writing any code against it. Every claim in
 this repository has a measurement behind it in `sdk/tests`, so if you are
@@ -2475,6 +2475,16 @@ a valve gain stage and the tone stack after it
 `sdk/include/gsdf/tube.h`
 
 TubeStage, ToneStack
+
+### tuning.h
+
+numbers worth tuning by ear, in one table, live in a dev build and a constant in a release
+
+`sdk/include/gsdf/tuning.h`
+
+TuningValue, TuningConst, TuningLive, Tuning
+
+Free functions: `readTuningText` ([loader-thread, pure] Read a tuning file's text against a table)
 
 ### turtle.h
 

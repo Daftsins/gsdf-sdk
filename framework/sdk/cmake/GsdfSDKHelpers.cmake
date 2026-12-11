@@ -1246,6 +1246,19 @@ function(gsdf_add_plugin NAME)
     POSITION_INDEPENDENT_CODE ON
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON)
+  # A dev build (GSDF_TUNING=ON): the plugin reads <folder of its first source>/tuning/values.json live
+  # (<gsdf/tuning.h>). The path is absolute and may hold a space; the define is the only place it is spelled.
+  # Only these objects (CLAP, VST3, AU, LV2) get it: AUv3 and AAX compile their own sources above and are
+  # never dev builds. gsdf_add_standalone, gsdf_add_rt_test and gsdf_use_test_host are not touched: a test
+  # target defines the path itself.
+  if(GSDF_TUNING)
+    list(GET ARG_SOURCES 0 _tune_first)
+    get_filename_component(_tune_dir "${_tune_first}" DIRECTORY)
+    get_filename_component(_tune_dir "${_tune_dir}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    set(_tune_file "${_tune_dir}/tuning/values.json")
+    target_compile_definitions(${_obj} PRIVATE "GSDF_TUNING_FILE=\"${_tune_file}\"")
+    message(STATUS "GSDF_TUNING is ON: ${NAME} reads ${_tune_file} -- a dev build, never ship it")
+  endif()
   if(ARG_VST3)
     target_compile_definitions(${_obj} PRIVATE GSDF_BUILD_VST3=1)
     target_include_directories(${_obj} PRIVATE "${GSDF_SDK_DIR}/third_party/vst3")
