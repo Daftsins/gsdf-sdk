@@ -116,6 +116,10 @@
     "tuning_controls_release": 0.012,
     "tuning_controls_render": 0.019,
     "tuning_controls_state": 0.003,
+    "tuning_panel_host": 0.005,
+    "tuning_panel_move": 0.649,
+    "tuning_panel_panel": 0.022,
+    "tuning_panel_readouts": 0.004,
     "verify": 0.311,
     "verify_instrument": 0.292
   },
@@ -126,6 +130,10 @@
     "tuning_controls_params": "2026-12-20, 3 runs",
     "tuning_controls_release": "2026-12-20, 4 runs",
     "tuning_controls_render": "2026-12-20, 3 runs",
-    "tuning_controls_state": "2026-12-20, 3 runs"
+    "tuning_controls_state": "2026-12-20, 3 runs",
+    "tuning_panel_host": "2026-12-20, 5 runs",
+    "tuning_panel_move": "2026-12-20, 5 runs",
+    "tuning_panel_panel": "2026-12-20, 5 runs",
+    "tuning_panel_readouts": "2026-12-20, 5 runs"
   }
 }

@@ -19,6 +19,9 @@
 //    automate and hand the DSP the extra values without a line of their own, and no format can be left out. The DSP
 //    was compiled above the redefinition: its `p` still has the plugin's own parameters first, in their order, and
 //    the rows' values follow them in the same array (that is what the Tuning link points at).
+//    It also redefines bridgeScript, the script every webview injects before the plugin's page, to the same script
+//    with the tuning panel after it (<gsdf/tuning_panel.h>), so every format's page and the standalone's show the
+//    panel, and none can be left out.
 #pragma once
 
 #include <atomic>
@@ -268,9 +271,21 @@ static const Controls controls;
 }  // namespace tuningctl
 }  // namespace gsdf
 
-// From here on, every format reads the tuning build's count and descriptor.
+#include "tuning_panel.h"
+
+namespace gsdf {
+/** [main-thread] The bridge script with the tuning panel after it: what bridgeScript means from here on. The panel
+ *  shows the rows as the host parameters after the plugin's own (<gsdf/tuning_panel.h>). */
+inline std::string bridgeScriptWithTuningPanel(const PluginDescriptor& desc, const float* values = nullptr) {
+  return bridgeScript(desc, values) +
+         tuningctl::panelScript(GSDF_TUNING_TABLE, (size_t) tuningctl::kRows, tuningctl::kOwnParams);
+}
+}  // namespace gsdf
+
+// From here on, every format reads the tuning build's count and descriptor, and injects the panel with its bridge.
 #undef GSDF_NUM_PARAMS
 #define GSDF_NUM_PARAMS (::gsdf::tuningctl::kAllParams)
 #define kDesc (::gsdf::tuningctl::controls.desc)
+#define bridgeScript(...) bridgeScriptWithTuningPanel(__VA_ARGS__)
 
 #endif  // the wrapper's part

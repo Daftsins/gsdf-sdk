@@ -32,3 +32,16 @@ foreach(_mode params release render kept state)
   # One kept.txt for all of them (every mode that moves a control writes it): never two at once.
   set_tests_properties(tuning_controls_${_mode} PROPERTIES RESOURCE_LOCK gsdf_tuning_kept)
 endforeach()
+
+# The tuning panel (<gsdf/tuning_panel.h>): the same tuning build, compiled into the test's own file so it reaches the
+# instance's page plumbing, its kept.txt in the same folder (so under the same lock).
+add_executable(gsdf_tuning_panel_test "${CMAKE_CURRENT_LIST_DIR}/tuning_panel_test.cpp")
+target_link_libraries(gsdf_tuning_panel_test PRIVATE gsdf_test_plugins_common)
+gsdf_use_test_host(gsdf_tuning_panel_test)
+gsdf_enable_hosting(gsdf_tuning_panel_test)
+_gsdf_tuning_controls_dir(gsdf_tuning_panel_test "${CMAKE_CURRENT_BINARY_DIR}/tuning_kept")
+add_dependencies(gsdf_tuning_panel_test GSDFTuningRelease GSDFTuningConst)
+foreach(_mode panel move host readouts)
+  add_test(NAME tuning_panel_${_mode} COMMAND gsdf_tuning_panel_test ${_mode} "${_release}" "${_const}" ${_const_trim})
+  set_tests_properties(tuning_panel_${_mode} PROPERTIES RESOURCE_LOCK gsdf_tuning_kept)
+endforeach()

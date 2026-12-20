@@ -334,6 +334,65 @@ class KeyboardDock : public Widget {
 public:
   void paint(Graphics& g) override { g.fillAll(lookAndFeel().background()); }
 };
+
+#if defined(GSDF_TUNING_CONTROLS) && GSDF_TUNING_CONTROLS
+/** [tuning build] The DSP's readouts under the generic editor's rows: a
+ *  "tuning build" label, then one line of text per readout (EditorHost::
+ *  tuningReadouts). Painted like the keyboard's strip, with a line above. */
+class TuningReadoutStrip : public Widget {
+public:
+  /** One text line's pitch: the generic editor's 13 px font with the leading
+   *  its labels have (GenericEditor::kRowHeight is a control row, too tall). */
+  static constexpr float kLineHeight = 16.0f;
+
+  TuningReadoutStrip() { setInterceptsMouse(false); }
+
+  /** Replaces the lines (newline-separated); repaints only when they changed. */
+  void setText(const std::string& text) {
+    if (text == text_) return;
+    text_ = text;
+    lines_.clear();
+    size_t start = 0;
+    while (start <= text_.size()) {
+      const size_t end = text_.find('\n', start);
+      lines_.push_back(text_.substr(start, end == std::string::npos ? std::string::npos : end - start));
+      if (end == std::string::npos) break;
+      start = end + 1;
+    }
+    repaint();
+  }
+  const std::string& text() const { return text_; }
+  /** The label line and one per readout, with the editor's padding round them. */
+  float preferredHeight() const {
+    return GenericEditor::kPadding + kLineHeight * (float) (lines_.size() + 1) + GenericEditor::kPadding * 0.5f;
+  }
+
+  void paint(Graphics& g) override {
+    const Rect r = localBounds();
+    g.fillAll(lookAndFeel().background());
+    g.setColour(lookAndFeel().outline());
+    g.fillRect({0.0f, 0.0f, r.w, 1.0f});
+    const float x = GenericEditor::kPadding, w = r.w - GenericEditor::kPadding * 2.0f;
+    float y = GenericEditor::kPadding * 0.5f;
+    const WidgetState st = stateFor(false);
+    lookAndFeel().drawLabel(g, {x, y, w, kLineHeight}, "tuning build \xC2\xB7 readouts", font(), Justify::Left, st);
+    for (const std::string& line : lines_) {
+      y += kLineHeight;
+      lookAndFeel().drawLabel(g, {x, y, w, kLineHeight}, line, font(), Justify::Left, st);
+    }
+  }
+
+  AccessibleInfo accessibleInfo() const override {
+    AccessibleInfo info = baseInfo(AccessibleRole::Label);
+    info.name = "tuning build readouts: " + text_;
+    return info;
+  }
+
+private:
+  std::string text_;
+  std::vector<std::string> lines_;
+};
+#endif
 } // namespace detail
 
 /**
@@ -456,6 +515,19 @@ public:
       editor_->setSize((float) width - ScrollBar::kThickness, editor_->preferredHeight());
       viewport_->setViewedComponent(editor_.get());
       placeDock((float) width, (float) height);
+#if defined(GSDF_TUNING_CONTROLS) && GSDF_TUNING_CONTROLS
+      // A tuning build: the DSP's readouts in a strip under the rows, when it has any.
+      tuningText_ = host.tuningReadouts;
+      if (tuningText_) {
+        const std::string text = tuningText_();
+        if (!text.empty()) {
+          tuningStrip_ = std::unique_ptr<detail::TuningReadoutStrip>(new detail::TuningReadoutStrip());
+          tuningStrip_->setFont(font);
+          tuningStrip_->setText(text);
+          placeTuningStrip((float) width);
+        }
+      }
+#endif
     }
 
     // ── The root, which used to be the viewport itself ─────────────────────
@@ -474,6 +546,9 @@ public:
     else root_->addChild(viewport_.get());
     if (keyboardDock_) root_->addChild(keyboardDock_.get());
     if (presetBar_) root_->addChild(presetBar_.get());
+#if defined(GSDF_TUNING_CONTROLS) && GSDF_TUNING_CONTROLS
+    if (tuningStrip_) root_->addChild(tuningStrip_.get());
+#endif
 
     border_ = std::unique_ptr<ResizableBorder>(new ResizableBorder());
     naturalWidth_ = (float) width;
@@ -531,6 +606,9 @@ public:
         }
       }
       if (presetBar_) presetBar_->tick();
+#if defined(GSDF_TUNING_CONTROLS) && GSDF_TUNING_CONTROLS
+      if (tuningStrip_ && tuningText_) tuningStrip_->setText(tuningText_());
+#endif
       updateTooltip(now);
       // The menu rides the editor's clock rather than one of its own. It is a
       // separate window with separate input, and something has to pump it or a
@@ -549,6 +627,9 @@ public:
 
     if (!window_.open(parent, *root_, width, height)) {
       presetBar_.reset();
+#if defined(GSDF_TUNING_CONTROLS) && GSDF_TUNING_CONTROLS
+      tuningStrip_.reset();
+#endif
       root_.reset();
       border_.reset();
       viewport_.reset();
@@ -595,6 +676,9 @@ public:
     // window_.close() above avoids, one level down. The preset bar first of
     // those: its questions may be up in the root.
     presetBar_.reset();
+#if defined(GSDF_TUNING_CONTROLS) && GSDF_TUNING_CONTROLS
+    tuningStrip_.reset();
+#endif
     root_.reset();
     border_.reset();
     viewport_.reset();
@@ -733,8 +817,26 @@ public:
     editor_->setSize(w - ScrollBar::kThickness, editor_->preferredHeight());
     viewport_->contentResized();
     placeDock(w, h);
+#if defined(GSDF_TUNING_CONTROLS) && GSDF_TUNING_CONTROLS
+    placeTuningStrip(w);
+#endif
 #endif
   }
+
+#if defined(GSDF_TUNING_CONTROLS) && GSDF_TUNING_CONTROLS
+  /** [tuning build] The readout strip along the bottom of the viewport, which
+   *  gives up that much height (the keyboard's strip stays below both). */
+  void placeTuningStrip(float w) {
+    if (!tuningStrip_ || !viewport_) return;
+    const Rect vb = viewport_->bounds();
+    const float sh = tuningStrip_->preferredHeight() < vb.h ? tuningStrip_->preferredHeight() : vb.h;
+    viewport_->setBounds({vb.x, vb.y, vb.w, vb.h - sh});
+    viewport_->contentResized();
+    tuningStrip_->setBounds({0.0f, vb.y + vb.h - sh, w, sh});
+  }
+  /** [tuning build] The readout strip, or null: none open, or no readouts. */
+  detail::TuningReadoutStrip* tuningStrip() { return tuningStrip_.get(); }
+#endif
 
   /**
    * One UI frame: pull the host's values in, then repaint if that changed
@@ -748,6 +850,9 @@ public:
     if (!isOpen()) return;
     if (custom_) custom_->editorTick((double) tickCount_ * kTickSeconds);
     else editor_->sync();
+#if defined(GSDF_TUNING_CONTROLS) && GSDF_TUNING_CONTROLS
+    if (tuningStrip_ && tuningText_) tuningStrip_->setText(tuningText_());
+#endif
     window_.renderIfDirty();
 #endif
   }
@@ -1034,6 +1139,11 @@ private:
   std::unique_ptr<Viewport> viewport_;
   /** An instrument's keyboard, docked along the bottom; null otherwise. */
   std::unique_ptr<detail::KeyboardDock> keyboardDock_;
+#if defined(GSDF_TUNING_CONTROLS) && GSDF_TUNING_CONTROLS
+  /** A tuning build's readouts under the rows (generic editor only), and where their text comes from. */
+  std::unique_ptr<detail::TuningReadoutStrip> tuningStrip_;
+  std::function<std::string()> tuningText_;
+#endif
   PopupWindow popup_;
   TooltipManager tooltips_;
   TooltipWindow tooltipWindow_;

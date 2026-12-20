@@ -9,7 +9,7 @@
 
 This file exists for language models and coding agents. It is generated from the
 headers by `scripts/llms-txt.mjs`, so it cannot describe an API the code does
-not have. 303 headers, 893 public types.
+not have. 305 headers, 899 public types.
 
 Two things are worth knowing before writing any code against it. Every claim in
 this repository has a measurement behind it in `sdk/tests`, so if you are
@@ -2482,7 +2482,7 @@ numbers worth tuning by ear, in one table of constants -- and, in a tuning build
 
 `sdk/include/gsdf/tuning.h`
 
-TuningValue, TuningConst, TuningControlLink, TuningLinkScope, TuningLinkScopeEnd, TuningControl, Tuning
+TuningValue, TuningConst, TuningReadoutBoard, TuningControlLink, TuningLinkScope, TuningLinkScopeEnd, TuningControl, Tuning
 
 ### tuning_controls.h
 
@@ -2492,7 +2492,25 @@ tuning controls -- a plugin's tuning table as host parameters, in a tuning build
 
 KeptTuningWriter, Controls
 
-Free functions: `floatLiteral` (`v` as a C++ float literal that reads back (strtof, or the compiler) as exactly `v`: the fewest decimals that do, e.g. 120.0f, 0.1f, -2.5f; outside [1e-4, 1e7) the fewest significant digits in exponent form (1e-05f)); `keptRowText` (One table row with `value` in its place, in the table's own syntax, indented as a row inside the table: {"duck_release_ms", 250.0f, 10.0f, 1000.0f, "ms"},); `localTimeText` (`when` as local "YYYY-MM-DD HH:MM:SS"); `keptTuningText` (The whole of kept.txt: a comment line naming the plugin, its version, the table and the date, then one row per line, in the table's order, with `values[i]` as row i's value)
+Free functions: `floatLiteral` (`v` as a C++ float literal that reads back (strtof, or the compiler) as exactly `v`: the fewest decimals that do, e.g. 120.0f, 0.1f, -2.5f; outside [1e-4, 1e7) the fewest significant digits in exponent form (1e-05f)); `keptRowText` (One table row with `value` in its place, in the table's own syntax, indented as a row inside the table: {"duck_release_ms", 250.0f, 10.0f, 1000.0f, "ms"},); `localTimeText` (`when` as local "YYYY-MM-DD HH:MM:SS"); `keptTuningText` (The whole of kept.txt: a comment line naming the plugin, its version, the table and the date, then one row per line, in the table's order, with `values[i]` as row i's value); `bridgeScriptWithTuningPanel` ([main-thread] The bridge script with the tuning panel after it: what bridgeScript means from here on)
+
+### tuning_panel.h
+
+the tuning panel -- a tuning build's plugin window shows its tuning rows and inner readouts
+
+`sdk/include/gsdf/tuning_panel.h`
+
+(no public types)
+
+Free functions: `panelScript` (The panel's script, appended to the bridge script: `rows` (n of them) are the tuning table, shown as the host parameters from index `firstIndex` on (the plugin's own parameter count)); `readoutDefsScript` (The page call that names the readouts of `board`: once per page, before their values); `readoutValuesScript` (The page call with the readouts' newest values (null for one not written yet, or not a number)); `readoutText` (The readouts of `board` as text for the SDK-drawn editor: one line each, "name value unit" (a dash for a value not written yet); empty when there are none)
+
+### tuning_readouts.h
+
+inner readouts -- named live values from the DSP, shown in a tuning build's panel
+
+`sdk/include/gsdf/tuning_readouts.h`
+
+TuningReadout, TuningReadoutsConst, TuningReadoutBoard, TuningReadoutsLive, TuningReadouts
 
 ### turtle.h
 

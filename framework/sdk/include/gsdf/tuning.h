@@ -33,6 +33,9 @@
 //     instance, or for another table) it returns the table's value. The DSP code does not change.
 //   - Off the audio thread, a thread of the instance's own writes the current values to GSDF_TUNING_DIR/kept.txt
 //     whenever they move and then settle: one row per line in the table's own syntax, ready to paste into kTuning.
+//   - The plugin's window shows the rows too (the tuning panel, <gsdf/tuning_panel.h>): on a web page a small panel
+//     the wrapper lays over it, one slider and number per row driving these same host parameters; in the SDK-drawn
+//     editor the "tune" section of rows. Both list the DSP's inner readouts (<gsdf/tuning_readouts.h>).
 // State saved by a tuning build loads in a normal build (the extra values are ignored) and the other way round (the
 // missing ones play the table's values): the state blob already carries its count, and the loader shares only what
 // both sides have.
@@ -71,6 +74,8 @@ private:
 
 #if defined(GSDF_TUNING_CONTROLS) && GSDF_TUNING_CONTROLS
 
+struct TuningReadoutBoard;  // <gsdf/tuning_readouts.h>: the instance's readouts, shown in its tuning panel
+
 /** [tuning build] Where one plugin instance keeps the live values of its tuning table's rows. The wrapper owns it;
  *  every Tuning built from `rows` inside that instance's DSP holds its address. */
 struct TuningControlLink {
@@ -79,6 +84,9 @@ struct TuningControlLink {
    *  first whole set (then the table's values play). Points into the wrapper's block snapshot; written on the main
    *  thread before processing starts, read on the audio thread. */
   const float* values = nullptr;
+  /** Where the instance's readouts go (<gsdf/tuning_readouts.h>): every gsdf::TuningReadouts built while the link's
+   *  scope is open takes its slots there. Null: readouts built inside this instance show nowhere. */
+  TuningReadoutBoard* readouts = nullptr;
 };
 
 namespace detail {

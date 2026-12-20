@@ -115,6 +115,48 @@ expression, and the plugin is the same as without the line.
 {"offset_db", 2.5f, -12.0f, 12.0f, "dB"},
 ```
 
+## The tuning panel
+
+In a tuning build the plugin's own window shows the rows too, so you can tune
+inside the plugin while it plays:
+
+- **A web page** (`GSDF_UI_HTML`, a UI folder, or the generated page) gets a
+  small panel in its top right corner, laid over the page by the SDK (your
+  HTML is not touched). It is labelled `tuning build`; click the label to fold
+  it. Each row has a slider and a number box over its range. They move the same
+  `tune · <name>` host parameters, so the DAW records the move as automation
+  and undo, `kept.txt` keeps it, and automation moves the slider back.
+  Double-click a slider for the table's value.
+- **The SDK-drawn editor** lists the rows as its `tune` section of sliders.
+
+Release builds have no panel: not hidden, simply not in the binary.
+
+### Readouts: what the DSP is doing
+
+A readout is a live value the panel shows while you listen, such as a gain
+reduction or an output peak. Name the readouts in a second table and write them
+from `process()`:
+
+```cpp
+#include <gsdf/tuning_readouts.h>
+
+// {name, min, max, unit}: the panel draws the value across min..max.
+static constexpr gsdf::TuningReadout kReadouts[] = {
+    {"out_peak_db", -60.0f, 6.0f, "dB"},
+};
+
+// a member of GsdfDsp, next to tuning_:
+gsdf::TuningReadouts<std::size(kReadouts)> readouts_{kReadouts};
+
+// at the end of process(), once per block:
+readouts_.setDb(0, peak);   // a linear level shown in dB; readouts_.set(0, value) for any number
+```
+
+The web panel shows each readout as a number with a small line of its last two
+seconds. The SDK-drawn editor shows one line of text per readout under its
+rows. `set` is one lock-free store, safe on the audio thread. In a release
+build `TuningReadouts` is empty and both calls compile to nothing.
+
 State and presets travel between the two builds: a release loads a session
 saved by the tuning build (the extra values are ignored), and the tuning build
 loads a release's (the rows start at the table's values).

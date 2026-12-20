@@ -7,6 +7,7 @@
 #define GSDF_NUM_PARAMS 2
 #include <gsdf/dsp.h>
 #include <gsdf/tuning.h>
+#include <gsdf/tuning_readouts.h>
 
 // The numbers worth tuning by ear, one row each: {name, value, min, max, unit}. In a tuning build
 // (-DGSDF_TUNING_CONTROLS=ON, what GSDF installs while a phase is open) each row is a "tune · <name>"
@@ -17,11 +18,18 @@ static constexpr gsdf::TuningValue kTuning[] = {
 };
 #define GSDF_TUNING_TABLE kTuning
 
+// What the DSP shows while you tune, one row each: {name, min, max, unit}. A tuning build lists each
+// one in the plugin's window with a moving line; release builds compile the calls to nothing.
+static constexpr gsdf::TuningReadout kReadouts[] = {
+    {"out_peak_db", -60.0f, 6.0f, "dB"}, // the loudest output sample of each block
+};
+
 struct GsdfDsp {
   gsdf::SVF filter[2]; // one per channel: a filter is its state
   gsdf::Smooth cutoffSm, gainSm;
   bool fresh = true;
   gsdf::Tuning<std::size(kTuning)> tuning_{kTuning};
+  gsdf::TuningReadouts<std::size(kReadouts)> readouts_{kReadouts};
 
   // Called before audio starts and whenever the rate or block size changes.
   // It may also run on the audio thread (see the SDK README, "What runs
@@ -48,6 +56,7 @@ struct GsdfDsp {
       fresh = false;
     }
     const size_t channels = io.getNumChannels() < 2 ? io.getNumChannels() : 2;
+    float peak = 0.0f;
     for (size_t i = 0; i < io.getNumSamples(); ++i) {
       // Every control that reaches a coefficient or a gain is smoothed, or
       // automation zippers.
@@ -57,8 +66,10 @@ struct GsdfDsp {
         filter[c].set(hz, q);
         filter[c].process(x);
         x = filter[c].lp * g;
+        peak = std::fabs(x) > peak ? std::fabs(x) : peak;
       }
     }
+    readouts_.setDb(0, peak); // shown in a tuning build, nothing in a release
   }
 };
 

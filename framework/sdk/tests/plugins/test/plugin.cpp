@@ -12,7 +12,8 @@
 //
 // Tuning: the ducker's attack and release are the two rows of kTuning (<gsdf/tuning.h>), constants tuned by ear:
 // edit a row, rebuild, listen -- or build with -DGSDF_TUNING_CONTROLS=ON, move them as host parameters, and copy the
-// rows from test/tuning/kept.txt.
+// rows from test/tuning/kept.txt. A tuning build's window also shows the output's peak, a readout (kReadouts,
+// <gsdf/tuning_readouts.h>).
 //
 // How it is built: tests/plugins/test/CMakeLists.txt makes the CLAP, VST3, AU and the standalone app from this one
 // file (gsdf_add_plugin, gsdf_add_standalone), and a real-time audit target (gsdf_add_rt_test).
@@ -28,6 +29,7 @@
 #include <gsdf/license_slot.h>
 #include <gsdf/state_bag.h>
 #include <gsdf/tuning.h>
+#include <gsdf/tuning_readouts.h>
 #include <gsdf/user_presets.h>
 
 namespace {
@@ -44,6 +46,12 @@ static constexpr gsdf::TuningValue kTuning[] = {
 };
 constexpr int kTuneDuckAttack = 0, kTuneDuckRelease = 1;
 #define GSDF_TUNING_TABLE kTuning  // a tuning build (-DGSDF_TUNING_CONTROLS=ON) shows each row as a host parameter
+
+// What a tuning build's window shows while the rows are tuned. Range: -60 dB to the +12 dB the Gain control reaches.
+static constexpr gsdf::TuningReadout kReadouts[] = {
+    {"out_peak_db", -60.0f, 12.0f, "dB"},
+};
+constexpr int kReadOutPeak = 0;
 
 // What the four controls set on the blocks, each as the block's settings in its row order (gsdf::blocks::*
 // kSettings); every block clamps them to its own rows. Mix runs the mix's faders along equalPowerFaderDb.
@@ -149,17 +157,23 @@ private:
     const size_t n = io.getNumSamples();
     const size_t ch = std::min(io.getNumChannels(), (size_t) nch_);
     bool bad = false;
+    float peak = 0.0f;
     for (size_t c = 0; c < ch && !bad; ++c) {
       const float* d = io.getChannelPointer(c);
-      for (size_t i = 0; i < n; ++i)
-        if (!(std::fabs(d[i]) <= outputLimit())) { bad = true; break; }
+      for (size_t i = 0; i < n; ++i) {
+        const float a = std::fabs(d[i]);
+        if (!(a <= outputLimit())) { bad = true; break; }
+        peak = a > peak ? a : peak;
+      }
     }
     if (bad) reset();
+    readouts_.setDb(kReadOutPeak, peak);  // the tuning build's window shows it; a release compiles it to nothing
   }
 
   // The graph and its blocks, each index named as the block's id: mix, drive (the mix's wet input), gain, duck.
   gsdf::BlockGraph graph_;
   gsdf::Tuning<std::size(kTuning)> tuning_{kTuning};  // the ducker times, the table's constants
+  gsdf::TuningReadouts<std::size(kReadouts)> readouts_{kReadouts};  // the output's peak, in a tuning build
   int mix_ = -1, drive_ = -1, gain_ = -1, duck_ = -1;
   int nch_ = 2;  // until prepare(): ProcessSpec's own default
   bool lastOffline_ = false;

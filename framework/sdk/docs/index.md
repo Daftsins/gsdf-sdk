@@ -27,7 +27,7 @@ API reference generated from the headers' own comments.
    and what is not available.
 10. [Versions and compatibility](guides/versions.md) -- what a version number
     promises.
-11. [Tuning by ear](guides/tuning.md) -- numbers kept in one table, moved as controls in a tuning build
+11. [Tuning by ear](guides/tuning.md) -- numbers kept in one table, moved as controls and shown with live readouts in a tuning build
     in a dev build, written into a release as constants.
 
 The SDK's [README](../README.md) is the long version: what is in it, building,

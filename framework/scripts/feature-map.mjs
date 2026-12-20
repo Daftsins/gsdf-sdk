@@ -3891,6 +3891,20 @@ const MAP = [
    "the owner moves controls in the DAW and the chosen values are copied back into the table. Release builds " +
    "are unchanged. Tested in tests/sdk/tuning_controls_test.cpp and the plugins project's tuning_controls_* tests",
    "struct TuningValue"],
+  ["core", "TuningReadout / TuningReadouts / tuning panel",
+   "tuning_readouts.h: named live values a DSP shows while it is tuned -- a table of TuningReadout rows {name, min, " +
+   "max, unit} and a member gsdf::TuningReadouts<N>, written per block with set(i, v) or setDb(i, gain). A normal " +
+   "build's TuningReadoutsConst is empty and its calls compile to nothing; in a tuning build TuningReadoutsLive takes " +
+   "slots on the instance's TuningReadoutBoard (a fixed array of lock-free atomic floats, reached through the " +
+   "TuningControlLink while the DSP is constructed) and set() is one relaxed store, real-time safe. tuning_panel.h: " +
+   "in a tuning build of an opted-in plugin the wrapper appends a panel to the bridge script every webview injects " +
+   "(bridgeScript is redefined for the wrapper, the page's HTML untouched): a collapsible \"tuning build\" overlay " +
+   "in a shadow root with a slider and number per tuning row driving the tune parameters through the page bridge " +
+   "(automation, undo and kept.txt as any control; host changes followed back), and each readout as a number and a " +
+   "moving line, sent on the editor's tick. The SDK-drawn editor shows the rows as its \"tune\" section and the " +
+   "readouts as lines of text under them (EditorHost::tuningReadouts). Release builds carry none of it. Tested in " +
+   "tests/sdk/tuning_panel*_test.cpp and the plugins project's tuning_panel_* tests",
+   "class TuningReadoutsLive"],
   ["core", "LeakedObjectDetector / UnitTest / UnitTestRunner",
    "leak_detector.h: LeakedObjectDetector and GSDF_LEAK_DETECTOR(Class) -- an " +
    "atomic count of a class's live instances, reported by name when the module " +

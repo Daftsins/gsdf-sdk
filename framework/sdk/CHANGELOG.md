@@ -3,6 +3,43 @@
 The GSDF SDK's own versions. What came before 2.0.0 is the Sonore SDK's history,
 kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 
+## 4.2.0 — 2026-12-20
+
+- The tuning panel: in a tuning build of a plugin that names its tuning table, the plugin's own window shows its
+  inner workings, so the owner tunes by hand inside the plugin. Release and normal builds are unchanged: a plugin's
+  source preprocessed with the OFF settings is identical before and after, but for the SDK's version string.
+- On a web page (`GSDF_UI_HTML`, a UI folder, or the generated page) the wrapper appends the panel to the bridge script
+  every webview injects before the page (`<gsdf/tuning_panel.h>`, `tuningctl::panelScript`): `tuning_controls.h`
+  redefines `bridgeScript` for the wrapper, as it redefines `kDesc`, so every format, the standalone and the LV2 page
+  carry it and the page's HTML is not touched. A collapsible overlay in a shadow root, labelled `tuning build`, with a
+  slider and a number box per row over the row's range; a move is `gsdf.begin`/`set`/`end` on the row's
+  `tune · <name>` parameter, so the host records it as automation and undo and `kept.txt` follows, and a host change
+  comes back through `gsdf.on`. No network and no file: script, CSS and drawing are one string.
+- Inner readouts (`<gsdf/tuning_readouts.h>`): a table of `gsdf::TuningReadout` rows `{name, min, max, unit}` and a
+  member `gsdf::TuningReadouts<N> readouts_{kReadouts}`, written per block with `readouts_.set(i, value)` or
+  `readouts_.setDb(i, gain)`. A normal build's `TuningReadoutsConst` is empty and both calls compile to nothing. In a
+  tuning build `TuningReadoutsLive` takes slots on the instance's `TuningReadoutBoard` (32 lock-free atomic floats,
+  reached through `TuningControlLink::readouts` while the DSP is constructed, as a `Tuning` binds) and `set` is one
+  relaxed store: no lock, allocation or system call. The editor's clock sends the names once per page and the values
+  when they move; the panel shows each as a number and a line of its last two seconds over a bar of its range.
+  Atomics rather than a page feed: a readout is one float, and a feed needs the DSP to own and expose a `PageFeeds`.
+- The SDK-drawn editor lists the rows as its `tune` section (they are host parameters in the group `tune`) and, under
+  them, the readouts as lines of text (`gfx::EditorHost::tuningReadouts`, a strip in `gfx::NativeEditor`, generic
+  editor only: a plugin's own native face fills its window and is left alone).
+- The GSDF Test plugin and GSDF Tuning Test show readouts (the output peak; the applied gain and the output peak), and
+  new plugins start with one (`effect.cpp.in`: the output peak; `instrument.cpp.in`: the voices sounding). Tests:
+  `tests/sdk/tuning_panel_test.cpp` (the panel in the injected page, the readouts from DSP to page and native text,
+  200000 writes from another thread allocating nothing, a bridge move setting the tune parameter and a host change
+  reaching the page, the panel's own script run in the SDK's JavaScript engine), `tuning_panel_off_test.cpp` and
+  `tuning_panel_notable_test.cpp` (no panel and no readouts in a normal build or without `GSDF_TUNING_TABLE`), and the
+  plugins project's `tuning_panel_{panel,move,host,readouts}` (no panel marker in the release binary; a panel move
+  renders exactly as the release built with that constant and reaches `kept.txt`; readouts match the rendered audio).
+  In a tuning build the `realtime` and `rtguard` audits run the GSDF Test plugin's readout writes. Guide:
+  `docs/guides/tuning.md`, "The tuning panel".
+
+Migration: none. To add a readout, include `<gsdf/tuning_readouts.h>`, add the table and the member, and call
+`readouts_.set` in `process()`.
+
 ## 4.1.0 — 2026-12-20
 
 - Tuning controls, "the plugin is the bench": a plugin opts in with one line after its tuning table,

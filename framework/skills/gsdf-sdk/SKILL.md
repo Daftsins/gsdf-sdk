@@ -71,7 +71,7 @@ method you have not seen in this SDK:
   a complete working plugin of a given kind, and `gsdf-sdk:gsdf_rules`
   the rules below.
 - **Without it**, read `llms-full.txt` at the SDK root for the classes and
-  structs: every one in every header (303 headers, 893
+  structs: every one in every header (305 headers, 899
   types), so a class that is not in it does not exist. Free functions that have
   a comment are listed under their header; methods, uncommented functions and
   aliases of anything but a listed class are not, so search the headers for
@@ -187,7 +187,17 @@ host parameter after the plugin's own (`tune · <name>`, the row's range),
 `tuning_[i]` returns that control's value for the block, and the plugin writes
 the moved values to `tuning/kept.txt` beside `plugin.cpp` as table rows.
 When the owner says "keep them", copy those rows into `kTuning` and mark them
-`// set by ear, <date>`. Guide: `sdk/docs/guides/tuning.md`.
+`// set by ear, <date>`. The tuning build's window shows the rows too (a
+panel over a web page, a `tune` section in the SDK-drawn editor) and the
+DSP's readouts: live values named in a second table and written per block,
+
+```cpp
+static constexpr gsdf::TuningReadout kReadouts[] = {{"out_peak_db", -60.0f, 6.0f, "dB"}};  // <gsdf/tuning_readouts.h>
+gsdf::TuningReadouts<std::size(kReadouts)> readouts_{kReadouts};  // a member of the plugin
+// process():  readouts_.setDb(0, peak);  or  readouts_.set(0, value)  (nothing in a normal build)
+```
+
+Guide: `sdk/docs/guides/tuning.md`.
 
 ## Rules that are not guessable from the API
 

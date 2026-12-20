@@ -99,6 +99,16 @@ struct EditorHost {
    * See gfx/preset_bar.h.
    */
   PresetManager* presets = nullptr;
+
+#if defined(GSDF_TUNING_CONTROLS) && GSDF_TUNING_CONTROLS
+  /**
+   * [tuning build] The DSP's inner readouts as text, one per line, or empty
+   * (<gsdf/tuning_panel.h>, readoutText). The wrapper sets it in a tuning build
+   * of a plugin that names its tuning table; NativeEditor shows the lines in a
+   * strip under the rows, refreshed on its clock. Left empty everywhere else.
+   */
+  std::function<std::string()> tuningReadouts;
+#endif
 };
 
 /**

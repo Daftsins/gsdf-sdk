@@ -991,7 +991,10 @@ struct Instance {
   /** The tuning build's link: every gsdf::Tuning of the tuning table the DSP builds in its constructor holds its
    *  address (the scope below is open exactly while `dsp` is constructed), and reads the rows' values through it:
    *  paramsBlock past the plugin's own parameters, once the first whole set is there. */
-  TuningControlLink tuningLink{GSDF_TUNING_TABLE, nullptr};
+  /** The tuning build's readouts (<gsdf/tuning_readouts.h>): every gsdf::TuningReadouts the DSP builds takes its
+   *  slots here, through the link, and the editor's clock shows them in the tuning panel. */
+  TuningReadoutBoard tuningReadouts;
+  TuningControlLink tuningLink{GSDF_TUNING_TABLE, nullptr, &tuningReadouts};
   TuningLinkScope tuningScope{tuningLink};
 #endif
   GsdfDsp dsp{};
@@ -1235,6 +1238,12 @@ struct Instance {
   uint64_t uiFeedSerial[PageFeeds::kMaxFeeds]{};
   bool uiFeedsDirty = true;
   static_assert(PageFeeds::kMaxFeeds <= 32, "uiFeedOn is one bit per feed");
+#if defined(GSDF_TUNING_CONTROLS_ACTIVE)
+  /** The tuning panel's readouts: the page has not been told their names yet, and the values call last sent (a
+   *  plugin at rest sends nothing). Cleared with the page (pageReady). */
+  bool uiTuningDefsDirty = true;
+  std::string uiLastTuning;
+#endif
   /** The page's preset list: not sent yet (or the page is new), the manager's revision, current index and modified
    *  flag as last sent, and what a refused call said, kept until the next push. */
   bool uiPresetsDirty = true;
@@ -4543,6 +4552,11 @@ inline gfx::EditorHost makeEditorHost(Instance* inst) {
   // whole state: through this instance's manager, so a preset lands by the
   // state path whichever format is hosting.
   host.presets = &presetsOf(inst);
+#if defined(GSDF_TUNING_CONTROLS_ACTIVE)
+  // The tuning build's readouts as text, which the SDK-drawn editor shows under its rows (its "tune" section is the
+  // tuning rows themselves, as host parameters).
+  host.tuningReadouts = [inst]() { return tuningctl::readoutText(inst->tuningReadouts); };
+#endif
   return host;
 }
 
@@ -4714,6 +4728,20 @@ inline std::string uiTickScript(Instance& inst) {
 
   js += uiFeedScript(inst);
   js += uiPresetScript(inst);
+#if defined(GSDF_TUNING_CONTROLS_ACTIVE)
+  // The tuning panel's readouts (<gsdf/tuning_panel.h>): their names once per page, then the values when they moved.
+  if (inst.tuningReadouts.count > 0) {
+    if (inst.uiTuningDefsDirty) {
+      inst.uiTuningDefsDirty = false;
+      js += tuningctl::readoutDefsScript(inst.tuningReadouts);
+    }
+    std::string tuningCall = tuningctl::readoutValuesScript(inst.tuningReadouts);
+    if (tuningCall != inst.uiLastTuning) {
+      js += tuningCall;
+      inst.uiLastTuning = std::move(tuningCall);
+    }
+  }
+#endif
 
   inst.meter.pushGr(dspGainReduction(inst.dsp));
   inst.meter.tickNow(); // the time that passed: a 33 ms timer does not tick every 33 ms
@@ -4959,6 +4987,11 @@ inline void pageReady(Instance* inst) {
   for (uint64_t& serial : inst->uiFeedSerial) serial = 0;
   inst->uiFeedsDirty = true;
   inst->uiPresetsDirty = true;
+#if defined(GSDF_TUNING_CONTROLS_ACTIVE)
+  // And the tuning panel's readouts: the new page's panel is told their names, then every value.
+  inst->uiTuningDefsDirty = true;
+  inst->uiLastTuning.clear();
+#endif
 }
 
 /** A page message arriving on the main thread. It never touches audio state
