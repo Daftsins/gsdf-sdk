@@ -6,11 +6,22 @@
 // replaced by your own DSP.
 #define GSDF_NUM_PARAMS 2
 #include <gsdf/dsp.h>
+#include <gsdf/tuning.h>
+
+// The numbers worth tuning by ear, one row each: {name, value, min, max, unit}. In a tuning build
+// (-DGSDF_TUNING_CONTROLS=ON, what GSDF installs while a phase is open) each row is a "tune · <name>"
+// control in the DAW, and every move is saved to tuning/kept.txt beside this file. Release builds
+// play the value written here.
+static constexpr gsdf::TuningValue kTuning[] = {
+    {"resonance", 0.707f, 0.5f, 4.0f, ""}, // the filter's Q: 1/sqrt(2) is Butterworth, no peak
+};
+#define GSDF_TUNING_TABLE kTuning
 
 struct GsdfDsp {
   gsdf::SVF filter[2]; // one per channel: a filter is its state
   gsdf::Smooth cutoffSm, gainSm;
   bool fresh = true;
+  gsdf::Tuning<std::size(kTuning)> tuning_{kTuning};
 
   // Called before audio starts and whenever the rate or block size changes.
   // It may also run on the audio thread (see the SDK README, "What runs
@@ -22,11 +33,14 @@ struct GsdfDsp {
     }
     cutoffSm.setup((float) spec.sampleRate, 20.0f);
     gainSm.setup((float) spec.sampleRate, 20.0f);
+    tuning_.prepare(spec.sampleRate);
     fresh = true;
   }
 
   // The audio thread: no allocation, no locks, no files.
   void process(gsdf::AudioBlock<float>& io, const float* p) {
+    tuning_.advance(io.getNumSamples());
+    const float q = tuning_[0];
     const float gain = gsdf::dbToGain(p[1]);
     if (fresh) { // the first block starts AT the settings, not gliding in
       cutoffSm.snap(p[0]);
@@ -40,7 +54,7 @@ struct GsdfDsp {
       const float hz = cutoffSm.next(p[0]), g = gainSm.next(gain);
       for (size_t c = 0; c < channels; ++c) {
         float& x = io.getChannelPointer(c)[i];
-        filter[c].set(hz, 0.707f);
+        filter[c].set(hz, q);
         filter[c].process(x);
         x = filter[c].lp * g;
       }

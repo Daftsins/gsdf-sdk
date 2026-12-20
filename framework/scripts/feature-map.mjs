@@ -3880,6 +3880,17 @@ const MAP = [
    "plus the file format, fallbacks and copies, in tests/core_data_test.cpp. RUN on " +
    "Windows (MSVC, and MSVC ASan); Linux and macOS only compiled",
    "class LocalisedStrings"],
+  ["core", "TuningValue / Tuning / tuning controls",
+   "tuning.h: a plugin's by-ear numbers in one table of TuningValue rows {name, value, min, max, unit}, read " +
+   "through gsdf::Tuning<N> (TuningConst: the table's constants, readable in a constant expression). Opted in " +
+   "with #define GSDF_TUNING_TABLE kTuning, a tuning build (-DGSDF_TUNING_CONTROLS=ON, optimised like the " +
+   "release) adds one host parameter per row, \"tune · <name>\", in every format: TuningControl reads the " +
+   "instance's live value through its TuningControlLink (set by TuningLinkScope / TuningLinkScopeEnd around the " +
+   "DSP's construction), two plain loads on the audio thread. tuning_controls.h: KeptTuningWriter, a thread per " +
+   "instance that writes the current rows to tuning/kept.txt in the table's own syntax, debounced, atomically, so " +
+   "the owner moves controls in the DAW and the chosen values are copied back into the table. Release builds " +
+   "are unchanged. Tested in tests/sdk/tuning_controls_test.cpp and the plugins project's tuning_controls_* tests",
+   "struct TuningValue"],
   ["core", "LeakedObjectDetector / UnitTest / UnitTestRunner",
    "leak_detector.h: LeakedObjectDetector and GSDF_LEAK_DETECTOR(Class) -- an " +
    "atomic count of a class's live instances, reported by name when the module " +

@@ -111,11 +111,21 @@
     "session_roundtrip": 0.228,
     "test_timeouts": 0.045,
     "test_timeouts_selftest": 0.164,
+    "tuning_controls_kept": 0.553,
+    "tuning_controls_params": 0.049,
+    "tuning_controls_release": 0.012,
+    "tuning_controls_render": 0.019,
+    "tuning_controls_state": 0.003,
     "verify": 0.311,
     "verify_instrument": 0.292
   },
   "added": {
     "test_timeouts": "2026-12-10, 1 runs",
-    "test_timeouts_selftest": "2026-12-10, 1 runs"
+    "test_timeouts_selftest": "2026-12-10, 1 runs",
+    "tuning_controls_kept": "2026-12-20, 3 runs",
+    "tuning_controls_params": "2026-12-20, 3 runs",
+    "tuning_controls_release": "2026-12-20, 4 runs",
+    "tuning_controls_render": "2026-12-20, 3 runs",
+    "tuning_controls_state": "2026-12-20, 3 runs"
   }
 }

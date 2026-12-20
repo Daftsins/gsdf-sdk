@@ -30,7 +30,7 @@ APP="$(find build -maxdepth 4 -type f -perm -u+x -name 'KitCheckApp*' | head -1)
 if [ -n "$APP" ]; then "$APP" --render "$W/out.wav" 2 >/dev/null 2>&1 && [ -s "$W/out.wav" ] && ok "offline render" || bad "offline render"; else bad "standalone app not found"; fi
 # the validators GSDF installs live in its own folder, not on PATH: ask gsdf where (a check
 # that silently skipped them is how an unsigned CLAP bundle got through).
-tool(){ command -v "$1" 2>/dev/null || python3 "$ROOT/bin/gsdf" kit status | sed -n "s/^$1 *//p" | grep '^/' ; }
+tool(){ command -v "$1" 2>/dev/null || gsdf kit status | sed -n "s/^$1 *//p" | grep '^/' ; }
 CV="$(tool clap-validator)"; PV="$(tool pluginval)"
 if [ -n "$CV" ]; then "$CV" validate "$(find build -name '*.clap' | head -1)" >"$W/cv.log" 2>&1 && ok "clap-validator" || { bad "clap-validator"; tail -15 "$W/cv.log"; }; else bad "clap-validator not installed (gsdf kit tools)"; fi
 if [ -n "$PV" ]; then "$PV" --strictness-level 10 --validate "$(find build -name '*.vst3' | head -1)" >"$W/pv.log" 2>&1 && ok "pluginval 10" || { bad "pluginval"; tail -15 "$W/pv.log"; }; else bad "pluginval not installed (gsdf kit tools)"; fi

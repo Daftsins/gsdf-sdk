@@ -6,6 +6,16 @@
 // to be replaced by your own sound.
 #define GSDF_NUM_PARAMS 3
 #include <gsdf/dsp.h>
+#include <gsdf/tuning.h>
+
+// The numbers worth tuning by ear, one row each: {name, value, min, max, unit}. In a tuning build
+// (-DGSDF_TUNING_CONTROLS=ON, what GSDF installs while a phase is open) each row is a "tune · <name>"
+// control in the DAW, and every move is saved to tuning/kept.txt beside this file. Release builds
+// play the value written here.
+static constexpr gsdf::TuningValue kTuning[] = {
+    {"output_trim_db", 0.0f, -12.0f, 6.0f, "dB"}, // a by-ear trim after the level control: 0 dB until tuned
+};
+#define GSDF_TUNING_TABLE kTuning
 
 namespace {
 
@@ -48,6 +58,7 @@ struct Voice {
 struct GsdfDsp {
   gsdf::VoiceManager<Voice, 8> voices;
   gsdf::Smooth levelSm;
+  gsdf::Tuning<std::size(kTuning)> tuning_{kTuning};
   float lastAttack = -1.0f, lastRelease = -1.0f;
   bool fresh = true;
 
@@ -62,6 +73,7 @@ struct GsdfDsp {
     voices.allNotesOff();
     voices.setSampleRate(spec.sampleRate); // a stolen voice fades out over 2 ms
     levelSm.setup((float) spec.sampleRate, 20.0f);
+    tuning_.prepare(spec.sampleRate);
     lastAttack = lastRelease = -1.0f;
     fresh = true;
   }
@@ -80,7 +92,8 @@ struct GsdfDsp {
     // between them, into a bus this overwrites.
     gsdf::renderVoices(voices, ctx);
 
-    const float level = gsdf::dbToGain(p[2]);
+    tuning_.advance(ctx.main.getNumSamples());
+    const float level = gsdf::dbToGain(p[2] + tuning_[0]);
     if (fresh) {
       levelSm.snap(level);
       fresh = false;

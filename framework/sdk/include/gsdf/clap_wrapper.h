@@ -77,6 +77,13 @@
 #error "Define GSDF_NUM_PARAMS (and struct GsdfDsp) before including clap_wrapper.h"
 #endif
 
+// A tuning build (GSDF_TUNING_CONTROLS) of a plugin that names its tuning table (GSDF_TUNING_TABLE, <gsdf/tuning.h>):
+// from here on GSDF_NUM_PARAMS and kDesc hold the plugin's own parameters and then one per table row, for this
+// wrapper and every format that adapts it (<gsdf/tuning_controls.h>). Any other build reads nothing of it.
+#if defined(GSDF_TUNING_CONTROLS) && GSDF_TUNING_CONTROLS && defined(GSDF_TUNING_TABLE)
+#include "tuning_controls.h"
+#endif
+
 // The plugin's face. A project that defines GSDF_UI_HTML to its own page
 // gets it in a webview; without one the plugin gets the SDK-drawn native
 // editor (EditorKind::Auto, plugin.h), or the generated HTML panel below when
@@ -980,12 +987,32 @@ struct Instance {
   clap_plugin_t plugin{};
   const clap_host_t* host = nullptr;
 
+#if defined(GSDF_TUNING_CONTROLS_ACTIVE)
+  /** The tuning build's link: every gsdf::Tuning of the tuning table the DSP builds in its constructor holds its
+   *  address (the scope below is open exactly while `dsp` is constructed), and reads the rows' values through it:
+   *  paramsBlock past the plugin's own parameters, once the first whole set is there. */
+  TuningControlLink tuningLink{GSDF_TUNING_TABLE, nullptr};
+  TuningLinkScope tuningScope{tuningLink};
+#endif
   GsdfDsp dsp{};
+#if defined(GSDF_TUNING_CONTROLS_ACTIVE)
+  TuningLinkScopeEnd tuningScopeEnd{tuningScope};
+#endif
   /** The parameters as the host last set them, readable from any thread. */
   SharedParam params[GSDF_NUM_PARAMS > 0 ? GSDF_NUM_PARAMS : 1]{};
   /** The audio thread's copy for the block in hand -- what the DSP is given.
    *  Taken at the top of every process call by snapshotParams(). */
   float paramsBlock[GSDF_NUM_PARAMS > 0 ? GSDF_NUM_PARAMS : 1]{};
+#if defined(GSDF_TUNING_CONTROLS_ACTIVE)
+  /** The tuning build's kept.txt: the rows' controls, written off the audio thread when they move and settle. After
+   *  `params`, which it reads, so it stops (and joins its thread) before they go. Armed with the first whole set
+   *  (primeParamsBlock, snapshotParams). */
+  tuningctl::KeptTuningWriter tuningKept{
+      GSDF_TUNING_DIR, kDesc.name ? kDesc.name : "", kDesc.version ? kDesc.version : "", tuningctl::kTableName,
+      GSDF_TUNING_TABLE, (size_t) tuningctl::kRows, [this](float* out) {
+        for (int r = 0; r < tuningctl::kRows; ++r) out[r] = params[tuningctl::kOwnParams + r];
+      }};
+#endif
   /** Odd while writeParamsTogether() is writing the whole set: a state or a
    *  preset loaded on the main thread while audio runs. */
   std::atomic<uint32_t> paramsSeq{0};
@@ -1275,6 +1302,14 @@ inline void snapshotParams(Instance* inst) {
   if (((before & 1u) != 0 || before != after) && inst->paramsSnapped) return;
   for (int i = 0; i < GSDF_NUM_PARAMS; ++i) inst->paramsBlock[i] = fresh[i];
   inst->paramsSnapped = true;
+#if defined(GSDF_TUNING_CONTROLS_ACTIVE)
+  // The tuning rows read the block's snapshot from now on, and the kept.txt writer compares the instance's values
+  // with the table (normally done by primeParamsBlock already; both are plain stores, real-time safe).
+  if (!inst->tuningLink.values) {
+    inst->tuningLink.values = inst->paramsBlock + tuningctl::kOwnParams;
+    inst->tuningKept.arm();
+  }
+#endif
 }
 
 /** [main-thread, before processing starts] The block's copy, filled with a
@@ -1288,6 +1323,12 @@ inline void primeParamsBlock(Instance* inst) {
   if (inst->paramsSnapped) return;
   for (int i = 0; i < GSDF_NUM_PARAMS; ++i) inst->paramsBlock[i] = inst->params[i];
   inst->paramsSnapped = true;
+#if defined(GSDF_TUNING_CONTROLS_ACTIVE)
+  // A whole set is there, the host's own: the tuning rows read it from now on (set on the main thread before
+  // processing starts), and the kept.txt writer compares it with the table.
+  inst->tuningLink.values = inst->paramsBlock + tuningctl::kOwnParams;
+  inst->tuningKept.arm();
+#endif
 }
 
 /** [main-thread] Write the whole parameter set as one change: a block sees
@@ -2009,6 +2050,10 @@ inline void prepareDsp(Instance* inst) {
   spec.maximumBlockSize = inst->maxFrames;
   spec.numChannels = inst->mainChannels;
   spec.offline = inst->offline;
+#if defined(GSDF_TUNING_CONTROLS_ACTIVE)
+  // The tuning build: the rows' controls are what prepare() reads too.
+  primeParamsBlock(inst);
+#endif
   inst->dsp.prepare(spec);
   primeParamsBlock(inst);
   // The load meter judges each block against its deadline, which is frames

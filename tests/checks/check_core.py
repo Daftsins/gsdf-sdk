@@ -25,7 +25,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUNDLE_EXTS = (".clap", ".vst3", ".component")
 # The block the driver processes: 64 frames at 48000 Hz, the rate and size the SDK's own CLAP tests activate at
-# (bin/gsdf PROBE_RATE, PROBE_FRAMES); 0.5 is any non-zero level whose sign a flip changes.
+# (GSDF bin/gsdf PROBE_RATE, PROBE_FRAMES); 0.5 is any non-zero level whose sign a flip changes.
 PROBE_RATE, PROBE_FRAMES, PROBE_LEVEL = 48000.0, 64, 0.5
 
 

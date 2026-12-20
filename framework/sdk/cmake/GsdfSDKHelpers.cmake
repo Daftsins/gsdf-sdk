@@ -9,6 +9,35 @@
 # Nothing in here may refer to CMAKE_CURRENT_SOURCE_DIR: from a Config file
 # that is the CONSUMER's directory, and a helper that reads it would compile a
 # stranger's tree looking for our plist template.
+
+# ── Tuning controls (<gsdf/tuning.h>, <gsdf/tuning_controls.h>) ───────────
+# With -DGSDF_TUNING_CONTROLS=ON every plugin target gsdf_add_plugin makes (the
+# shared object of CLAP, VST3, AU and LV2, and AUv3's and AAX's own compiles),
+# gsdf_add_standalone's app and gsdf_add_rt_test's audit is compiled with
+#   GSDF_TUNING_CONTROLS=1
+#   GSDF_TUNING_DIR="<folder of the first source>/tuning"   (kept.txt goes there)
+# and nothing else changes: the build type, the optimisation and NDEBUG are the
+# ones the build already has, so a Release tuning build plays and costs what the
+# release does. A plugin that names its table (#define GSDF_TUNING_TABLE kTuning)
+# then shows one host parameter per row; one that does not is unaffected. OFF
+# (the default) defines nothing at all.
+function(_gsdf_tuning_controls TARGET FIRST_SOURCE)
+  if(NOT GSDF_TUNING_CONTROLS OR NOT TARGET ${TARGET})
+    return()
+  endif()
+  # Relative sources are the caller's, the directory gsdf_add_* is called from.
+  get_filename_component(_src "${FIRST_SOURCE}" ABSOLUTE)
+  get_filename_component(_dir "${_src}" DIRECTORY)
+  _gsdf_tuning_controls_dir(${TARGET} "${_dir}/tuning")
+endfunction()
+
+# The same, with the folder for kept.txt named outright (a test points it at its
+# own build folder instead of the source tree).
+function(_gsdf_tuning_controls_dir TARGET DIR)
+  target_compile_definitions(${TARGET} PRIVATE GSDF_TUNING_CONTROLS=1 "GSDF_TUNING_DIR=\"${DIR}\"")
+  message(STATUS "GSDF tuning controls: ${TARGET} (kept.txt in ${DIR})")
+endfunction()
+
 # ── gsdf_add_clap(<target> SOURCES a.cpp [b.cpp ...]) ──────────────────────
 # A CLAP is a plain shared library with a .clap extension exporting clap_entry.
 # That is the whole format: no framework runtime, no code generation step.
@@ -199,6 +228,9 @@ macro(gsdf_add_rt_test TARGET)
   add_executable(${TARGET} "${_rt}" ${ARG_SOURCES})
   target_link_libraries(${TARGET} PRIVATE gsdf_sdk)
   _gsdf_link_core(${TARGET})
+  # A tuning build audits the plugin as the tuning build runs it.
+  list(GET ARG_SOURCES 0 _first)
+  _gsdf_tuning_controls(${TARGET} "${_first}")
   if(APPLE)
     gsdf_use_rtguard(${TARGET})
     target_compile_definitions(${TARGET} PRIVATE GSDF_RTGUARD=1)
@@ -751,6 +783,8 @@ function(gsdf_add_standalone TARGET)
   target_link_libraries(${TARGET} PRIVATE gsdf_sdk)
   _gsdf_link_core(${TARGET})
   target_compile_definitions(${TARGET} PRIVATE GSDF_BUILD_STANDALONE=1)
+  list(GET ARG_SOURCES 0 _first)
+  _gsdf_tuning_controls(${TARGET} "${_first}")
   if(_ui_args)
     gsdf_add_ui(${TARGET} ${_ui_args})
   endif()
@@ -1169,6 +1203,8 @@ function(gsdf_add_plugin NAME)
   if(NOT (ARG_CLAP OR ARG_VST3 OR ARG_AU OR ARG_AUV3 OR ARG_LV2 OR ARG_AAX))
     message(FATAL_ERROR "gsdf_add_plugin(${NAME}): name at least one format target (CLAP/VST3/AU/AUV3/LV2/AAX)")
   endif()
+  # Tuning controls (GSDF_TUNING_CONTROLS) put kept.txt in a folder beside the plugin's first source.
+  list(GET ARG_SOURCES 0 _first_source)
   # A phone builds what a phone runs. iOS loads AUv3 alone, in its app;
   # Android loads no plugin format at all (the app is gsdf_add_standalone's).
   if(CMAKE_SYSTEM_NAME STREQUAL "iOS" OR ANDROID)
@@ -1203,6 +1239,7 @@ function(gsdf_add_plugin NAME)
       list(APPEND _auv3_args CONTAINER ${ARG_AUV3_CONTAINER})
     endif()
     gsdf_add_auv3(${ARG_AUV3} SOURCES ${ARG_SOURCES} ${_auv3_args})
+    _gsdf_tuning_controls(${ARG_AUV3} "${_first_source}")
     if(_ui_args AND TARGET ${ARG_AUV3})
       gsdf_add_ui(${ARG_AUV3} ${_ui_args})
     endif()
@@ -1219,6 +1256,7 @@ function(gsdf_add_plugin NAME)
       list(APPEND _aax_args VERSION "${ARG_VERSION}")
     endif()
     gsdf_add_aax(${ARG_AAX} SOURCES ${ARG_SOURCES} ${_aax_args})
+    _gsdf_tuning_controls(${ARG_AAX} "${_first_source}")
     if(_ui_args AND TARGET ${ARG_AAX})
       gsdf_add_ui(${ARG_AAX} ${_ui_args})
     endif()
@@ -1241,6 +1279,7 @@ function(gsdf_add_plugin NAME)
   if(_ui_args)
     gsdf_add_ui(${_obj} ${_ui_args})
   endif()
+  _gsdf_tuning_controls(${_obj} "${_first_source}")
   # The properties a module would have had, on the object that goes into one.
   set_target_properties(${_obj} PROPERTIES
     POSITION_INDEPENDENT_CODE ON

@@ -3,6 +3,37 @@
 The GSDF SDK's own versions. What came before 2.0.0 is the Sonore SDK's history,
 kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 
+## 4.1.0 — 2026-12-20
+
+- Tuning controls, "the plugin is the bench": a plugin opts in with one line after its tuning table,
+  `#define GSDF_TUNING_TABLE kTuning` (anywhere before `<gsdf/plugin.h>`). Built with the new CMake option
+  `GSDF_TUNING_CONTROLS` (default OFF), `gsdf_add_plugin()` (CLAP, VST3, AU, LV2, AUv3, AAX), `gsdf_add_standalone()` and
+  `gsdf_add_rt_test()` define `GSDF_TUNING_CONTROLS=1` and `GSDF_TUNING_DIR="<folder of the first source>/tuning"`; the
+  build type, optimisation and NDEBUG are untouched, so a Release tuning build plays like the release. OFF defines
+  nothing, and a plugin without the line is unaffected in every build.
+- In a tuning build each table row is one more host parameter after the plugin's own (ids from `GSDF_NUM_PARAMS` on,
+  named `tune · <name>`, group `tune`, the row's unit, min and max, its value as the default, automatable), in every
+  format: `<gsdf/tuning_controls.h>` builds one descriptor holding both and redefines `GSDF_NUM_PARAMS` and `kDesc` to it
+  before the wrapper's code, so no format sizes or walks parameters by its own count.
+- `gsdf::Tuning<N>` is `TuningControl<N>` there: `operator[]` returns the instance's control as the block's parameter
+  snapshot had it (the floats the DSP's `p` points into, after its own), through a link the wrapper hands each Tuning
+  built in its DSP's constructor (`TuningControlLink`, `TuningLinkScope`). Two loads per read: no lock, allocation,
+  atomic or thread-local on the audio thread. Before the first whole set of values, outside an instance or for another
+  table it returns the table's value; a normal build's `TuningConst<N>` is unchanged.
+- A thread of each instance's own (`tuningctl::KeptTuningWriter`) writes `GSDF_TUNING_DIR/kept.txt` (a temporary and a
+  rename) once the values differ from the table and have rested 500 ms (`kKeptSettleMs`, looked at every 100 ms,
+  `kKeptPollMs`), and on close: a header line with the plugin, version, date and table, then one row per line in the
+  table's own syntax, each float printed as the shortest literal that reads back exactly (`tuningctl::floatLiteral`).
+- State and presets cross between the builds: the blob carries its count, so a release loads a tuning build's state
+  (extra values ignored) and a tuning build loads a release's (rows at the table's values).
+- The GSDF Test plugin opts in. Tests: `tests/sdk/tuning_controls_test.cpp` (the link, the literals, kept.txt's text and
+  writer) and the plugins project's `tuning_controls_{params,release,render,kept,state}` (GSDF Tuning Test, built as the
+  tuning build in-process against its release and a release with a moved constant loaded as `.clap` files). Guide:
+  `docs/guides/tuning.md`.
+
+Migration: none. To use it, add the `GSDF_TUNING_TABLE` line and configure a second build with
+`-DGSDF_TUNING_CONTROLS=ON`. A DSP that reads `tuning_[i]` in a constant expression compiles only in a normal build.
+
 ## 4.0.0 — 2026-12-20
 
 - The live dev-tuning build is gone: tuning by ear is manual now. A plugin's by-ear numbers stay rows of its

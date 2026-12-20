@@ -2,8 +2,8 @@
 
 Some numbers are not in a spec: how long a duck lets go, how much a tilt leans.
 You choose them by listening. `<gsdf/tuning.h>` keeps those numbers in one
-table of constants: edit a row, rebuild, listen, and repeat until it sounds
-right.
+table of constants. A tuning build turns each row into a control you move in
+your DAW while the plugin plays; the values you keep go back into the table.
 
 ## Mark the numbers
 
@@ -24,6 +24,7 @@ setting row, a parameter's range). Names are `[a-z][a-z0-9_]*`.
 static constexpr gsdf::TuningValue kTuning[] = {
     {"offset_db", 0.0f, -12.0f, 12.0f, "dB"},
 };
+#define GSDF_TUNING_TABLE kTuning // tuning controls in a tuning build
 
 struct GsdfDsp {
   gsdf::Smooth gainSm;
@@ -78,23 +79,44 @@ static const gsdf::PluginDescriptor kDesc = {
 `tuning_.prepare(sampleRate)` goes in `prepare`, `tuning_.advance(n)` at the top
 of `process`, and `tuning_[i]` reads row `i`. Nothing else changes in the DSP.
 
-`tuning_[i]` is the row's `value`, usable in a constant expression; `prepare`
-and `advance` do nothing (they keep a plugin's calls in one shape). The binary
-holds no path, no reader and no thread.
+`#define GSDF_TUNING_TABLE kTuning` is the one line that opts in: put it after
+the table, anywhere before `#include <gsdf/plugin.h>`. In a normal build it
+does nothing: `tuning_[i]` is the row's `value`, usable in a constant
+expression, and the plugin is the same as without the line.
 
 ## Tune by ear
 
-1. Build and load the plugin in your DAW.
-2. Change a row's `value` in `kTuning`, staying inside its `min` to `max`.
-3. Rebuild, reload, listen. Repeat.
+1. Build the tuning build: the release with the controls added.
 
-When a value is right, leave a comment on its row saying where it came from:
+   ```sh
+   cmake -G Ninja -S . -B build-tune -DCMAKE_BUILD_TYPE=Release -DGSDF_TUNING_CONTROLS=ON
+   cmake --build build-tune
+   ```
+
+   It is optimised like the release and plays like it: only the controls are
+   added.
+2. Load it in your DAW. After the plugin's own parameters there is one per
+   row, named `tune · offset_db`, with the row's unit and range, starting at
+   the row's value. Move them, automate them, save the session: the DSP hears
+   each one from the next block, exactly as if it were the table's constant.
+3. When it sounds right, look at `tuning/kept.txt` beside `plugin.cpp`. The
+   plugin writes it whenever the controls move and then rest for half a second,
+   one row per line, in the table's own syntax:
+
+   ```text
+   // GSDF Tuned Trim 1.0.0, tuning controls kept 2026-12-20 14:03:05: the rows of kTuning, in its order
+       {"offset_db", 2.5f, -12.0f, 12.0f, "dB"},
+   ```
+4. Say "keep them": Claude copies those rows into `kTuning` (or paste them
+   yourself), with a comment saying where they came from. Rebuild the release.
 
 ```cpp
 // set by ear, 2026-12-11
 {"offset_db", 2.5f, -12.0f, 12.0f, "dB"},
 ```
 
-SDK 4.0.0 removed the live dev build (`-DGSDF_TUNING=ON`, which read
-`tuning/values.json` while the plugin played). A project that still passes
-the option builds as before, with a deprecation warning.
+State and presets travel between the two builds: a release loads a session
+saved by the tuning build (the extra values are ignored), and the tuning build
+loads a release's (the rows start at the table's values).
+
+Without a tuning build you can still edit a row's `value`, rebuild and listen.

@@ -4,3 +4,5 @@
 .vscode/
 .idea/
 CMakeUserPresets.json
+# what a tuning build writes when its controls move (GSDF_TUNING_CONTROLS): copied into the table, not kept here
+**/tuning/kept.txt

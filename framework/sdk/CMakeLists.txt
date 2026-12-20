@@ -14,7 +14,7 @@
 cmake_minimum_required(VERSION 3.21)
 # 2.0.0: the first GSDF SDK. The SDK it derives from (ORIGIN) was 1.0.0; the
 # rename to gsdf breaks every name, so the major moves (CHANGELOG.md).
-project(GsdfSDK VERSION 4.0.0 LANGUAGES CXX)
+project(GsdfSDK VERSION 4.1.0 LANGUAGES CXX)
 # Threads::Threads rather than a literal -lpthread: on Android the threads
 # are in libc, and there is no libpthread to find.
 find_package(Threads REQUIRED)
@@ -102,6 +102,11 @@ if(GSDF_TUNING)
   message(DEPRECATION "GSDF_TUNING is ignored: the live tuning build was removed in GSDF SDK 4.0.0; "
                       "edit the plugin's kTuning table and rebuild")
 endif()
+
+# A tuning build: every plugin that names its tuning table (#define GSDF_TUNING_TABLE kTuning, <gsdf/tuning.h>)
+# shows one host parameter per row and writes the values to <its folder>/tuning/kept.txt. The build type is
+# untouched: a Release tuning build is the release, plus the controls (GsdfSDKHelpers.cmake, _gsdf_tuning_controls).
+option(GSDF_TUNING_CONTROLS "Show each plugin's tuning table as host parameters (a tuning build)" OFF)
 
 if(GSDF_GUI AND WIN32)
   include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FetchWebView2.cmake")

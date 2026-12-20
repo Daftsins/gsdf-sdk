@@ -71,7 +71,7 @@ method you have not seen in this SDK:
   a complete working plugin of a given kind, and `gsdf-sdk:gsdf_rules`
   the rules below.
 - **Without it**, read `llms-full.txt` at the SDK root for the classes and
-  structs: every one in every header (302 headers, 887
+  structs: every one in every header (303 headers, 893
   types), so a class that is not in it does not exist. Free functions that have
   a comment are listed under their header; methods, uncommented functions and
   aliases of anything but a listed class are not, so search the headers for
@@ -153,7 +153,7 @@ id, wires from `in`, `in.sidechain` or a block to a block's input
 second wire out of one output splits it; wires meeting at one input are summed
 in wire order; the graph lines every meeting up itself.
 Numbers worth tuning by ear are rows of one table in `plugin.cpp` (see
-"Tuning values by ear" below): constants, edited and rebuilt.
+"Tuning values by ear" below): constants, and host controls in a tuning build.
 
 1. **Build the graph in the constructor.** One `gsdf::BlockGraph` member;
    `add<gsdf::blocks::...>(id, start)` each block with an id chosen in
@@ -174,14 +174,19 @@ one member (`<gsdf/tuning.h>`):
 
 ```cpp
 static constexpr gsdf::TuningValue kTuning[] = {{"duck_release_ms", 120.0f, 10.0f, 1000.0f, "ms"}};
+#define GSDF_TUNING_TABLE kTuning  // opt in to tuning controls; before <gsdf/plugin.h>
 gsdf::Tuning<std::size(kTuning)> tuning_{kTuning};  // a member of the plugin
 // prepare():  tuning_.prepare(sampleRate);
 // process():  tuning_.advance(numSamples);  then  tuning_[0]
 ```
 
-Tuning is manual: `tuning_[i]` is the row's `value` (a constant
-expression), `prepare` and `advance` do nothing, and nothing reads a file.
-Change a value in the table, rebuild, listen; mark a settled row with
+In a normal build `tuning_[i]` is the row's `value` (a constant
+expression) and `prepare`/`advance` do nothing. A tuning build
+(`-DGSDF_TUNING_CONTROLS=ON`, optimised like the release) shows each row as a
+host parameter after the plugin's own (`tune · <name>`, the row's range),
+`tuning_[i]` returns that control's value for the block, and the plugin writes
+the moved values to `tuning/kept.txt` beside `plugin.cpp` as table rows.
+When the owner says "keep them", copy those rows into `kTuning` and mark them
 `// set by ear, <date>`. Guide: `sdk/docs/guides/tuning.md`.
 
 ## Rules that are not guessable from the API

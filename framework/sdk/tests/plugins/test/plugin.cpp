@@ -11,7 +11,8 @@
 // lines up.
 //
 // Tuning: the ducker's attack and release are the two rows of kTuning (<gsdf/tuning.h>), constants tuned by ear:
-// edit a row, rebuild, listen.
+// edit a row, rebuild, listen -- or build with -DGSDF_TUNING_CONTROLS=ON, move them as host parameters, and copy the
+// rows from test/tuning/kept.txt.
 //
 // How it is built: tests/plugins/test/CMakeLists.txt makes the CLAP, VST3, AU and the standalone app from this one
 // file (gsdf_add_plugin, gsdf_add_standalone), and a real-time audit target (gsdf_add_rt_test).
@@ -42,6 +43,7 @@ static constexpr gsdf::TuningValue kTuning[] = {
     {"duck_release_ms", 120.0f, 10.0f, 1000.0f, "ms"},
 };
 constexpr int kTuneDuckAttack = 0, kTuneDuckRelease = 1;
+#define GSDF_TUNING_TABLE kTuning  // a tuning build (-DGSDF_TUNING_CONTROLS=ON) shows each row as a host parameter
 
 // What the four controls set on the blocks, each as the block's settings in its row order (gsdf::blocks::*
 // kSettings); every block clamps them to its own rows. Mix runs the mix's faders along equalPowerFaderDb.

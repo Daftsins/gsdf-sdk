@@ -9,7 +9,7 @@
 
 This file exists for language models and coding agents. It is generated from the
 headers by `scripts/llms-txt.mjs`, so it cannot describe an API the code does
-not have. 302 headers, 887 public types.
+not have. 303 headers, 893 public types.
 
 Two things are worth knowing before writing any code against it. Every claim in
 this repository has a measurement behind it in `sdk/tests`, so if you are
@@ -2478,11 +2478,21 @@ TubeStage, ToneStack
 
 ### tuning.h
 
-numbers worth tuning by ear, in one table of constants
+numbers worth tuning by ear, in one table of constants -- and, in a tuning build, one control per row
 
 `sdk/include/gsdf/tuning.h`
 
-TuningValue, TuningConst, Tuning
+TuningValue, TuningConst, TuningControlLink, TuningLinkScope, TuningLinkScopeEnd, TuningControl, Tuning
+
+### tuning_controls.h
+
+tuning controls -- a plugin's tuning table as host parameters, in a tuning build
+
+`sdk/include/gsdf/tuning_controls.h`
+
+KeptTuningWriter, Controls
+
+Free functions: `floatLiteral` (`v` as a C++ float literal that reads back (strtof, or the compiler) as exactly `v`: the fewest decimals that do, e.g. 120.0f, 0.1f, -2.5f; outside [1e-4, 1e7) the fewest significant digits in exponent form (1e-05f)); `keptRowText` (One table row with `value` in its place, in the table's own syntax, indented as a row inside the table: {"duck_release_ms", 250.0f, 10.0f, 1000.0f, "ms"},); `localTimeText` (`when` as local "YYYY-MM-DD HH:MM:SS"); `keptTuningText` (The whole of kept.txt: a comment line naming the plugin, its version, the table and the date, then one row per line, in the table's order, with `values[i]` as row i's value)
 
 ### turtle.h
 
