@@ -11,10 +11,10 @@
 //   #endif
 #pragma once
 
-#define GSDF_SDK_VERSION_MAJOR 3
-#define GSDF_SDK_VERSION_MINOR 4
+#define GSDF_SDK_VERSION_MAJOR 4
+#define GSDF_SDK_VERSION_MINOR 0
 #define GSDF_SDK_VERSION_PATCH 0
-#define GSDF_SDK_VERSION_STRING "3.4.0"
+#define GSDF_SDK_VERSION_STRING "4.0.0"
 /** One number to compare: major * 10000 + minor * 100 + patch. */
 #define GSDF_SDK_VERSION \
   (GSDF_SDK_VERSION_MAJOR * 10000 + GSDF_SDK_VERSION_MINOR * 100 + GSDF_SDK_VERSION_PATCH)

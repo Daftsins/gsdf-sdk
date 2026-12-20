@@ -1,0 +1,29 @@
+# Leak-check allow list: generic-pattern hits the owner checked and allowed (2026-12-05).
+# Each entry: <file or commit> | <rule> | <fingerprint of that line's text>. Changing the line, or a new hit,
+# fails the check again; an entry that matches nothing fails as stale. Private words can never be allowed.
+# Every entry below is a made-up example path (me, u, x, user, José, ...) in SDK tests, comments or test_core.py.
+framework/sdk/cmake/GsdfSDKHelpers.cmake | Windows home path | ba408e6f2517c921
+framework/sdk/include/gsdf/gfx/window_x11.h | Linux home path | a975a7f510aa07bc
+framework/sdk/tests/new_plugin.cmake | Windows home path | 1387c6639624b2fb
+framework/sdk/tests/plugin_state_test.cpp | Linux home path | 5097605db2f6a6ad
+framework/sdk/tests/plugin_state_test.cpp | Linux home path | daa03f7cf49f5346
+framework/sdk/tests/plugin_state_test.cpp | Windows home path | 70595d8bf221e9a1
+framework/sdk/tests/plugin_state_test.cpp | Windows home path | 995334bbf0cf312c
+framework/sdk/tests/plugin_state_test.cpp | macOS home path | 6055cb79511317b4
+framework/sdk/tests/sdk_tests.cpp | Linux home path | 0bd57f2b41a2e037
+framework/sdk/tests/sdk_tests.cpp | Linux home path | 48cc92a2453c2639
+framework/sdk/tests/sdk_tests.cpp | Linux home path | 870618ff70becb7d
+framework/sdk/tests/sdk_tests.cpp | macOS home path | 225ba74230826ad0
+framework/sdk/tests/x11_window_test.cpp | Linux home path | 1554f89aa7b49b86
+framework/sdk/tests/x11_window_test.cpp | Linux home path | 2ac62cc47a3f432c
+framework/sdk/tests/x11_window_test.cpp | Linux home path | 4955851082d503fa
+framework/sdk/tests/x11_window_test.cpp | Linux home path | 4afeacee3f2f48d8
+framework/sdk/tests/x11_window_test.cpp | Linux home path | 96614a288d946ab2
+framework/sdk/tests/x11_window_test.cpp | Linux home path | a1fcef4c4bd63621
+framework/sdk/tests/x11_window_test.cpp | Linux home path | ec590d5f14d23056
+commit a127a6faa7 | Linux home path | 2a511e6d74741146
+commit a127a6faa7 | Windows home path | cbea6cc329887a2e
+commit e42ad27d22 | Linux home path | 3358232084a69963
+commit e42ad27d22 | Windows home path | 5a57b60c5e5de072
+commit fdf1ee7e0b | Linux home path | 3358232084a69963
+commit fdf1ee7e0b | Windows home path | 5a57b60c5e5de072

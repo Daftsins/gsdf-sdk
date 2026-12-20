@@ -14,7 +14,7 @@
 cmake_minimum_required(VERSION 3.21)
 # 2.0.0: the first GSDF SDK. The SDK it derives from (ORIGIN) was 1.0.0; the
 # rename to gsdf breaks every name, so the major moves (CHANGELOG.md).
-project(GsdfSDK VERSION 3.4.0 LANGUAGES CXX)
+project(GsdfSDK VERSION 4.0.0 LANGUAGES CXX)
 # Threads::Threads rather than a literal -lpthread: on Android the threads
 # are in libc, and there is no libpthread to find.
 find_package(Threads REQUIRED)
@@ -96,10 +96,12 @@ endif()
 # is not part of this switch and still opens.
 option(GSDF_GUI "Build the webview interface" ON)
 
-# Dev build: every plugin gsdf_add_plugin() makes reads <its first source's folder>/tuning/values.json live
-# (<gsdf/tuning.h>), so a number can be tuned by ear while the plugin plays. Never for a release: a release
-# compiles the same table to constants, with no path and no reader.
-option(GSDF_TUNING "Dev build: plugins read <source folder>/tuning/values.json live (never for a release)" OFF)
+# GSDF_TUNING (the live dev-tuning build) was removed in SDK 4.0.0: tuning values are the constants of a
+# plugin's kTuning table (<gsdf/tuning.h>), edited and rebuilt. A project that still passes it builds as before.
+if(GSDF_TUNING)
+  message(DEPRECATION "GSDF_TUNING is ignored: the live tuning build was removed in GSDF SDK 4.0.0; "
+                      "edit the plugin's kTuning table and rebuild")
+endif()
 
 if(GSDF_GUI AND WIN32)
   include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FetchWebView2.cmake")
@@ -317,13 +319,6 @@ elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
                    "-DGEN=${CMAKE_GENERATOR}" "-DPLATFORM=${CMAKE_GENERATOR_PLATFORM}"
                    "-DTOOLSET=${CMAKE_GENERATOR_TOOLSET}"
                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/products_manifest.cmake")
-  # GSDF_TUNING=ON gives a plugin's objects the path of its tuning file and the live reader; OFF neither.
-  add_test(NAME tuning_define
-           COMMAND "${CMAKE_COMMAND}" "-DSDK=${CMAKE_CURRENT_SOURCE_DIR}"
-                   "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/tuning_define" "-DCONFIG=$<CONFIG>"
-                   "-DGEN=${CMAKE_GENERATOR}" "-DPLATFORM=${CMAKE_GENERATOR_PLATFORM}"
-                   "-DTOOLSET=${CMAKE_GENERATOR_TOOLSET}"
-                   -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/tuning_define.cmake")
   # The widgets with RTTI off, which a dynamic_cast once made throw.
   add_executable(no_rtti_test tests/no_rtti_test.cpp)
   target_link_libraries(no_rtti_test PRIVATE gsdf_sdk)

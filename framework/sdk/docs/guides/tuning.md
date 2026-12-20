@@ -1,14 +1,14 @@
 # Tuning by ear
 
 Some numbers are not in a spec: how long a duck lets go, how much a tilt leans.
-You choose them by listening. `<gsdf/tuning.h>` lets you mark those numbers in
-one table, move them while the plugin plays in your DAW, and then write the
-chosen values into the source as plain constants.
+You choose them by listening. `<gsdf/tuning.h>` keeps those numbers in one
+table of constants: edit a row, rebuild, listen, and repeat until it sounds
+right.
 
 ## Mark the numbers
 
 One table, one row per number: `{name, value, min, max, unit}`. `value` is what
-the release plays; `min` and `max` come from the stage's own limits (a block's
+the plugin plays; `min` and `max` come from the stage's own limits (a block's
 setting row, a parameter's range). Names are `[a-z][a-z0-9_]*`.
 
 ```cpp
@@ -78,45 +78,23 @@ static const gsdf::PluginDescriptor kDesc = {
 `tuning_.prepare(sampleRate)` goes in `prepare`, `tuning_.advance(n)` at the top
 of `process`, and `tuning_[i]` reads row `i`. Nothing else changes in the DSP.
 
-## The dev build and the release
+`tuning_[i]` is the row's `value`, usable in a constant expression; `prepare`
+and `advance` do nothing (they keep a plugin's calls in one shape). The binary
+holds no path, no reader and no thread.
 
-Two builds of the same source:
+## Tune by ear
 
-- **Release** (the default): `gsdf::Tuning` is a constant. `tuning_[i]` is the
-  row's `value`, usable in a constant expression; `prepare` and `advance` do
-  nothing. The binary holds no path, no reader and no thread.
-- **Dev** (`-DGSDF_TUNING=ON`): `gsdf_add_plugin` compiles in the path of
-  `<folder of the plugin's first source>/tuning/values.json`, and the plugin
-  reads it when it is constructed and again every 100 ms. A value the file names
-  replaces the row's `value`; one it does not name plays the table's. Every value
-  glides to a new one over about 10 ms, so a change never clicks.
+1. Build and load the plugin in your DAW.
+2. Change a row's `value` in `kTuning`, staying inside its `min` to `max`.
+3. Rebuild, reload, listen. Repeat.
 
-The file is JSON with comments: `{"offset_db": 3.5}`. A file that is broken, a
-name that is not in the table, or a value outside its `min` to `max` is refused:
-the message names the line and the value, and the previous values keep playing.
-The plugin writes what it did to `status.txt` beside the file, with the
-reader's tag on its first line, then `loaded <hash> <time>`, `refused ...` or
-`no file ...`. The hash is the FNV-1a 64-bit hash of the file's bytes, so
-whatever wrote the file can tell the plugin heard it.
-
-A dev build is never shipped. GSDF's checks fail a release that holds the
-reader's tag or the file's name.
-
-## Use it in a DAW
-
-Load the CLAP or the VST3. An Audio Unit in Logic runs in a sandbox that may not
-let the plugin read a file in your project folder; the status line then never
-says `loaded`.
-
-## Write the chosen values in
-
-When the values are right, write them into the table as constants, each with the
-comment that says where they came from:
+When a value is right, leave a comment on its row saying where it came from:
 
 ```cpp
-// set by ear, 2026-12-11, tuning session 03
+// set by ear, 2026-12-11
 {"offset_db", 2.5f, -12.0f, 12.0f, "dB"},
 ```
 
-`gsdf tune bake` does this in a GSDF project, then `gsdf rebuild` installs the
-release, which is again a constant that reads nothing.
+SDK 4.0.0 removed the live dev build (`-DGSDF_TUNING=ON`, which read
+`tuning/values.json` while the plugin played). A project that still passes
+the option builds as before, with a deprecation warning.

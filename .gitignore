@@ -1,0 +1,6 @@
+# downloaded validators (gsdf kit tools) and build output
+/tools/
+build*/
+.DS_Store
+node_modules/
+__pycache__/

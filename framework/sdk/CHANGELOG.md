@@ -3,6 +3,24 @@
 The GSDF SDK's own versions. What came before 2.0.0 is the Sonore SDK's history,
 kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 
+## 4.0.0 — 2026-12-20
+
+- The live dev-tuning build is gone: tuning by ear is manual now. A plugin's by-ear numbers stay rows of its
+  `kTuning` table (`gsdf::TuningValue`) read through `gsdf::Tuning<N>`, which is always the table's constants
+  (`TuningConst<N>`); to try a value, edit its row, rebuild and listen. `TuningLive`, the file reader
+  (`readTuningText`), the `status.txt` writer, `kTuningWatchMs`, `kTuningSmoothMs` and the `GSDF_TUNING_FILE` /
+  `GSDF_TUNING_SNAPSHOT_HOOK` paths are removed from `<gsdf/tuning.h>`.
+- The CMake option `GSDF_TUNING` is removed: `gsdf_add_plugin()` never defines `GSDF_TUNING_FILE`. A project that still
+  passes `-DGSDF_TUNING=ON` builds as a normal build, with a deprecation warning. The new-project `.gitignore` no
+  longer lists `build-tune/` and `tuning/status.txt`.
+- Tests of the live path are removed (`tests/tuning_define.cmake`, the GSDF Test plugin's `tuning_live*`,
+  `tuning_bake*` and `no_tuning*` tests, the reader test); `tests/sdk/tuning_test.cpp` checks the constant table.
+  The guide `docs/guides/tuning.md` describes the edit, rebuild, listen loop.
+
+Migration: a plugin that declares `gsdf::Tuning<std::size(kTuning)> tuning_{kTuning};` and calls `prepare`, `advance`
+and `operator[]` compiles unchanged. Code that named `TuningLive`, `readTuningText`, `kTuningWatchMs` or
+`kTuningSmoothMs` must drop it; a `tuning/values.json` file is no longer read, so copy any value you want into the table.
+
 ## 3.4.0 — 2026-12-11
 
 - `gsdf::osc::Receiver::listensBeyondThisMachine()`: true when the receiver was opened with `fromNetwork` (bound to

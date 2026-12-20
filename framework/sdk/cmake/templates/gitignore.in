@@ -4,5 +4,3 @@
 .vscode/
 .idea/
 CMakeUserPresets.json
-build-tune/
-tuning/status.txt

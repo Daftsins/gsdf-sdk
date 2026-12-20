@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "chain": [
+    {
+      "id": "out",
+      "block": "gain",
+      "settings": {
+        "gain": 0
+      }
+    }
+  ]
+}

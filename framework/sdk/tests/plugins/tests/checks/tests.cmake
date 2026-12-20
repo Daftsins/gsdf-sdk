@@ -1,9 +1,9 @@
 # Tripwires over what GSDF builds and ships: no third-party mark in a bundle, no Apple- or Windows-only code in
 # shared folders, every binary universal with a macOS 12 minimum, no network symbol imported, and the leak
-# check's own self-test. The tools are python3, stdlib only, in tests/checks/ at the GSDF root (they hold no SDK
+# check's own self-test. The tools are python3, stdlib only, in tests/checks/ at the gsdf-sdk root (they hold no SDK
 # code); each has a --self-test that shows it failing on a deliberate break.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-get_filename_component(_checks "${CMAKE_CURRENT_LIST_DIR}/../../../../../../../tests/checks" ABSOLUTE)
+get_filename_component(_checks "${CMAKE_CURRENT_LIST_DIR}/../../../../../../tests/checks" ABSOLUTE)
 get_filename_component(_gsdf_root "${_checks}/../.." ABSOLUTE)
 
 # Every bundle (CLAP, VST3, AU) of both test plugins, and both standalone executables.
@@ -41,16 +41,6 @@ endif()
 
 # The leak check on a planted word, key and history; it is run over the real tree by `gsdf verify` (leaks).
 add_test(NAME leakcheck_selftest COMMAND Python3::Interpreter "${_checks}/leakcheck.py" --self-test)
-
-# No shipped plugin reads or carries a tuning file: no .gsdf, .extras.json, values.json, status.txt or tuning folder in
-# any bundle, no shipped plugin source or SDK header names one, and no shipped binary holds the dev reader's tag or the
-# tuning file's path (bin/gsdf's TUNING_MARKS). no_tuning_catches_dev shows it failing on a real dev-compiled GSDF Test.
-add_test(NAME no_tuning COMMAND Python3::Interpreter "${_checks}/check_no_tuning.py" --build-dir "${CMAKE_BINARY_DIR}"
-  --root "${_gsdf_root}" ${_binary_args})
-add_test(NAME no_tuning_selftest COMMAND Python3::Interpreter "${_checks}/check_no_tuning.py" --self-test)
-add_test(NAME no_tuning_catches_dev COMMAND Python3::Interpreter "${_checks}/check_no_tuning.py"
-  --binary "$<TARGET_FILE:gsdftest_tuning_live>" --root "${_gsdf_root}")
-set_tests_properties(no_tuning_catches_dev PROPERTIES PASS_REGULAR_EXPRESSION "FAIL [^\n]*holds gsdf-tuning-reader")
 
 # A private core under a random name reaches a scratch plugin.cpp; with the core file pointing at nothing it builds on
 # the SDK alone; the name is in no GSDF file and no byte of the no-core plugin (check_core.py). Two nested builds: run

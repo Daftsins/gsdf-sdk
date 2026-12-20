@@ -10,9 +10,8 @@
 // dry input (applied before the dry fader) and delays the key by the same 28 to meet the ducker's input, so everything
 // lines up.
 //
-// Tuning: the ducker's attack and release are the two rows of kTuning (<gsdf/tuning.h>). A release build plays the
-// table's constants; a dev build (GSDF_TUNING_FILE defined) plays the values of a tuning file that can change while
-// it runs, gliding to each change.
+// Tuning: the ducker's attack and release are the two rows of kTuning (<gsdf/tuning.h>), constants tuned by ear:
+// edit a row, rebuild, listen.
 //
 // How it is built: tests/plugins/test/CMakeLists.txt makes the CLAP, VST3, AU and the standalone app from this one
 // file (gsdf_add_plugin, gsdf_add_standalone), and a real-time audit target (gsdf_add_rt_test).
@@ -36,7 +35,7 @@ namespace {
 // saved session and preset, so rows are only ever appended (frozen saved identity).
 constexpr int kGain = 0, kMix = 1, kDrive = 2, kDuck = 3;
 
-// What a tuning session may move (gsdf tune). Values: the first release's patch, 5 ms dip and 120 ms return (frozen
+// What is tuned by ear. Values: the first release's patch, 5 ms dip and 120 ms return (frozen
 // saved sound: the reference recordings hold them). Ranges: gsdf::blocks::Ducker's own attack and release rows.
 static constexpr gsdf::TuningValue kTuning[] = {
     {"duck_attack_ms", 5.0f, 0.1f, 100.0f, "ms"},
@@ -158,7 +157,7 @@ private:
 
   // The graph and its blocks, each index named as the block's id: mix, drive (the mix's wet input), gain, duck.
   gsdf::BlockGraph graph_;
-  gsdf::Tuning<std::size(kTuning)> tuning_{kTuning};  // the ducker times; the file in a dev build, constants in a release
+  gsdf::Tuning<std::size(kTuning)> tuning_{kTuning};  // the ducker times, the table's constants
   int mix_ = -1, drive_ = -1, gain_ = -1, duck_ = -1;
   int nch_ = 2;  // until prepare(): ProcessSpec's own default
   bool lastOffline_ = false;

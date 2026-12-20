@@ -553,8 +553,7 @@ id, wires from \`in\`, \`in.sidechain\` or a block to a block's input
 second wire out of one output splits it; wires meeting at one input are summed
 in wire order; the graph lines every meeting up itself.
 Numbers worth tuning by ear are rows of one table in \`plugin.cpp\` (see
-"Tuning values by ear" below). Only a dev build reads a tuning file; every
-other build is the constant and reads nothing.
+"Tuning values by ear" below): constants, edited and rebuilt.
 
 1. **Build the graph in the constructor.** One \`gsdf::BlockGraph\` member;
    \`add<gsdf::blocks::...>(id, start)\` each block with an id chosen in
@@ -580,14 +579,10 @@ gsdf::Tuning<std::size(kTuning)> tuning_{kTuning};  // a member of the plugin
 // process():  tuning_.advance(numSamples);  then  tuning_[0]
 \`\`\`
 
-The dev build (\`-DGSDF_TUNING=ON\`; \`gsdf tune start\`) reads
-\`<source folder>/tuning/values.json\` live, with a 10 ms glide, and refuses a
-bad file. Every other build is the constant: \`prepare\` and \`advance\` do
-nothing, no path, no reader. \`gsdf tune bake\` writes the chosen values into the
-table with \`// set by ear, <date>, tuning session N\`, and \`gsdf rebuild\`
-installs the release. Use the CLAP or VST3 in a DAW: an AU in Logic runs in a
-sandbox that may not let the plugin read the file. Guide:
-\`sdk/docs/guides/tuning.md\`.
+Tuning is manual: \`tuning_[i]\` is the row's \`value\` (a constant
+expression), \`prepare\` and \`advance\` do nothing, and nothing reads a file.
+Change a value in the table, rebuild, listen; mark a settled row with
+\`// set by ear, <date>\`. Guide: \`sdk/docs/guides/tuning.md\`.
 
 ## Rules that are not guessable from the API
 

@@ -16,7 +16,7 @@ endif()
 # every render's sha256 and latency checked against a reference made once from the plugins BEFORE a change
 # (hashes_<arch>.json, never regenerated: check_render_hashes.py --write-missing refuses a file that exists).
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-get_filename_component(_rh_script "${CMAKE_CURRENT_LIST_DIR}/../../../../../../../tests/checks/check_render_hashes.py" ABSOLUTE)
+get_filename_component(_rh_script "${CMAKE_CURRENT_LIST_DIR}/../../../../../../tests/checks/check_render_hashes.py" ABSOLUTE)
 set(_rh_thr "${CMAKE_CURRENT_LIST_DIR}/../thresholds.json")
 set(_rh_phrase "${CMAKE_CURRENT_LIST_DIR}/../instrument/fixtures/test_phrase.mid")
 

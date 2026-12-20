@@ -17,9 +17,9 @@ foreach(_mod gain/v1 gain/v2 shape/v1 duck/v1 synth/v1 sampler/v1)
 endforeach()
 add_test(NAME golden_selftest COMMAND gsdftest_golden selftest "${_gdir}" "${_thr}")
 
-# The manifest checker lives with the GSDF repo's checks (it holds no SDK code): tests/checks/ at the repo root.
+# The manifest checker lives with the repo-level checks (it holds no SDK code): tests/checks/ at the repo root.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-get_filename_component(_checks "${CMAKE_CURRENT_LIST_DIR}/../../../../../../../tests/checks" ABSOLUTE)
+get_filename_component(_checks "${CMAKE_CURRENT_LIST_DIR}/../../../../../../tests/checks" ABSOLUTE)
 add_test(NAME golden_manifest
   COMMAND Python3::Interpreter "${_checks}/check_golden_manifest.py" --check "${_gdir}")
 add_test(NAME golden_manifest_selftest

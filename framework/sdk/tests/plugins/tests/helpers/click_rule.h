@@ -1,4 +1,4 @@
-// The click rule shared by the live-change tests (preset_live, tuning): a change made while audio plays must not
+// The click rule shared by the live-change test (preset_live): a change made while audio plays must not
 // add a step larger than the sound already has. Header-only, no platform headers.
 //
 // A "step" is |x[i] - x[i-1]|; the rule compares the largest step of a render with the changed value against the
