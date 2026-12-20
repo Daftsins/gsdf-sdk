@@ -42,14 +42,21 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <thread>
 #include <vector>
 
 #include <clap/clap.h>
 #include <gsdf/plugin.h>
 
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>  // GetCurrentThreadId: which thread is armed
+#else
+#include <pthread.h>  // pthread_self: which thread is armed
+#endif
+
 #if defined(GSDF_RTGUARD)
 #include <dlfcn.h>  // dladdr: naming the call site of the first violation
-#include <pthread.h>
 
 #include <gsdf/testing/rtguard.h>
 #endif
@@ -60,7 +67,19 @@ extern "C" const gsdf::PluginDescriptor* gsdf_test_descriptor();
 
 // ── The counter ──────────────────────────────────────────────────────────────
 namespace {
-std::atomic<bool> g_armed{false};
+// The armed thread, not a process-wide flag: a plugin's own background work
+// (a licence check, a loader) may allocate while process() runs, and that is
+// not the audio thread's doing. Compared by id, as the guard does, rather than
+// thread_local, whose first access may itself allocate. 0 = disarmed.
+std::atomic<std::uintptr_t> g_armed{0};
+
+inline std::uintptr_t thisThread() {
+#if defined(_WIN32)
+  return (std::uintptr_t) GetCurrentThreadId();
+#else
+  return (std::uintptr_t) pthread_self();
+#endif
+}
 std::atomic<long> g_allocs{0};
 std::atomic<long> g_bytes{0};
 int g_checks = 0;
@@ -72,11 +91,10 @@ void check(bool ok, const char* what) {
   std::printf("  %-4s %s\n", ok ? "ok" : "FAIL", what);
 }
 
-// Both counters, armed and disarmed together: the guard is on the calling
-// thread, the operator-new counter is process-wide, and both must cover exactly
-// the calls CLAP marks [audio-thread].
+// Both counters, armed and disarmed together, both on the calling thread
+// only, and both must cover exactly the calls CLAP marks [audio-thread].
 void armAll() {
-  g_armed.store(true);
+  g_armed.store(thisThread());
 #if defined(GSDF_RTGUARD)
   gsdf_rtguard_arm();
 #endif
@@ -85,7 +103,7 @@ void disarmAll() {
 #if defined(GSDF_RTGUARD)
   gsdf_rtguard_disarm();
 #endif
-  g_armed.store(false);
+  g_armed.store(0);
 }
 
 #if defined(GSDF_RTGUARD)
@@ -121,7 +139,7 @@ bool guardSelfCheck() {
 #endif
 
 inline void countIfArmed(std::size_t n) {
-  if (g_armed.load(std::memory_order_relaxed)) {
+  if (g_armed.load(std::memory_order_relaxed) == thisThread()) {
     g_allocs.fetch_add(1, std::memory_order_relaxed);
     g_bytes.fetch_add((long) n, std::memory_order_relaxed);
   }
@@ -284,7 +302,7 @@ int main(int argc, char** argv) {
   // allocates on purpose first and refuses to report anything if it cannot
   // see its own allocation.
   {
-    g_armed.store(true);
+    g_armed.store(thisThread());
     const long before = g_allocs.load();
     {
       std::vector<double> deliberate;
@@ -292,7 +310,7 @@ int main(int argc, char** argv) {
       if (deliberate[0] != 0.0) std::printf(" ");
     }
     const long seen = g_allocs.load() - before;
-    g_armed.store(false);
+    g_armed.store(0);
     g_allocs.store(0);
     g_bytes.store(0);
     check(seen > 0, "the allocation counter can SEE an allocation (harness self-check)");
@@ -300,6 +318,37 @@ int main(int argc, char** argv) {
       std::printf("  the audit below would be meaningless; refusing to report a pass\n");
       return 1;
     }
+  }
+
+  // And that it sees ONLY the armed thread. A plugin may run its own background
+  // work while the host calls process() (a licence check, a file loader); that
+  // thread is allowed to allocate. Counting it would fail the audit at random,
+  // whenever the background work happens to land inside an armed region.
+  {
+    std::atomic<bool> stop{false};
+    std::atomic<long> made{0};
+    std::thread other([&] {
+      while (!stop.load()) {
+        std::vector<char> v(256);
+        if (v[0] != 0) std::printf(" ");
+        made.fetch_add(1);
+      }
+    });
+    while (made.load() < 10) {}
+    const long madeBefore = made.load();
+    armAll();
+    const long before = g_allocs.load();
+    while (made.load() < madeBefore + 1000) {}  // the other thread allocates meanwhile
+    const long seen = g_allocs.load() - before;
+    disarmAll();
+    stop.store(true);
+    other.join();
+#if defined(GSDF_RTGUARD)
+    gsdf_rtguard_clear_first();
+#endif
+    g_allocs.store(0);
+    g_bytes.store(0);
+    check(seen == 0, "another thread's allocations are not counted as the audio thread's (harness self-check)");
   }
 
 #if defined(GSDF_RTGUARD)
