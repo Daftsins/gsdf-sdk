@@ -306,6 +306,8 @@ public:
   }
   void reset() override { b_.reset(); }
   int latencySamples() const override { return b_.latencySamples(); }
+  /** The block itself, for what it reports beyond the BlockRuntime members (BlockGraph::blockAs). */
+  const B& block() const { return b_; }
   void prepareAligned(const ProcessSpec& spec, const float* start, int mainDelay) override {
     if constexpr (alignsOf<B>()) b_.prepare(spec, start, mainDelay);
     else prepare(spec, start, mainDelay);

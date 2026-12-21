@@ -262,6 +262,17 @@ public:
   const std::vector<GraphBlockRef>& blocks() const { return refs_; }
   /** Whether block `node` runs: it has a path to `out`. Known once prepared. */
   bool runs(int node) const { return nodes_[(size_t) node].runs; }
+  /** The block at `node` as the struct it was added as (add<B>, or blockTypeOf<B>()), for what it reports beyond the
+   *  BlockRuntime members (a counter, a flag). Null when `node` is out of range or holds another type. Read-only: a
+   *  setting still goes through setSetting. Reads the instance the audio thread runs, so what it returns is only as
+   *  safe to read from another thread as the member read is (an atomic, or a value the audio thread does not write). */
+  template <class B>
+  const B* blockAs(int node) const {
+    if (node < 0 || node >= (int) nodes_.size()) return nullptr;
+    const Node& n = nodes_[(size_t) node];
+    if (n.type != &detail::blockTypeOf<B>()) return nullptr;
+    return &static_cast<const detail::BlockRuntimeOf<B>*>(n.rt.get())->block();
+  }
 
   /** Orders the blocks, lines every meeting up, and prepares every block that reaches `out` at its start settings
    *  (no ramp); the slots keep what setSetting wrote. Allocates every buffer process() uses. */

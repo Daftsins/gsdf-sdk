@@ -3,6 +3,17 @@
 The GSDF SDK's own versions. What came before 2.0.0 is the Sonore SDK's history,
 kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 
+## 4.3.0 — 2026-12-21
+
+- `gsdf::BlockGraph::blockAs<B>(node)`: the block a graph runs, as the struct it was added as (`add<B>` or
+  `blockTypeOf<B>()`), for what it reports beyond the `BlockRuntime` members (a counter, a flag). Null when the node is
+  out of range or holds another type; read-only (a setting still goes through `setSetting`). Before it, a plugin built
+  on a graph had no way to reach a block's instance, so it worked out again what the block already knew. Backed by
+  `detail::BlockRuntimeOf<B>::block()`. Test: `tests/sdk/block_graph_test.cpp` part 7 (the instance by type, the same
+  one each time, the prepared one the graph runs; null for another type and for no such node).
+- The realtime test counts only allocations made on the audio thread, so a plugin's own background work (a licence
+  check, the tuning file writer) is no longer blamed on it (`tests/rt_safety_test.cpp`).
+
 ## 4.2.0 — 2026-12-20
 
 - The tuning panel: in a tuning build of a plugin that names its tuning table, the plugin's own window shows its

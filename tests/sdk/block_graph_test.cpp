@@ -6,6 +6,7 @@
 //   4. every refusal, its exact text, the graph unchanged after it
 //   5. a block with no path to out never runs; no wire into out is silence at latency 0
 //   6. process() allocates nothing (a counting global operator new)
+//   7. blockAs<B>(node): the instance the graph runs, by type; null for another type or no such node
 #include <gsdf/block_graph.h>
 
 #include <atomic>
@@ -643,6 +644,22 @@ int main() {
     bool zero = true;
     for (float v : s) zero = zero && v == 0.0f;
     CHECK(zero);
+  }
+
+  // ---- 7. blockAs: the running instance as its own struct, or null for another type or a missing node. ----
+  {
+    gsdf::BlockGraph g;
+    const int d = g.add<gsdf::blocks::TanhSaturator>("drive", kDrive6);
+    const int o = g.add<gsdf::blocks::Gain>("gain", kGainM6);
+    CHECK(connectAll(g, {"in>drive", "drive>gain", "gain>out"}).empty());
+    g.prepare(specOf(48000.0, 37, false));
+    const gsdf::blocks::TanhSaturator* sat = g.blockAs<gsdf::blocks::TanhSaturator>(d);
+    CHECK(sat != nullptr && g.blockAs<gsdf::blocks::TanhSaturator>(d) == sat);  // one instance, the same each time
+    CHECK(sat != nullptr && sat->latencySamples() == g.latencySamples());      // the prepared one the graph runs
+    CHECK(g.blockAs<gsdf::blocks::Gain>(o) != nullptr);
+    CHECK(g.blockAs<gsdf::blocks::Gain>(d) == nullptr);  // another type
+    CHECK(g.blockAs<gsdf::blocks::TanhSaturator>(-1) == nullptr && g.blockAs<gsdf::blocks::TanhSaturator>(2) == nullptr);
+    std::printf("  7. blockAs: the instance by type, null for another type or no node\n");
   }
 
   // ---- 6. No allocation in process: every render above ran with the counter on. ----
