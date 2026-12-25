@@ -35,8 +35,9 @@ kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 - On Windows a plugin with a licence slot can be closed while its check is still running, as a host does that scans.
   The check's thread is then the last to hold the library, so `LicenseCache`'s destructor ran on it and joined it: a
   thread waiting for itself, which ended the host (pluginval, about once in 70 openings). It lets go of a thread
-  whose check is over now, and waits for one only where that can end (`license_slot.h`). Test: `license_unload`, with
-  checks of 0 to 50 ms.
+  whose check is over now, and waits for one only where that can end (`license_slot.h`). Built with mingw-w64, such a
+  plugin stays loaded until the process ends. Test: `license_unload`, with checks of 0 to 50 ms. It ran on Windows with
+  Microsoft's compiler; the way of mingw-w64 was only built.
 
 ## 4.3.0 — 2026-12-21
 

@@ -86,8 +86,8 @@ inline LicenseSlot& licenseSlot() {
 ///
 /// A private slot's check() must bound its own waiting (a timeout on any network call): on a Mac and
 /// on Linux the destructor joins the thread, so unloading the plugin library waits for check() to
-/// return. On Windows it is the other way round: the library stays until check() has returned, and
-/// whoever unloaded it goes on.
+/// return. On Windows it is the other way round: the library stays until check() has returned (built
+/// with another compiler than Microsoft's: until the process ends), and whoever unloaded it goes on.
 class LicenseCache {
 public:
   static LicenseCache& get() {
