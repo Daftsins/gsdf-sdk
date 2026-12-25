@@ -1752,8 +1752,25 @@ inline OSStatus render(void* self, AudioUnitRenderActionFlags* flags,
   } else {
     // An AU PULLS its input. Getting this wrong is the classic way an effect
     // ends up processing silence while looking perfectly healthy.
-    const OSStatus r = pullInput(unit, 0, timestamp, frames, io);
+    // Through a list of our own, as the AUv3 does it: a source may answer with
+    // its own buffers rather than fill ours, by changing the list. In the
+    // host's list that moved the output too, while the DSP worked on in the
+    // buffers taken down above: REAPER does this, and every effect was silent.
+    struct {
+      AudioBufferList list;
+      AudioBuffer more[clapwrap::kMaxAudioChannels];
+    } in{};
+    in.list.mNumberBuffers = nch;
+    for (uint32_t c = 0; c < nch; ++c) {
+      in.list.mBuffers[c].mNumberChannels = 1;
+      in.list.mBuffers[c].mDataByteSize = frames * (UInt32) sizeof(float);
+      in.list.mBuffers[c].mData = chans[c];
+    }
+    const OSStatus r = pullInput(unit, 0, timestamp, frames, &in.list);
     if (r != noErr) return r;
+    for (uint32_t c = 0; c < nch; ++c)
+      if (in.list.mBuffers[c].mData && in.list.mBuffers[c].mData != chans[c])
+        std::memcpy(chans[c], in.list.mBuffers[c].mData, sizeof(float) * frames);
   }
 
   // The sidechain, when the DSP wants one: pull element 1 into our scratch.

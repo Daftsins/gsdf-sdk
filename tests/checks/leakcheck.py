@@ -3,6 +3,8 @@
 
 Private words come only from the file named by $GSDF_DENYLIST, which is kept outside the repo; there is no default
 path. The generic patterns (keys, tokens, home folders) always run. A hit names the file or the commit, never the text.
+
+--staged and --text are what the commit hooks run (hooks/): what the next commit holds, and its message.
 """
 import argparse
 import hashlib
@@ -97,6 +99,13 @@ def patch_files(text):
     return out
 
 
+def masked(label, deny):
+    """The label as it is printed: a file's own name may hold a private word."""
+    for w in deny:
+        label = re.sub(re.escape(w), "***", label, flags=re.IGNORECASE)
+    return label
+
+
 def scan_text(label, text, deny, findings, allow=frozenset(), used=None, files=None):
     """label is a file or commit; one finding per rule per line, never the matched text.
     files: for a commit, patch_files(text), so an allowed file line is recognised in history too."""
@@ -105,7 +114,7 @@ def scan_text(label, text, deny, findings, allow=frozenset(), used=None, files=N
         low_cache = line.lower()
         for i, w in enumerate(deny, 1):
             if w in low_cache:
-                findings.append(f"{label}:{n}: denylist entry #{i}")
+                findings.append(f"{masked(label, deny)}:{n}: denylist entry #{i}")
         for name, rx in GENERIC:
             if rx.search(line):
                 keys = [(label, name, fingerprint(line))]
@@ -116,7 +125,7 @@ def scan_text(label, text, deny, findings, allow=frozenset(), used=None, files=N
                     if used is not None:
                         used.add(hit)
                     continue
-                findings.append(f"{label}:{n}: {name}")
+                findings.append(f"{masked(label, deny)}:{n}: {name}")
 
 
 # Limit of one git call. Measured on this repo (141 commits) on 2026-12-10, Mac16,8: slowest `git show` of one commit
@@ -146,6 +155,16 @@ def changed_names(repo):
     return sorted({n for n in names if n})
 
 
+def scan_data(name, data, deny, findings, allow=frozenset(), used=None):
+    if b"\0" in data:
+        # Binary files are scanned too: a cache, fixture or built file carries names and paths
+        # just as well (a .pyc held the home path). Its printable runs, one per line, like `strings`.
+        runs = re.findall(rb"[\x20-\x7e]{4,}", data)
+        scan_text(f"{name} (binary)", "\n".join(r.decode("ascii") for r in runs), deny, findings, allow, used)
+        return
+    scan_text(name, data.decode("utf-8", "replace"), deny, findings, allow, used)
+
+
 def scan_tree(repo, deny, findings, allow=frozenset(), used=None, names=None):
     if names is None:
         rc, out = git(repo, "ls-files", "-co", "--exclude-standard", "-z")
@@ -162,13 +181,30 @@ def scan_tree(repo, deny, findings, allow=frozenset(), used=None, names=None):
                 data = f.read()
         except OSError:
             continue
-        if b"\0" in data:
-            # Binary files are scanned too: a cache, fixture or built file carries names and paths
-            # just as well (a .pyc held the home path). Its printable runs, one per line, like `strings`.
-            runs = re.findall(rb"[\x20-\x7e]{4,}", data)
-            scan_text(f"{name} (binary)", "\n".join(r.decode("ascii") for r in runs), deny, findings, allow, used)
+        scan_data(name, data, deny, findings, allow, used)
+    return count
+
+
+def scan_staged(repo, deny, findings, allow=frozenset(), used=None):
+    """What the next commit adds or changes, from git's index: the folder may hold another text by now."""
+    rc, out = git(repo, "diff", "--cached", "--raw", "-z", "--no-renames", "--no-ext-diff", "--diff-filter=d")
+    if rc != 0:
+        findings.append("the index: git can't read it")
+        return 0
+    parts = out.decode("utf-8", "surrogateescape").split("\0")
+    count = 0
+    for meta, name in zip(parts[::2], parts[1::2]):
+        count += 1
+        shown = name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+        scan_text(f"{shown} (name)", shown, deny, findings, allow, used)
+        if meta.split()[1] == "160000":
+            continue  # a submodule: the commit holds its number, no content
+        # cat-file, not show: the bytes as they are committed, without a diff filter of .gitattributes
+        rc, data = git(repo, "cat-file", "blob", f":0:{name}")
+        if rc != 0:
+            findings.append(f"{masked(shown, deny)}: git can't read what is staged")
             continue
-        scan_text(name, data.decode("utf-8", "replace"), deny, findings, allow, used)
+        scan_data(shown, data, deny, findings, allow, used)
     return count
 
 
@@ -188,8 +224,9 @@ def scan_history(repo, deny, findings, allow=frozenset(), used=None):
     return commits
 
 
-def run_changed(repo, allow_file=ALLOW_FILE):
-    """The fast scan: only the changed files, no history. The same patterns, denylist and allow file as run()."""
+def run_part(scan, allow_file=ALLOW_FILE):
+    """A fast scan of one part, no history. scan(deny, findings, allow) returns what it scanned, in words. The same
+    patterns, denylist and allow file as run()."""
     findings = []
     deny, problem = load_denylist()
     if problem:
@@ -202,11 +239,34 @@ def run_changed(repo, allow_file=ALLOW_FILE):
     if deny is None:
         print(NOT_CHECKED)
         deny = []
-    files = scan_tree(repo, deny, findings, allow, set(), changed_names(repo))
+    what = scan(deny, findings, allow)
     for f in sorted(set(findings)):
         print(f)
-    print(f"leakcheck: scanned {files} changed files, no history, {len(deny)} denylist entries")
+    print(f"leakcheck: scanned {what}, no history, {len(deny)} denylist entries")
     return 1 if findings else 0
+
+
+def run_changed(repo, allow_file=ALLOW_FILE):
+    return run_part(lambda *a: f"{scan_tree(repo, *a, set(), changed_names(repo))} changed files", allow_file)
+
+
+def run_staged(repo, allow_file=ALLOW_FILE):
+    return run_part(lambda *a: f"{scan_staged(repo, *a)} staged files", allow_file)
+
+
+def run_text(path, allow_file=ALLOW_FILE):
+    try:
+        with open(path, "rb") as f:
+            text = f.read().decode("utf-8", "replace")
+    except OSError as e:
+        print(f"the message cannot be read ({e.strerror})")
+        return 1
+
+    def scan(deny, findings, allow):
+        # `git commit -v` puts the patch below the message: a line the owner allowed in a file is allowed there too.
+        scan_text("commit message", text, deny, findings, allow, None, patch_files(text))
+        return "the commit message"
+    return run_part(scan, allow_file)
 
 
 def run(repo, allow_file=ALLOW_FILE):
@@ -246,13 +306,17 @@ def self_test():
         subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", *a],
                        check=True, capture_output=True)
 
-    def child(repo, env_deny, allow=None, changed=False):
+    # Run from a git hook, git's own variables would point every call below at the repo of that hook.
+    for k in [k for k in os.environ if k.startswith("GIT_")]:
+        del os.environ[k]
+
+    def child(repo, env_deny, allow=None, changed=False, more=()):
         env = dict(os.environ)
         env.pop("GSDF_DENYLIST", None)
         if env_deny:
             env["GSDF_DENYLIST"] = env_deny
         extra = ["--allow", allow] if allow else ["--allow", os.path.join(repo, "no-allow-list")]
-        return subprocess.run([sys.executable, me, "--repo", repo, *extra, *(["--changed"] if changed else [])], env=env, capture_output=True, text=True)
+        return subprocess.run([sys.executable, me, "--repo", repo, *extra, *(["--changed"] if changed else []), *more], env=env, capture_output=True, text=True)
 
     with tempfile.TemporaryDirectory() as t:
         deny = os.path.join(t, "deny.txt")
@@ -347,6 +411,62 @@ def self_test():
         c_word = child(r4, deny, changed=True)
         changed_word = c_word.returncode == 1 and "fine.txt:1: denylist entry #1" in c_word.stdout
         full_sees_history = child(r4, None).returncode == 1
+        # --staged: what is in the index counts, not what the folder holds.
+        r5 = os.path.join(t, "r5")
+        os.makedirs(r5)
+        sh(r5, "init", "-q")
+
+        def put(name, text):
+            with open(os.path.join(r5, name), "wb") as f:
+                f.write(text.encode())
+
+        def staged(allow=None):
+            return child(r5, deny, allow, more=["--staged"])
+        put("a.txt", "a line with " + word + "\n")
+        sh(r5, "add", "a.txt")
+        put("a.txt", "clean again\n")
+        o = staged()
+        index_only = o.returncode == 1 and "a.txt:1: denylist entry #1" in o.stdout   # before the first commit too
+        tree_blind = child(r5, deny, changed=True).returncode == 0                   # the folder alone looks clean
+        sh(r5, "add", "a.txt")
+        sh(r5, "commit", "-q", "-m", "clean")
+        put("a.txt", "a line with " + word + "\n")
+        folder_only = staged().returncode == 0                                       # not in this commit
+        put("a.txt", "clean again\n")
+        put(word.upper() + " notes.txt", "nothing\n")
+        sh(r5, "add", ".")
+        o = staged()
+        name_hit = (o.returncode == 1 and "*** notes.txt (name):1: denylist entry #1" in o.stdout
+                    and word not in (o.stdout + o.stderr).lower())
+        sh(r5, "rm", "-q", "--cached", word.upper() + " notes.txt")
+        put("b.bin", "\0\1" + word + "\0")
+        put("k.txt", "AK" + "IA" + "Q" * 16 + "\n")
+        sh(r5, "add", "b.bin", "k.txt")
+        o = staged()
+        kinds = "b.bin (binary):1: denylist entry #1" in o.stdout and "k.txt:1: AWS access key id" in o.stdout
+        sh(r5, "rm", "-q", "--cached", "b.bin", "k.txt")
+        put("ex.txt", ex + "\n")
+        sh(r5, "add", "ex.txt")
+        with open(allow, "w") as f:
+            f.write(f"ex.txt | Linux home path | {fingerprint(ex)}\n")
+        staged_allow = staged(allow).returncode == 0 and staged().returncode == 1
+        # --text: a commit's message, with and without the patch of `git commit -v` below it.
+        msg = os.path.join(t, "message.txt")
+
+        def message(text, allow=None):
+            with open(msg, "w") as f:
+                f.write(text)
+            return child(r5, deny, allow, more=["--text", msg])
+        o = message("the filter opens slower\n\nas in " + word.upper() + "\n")
+        text_hit = (o.returncode == 1 and "commit message:3: denylist entry #1" in o.stdout and word not in o.stdout.lower())
+        text_clean = message("the filter opens slower\n").returncode == 0
+        text_key = message("AK" + "IA" + "R" * 16 + "\n").returncode == 1
+        patch = "diff --git a/ex.txt b/ex.txt\n+++ b/ex.txt\n+" + ex + "\n"
+        text_patch = message("fine\n" + patch, allow).returncode == 0 and message("fine\n" + patch).returncode == 1
+        new = {"word only in the index": index_only, "the folder scan misses it": tree_blind, "word only in the folder passes": folder_only,
+               "file name, masked": name_hit, "binary and key": kinds, "allowed line passes": staged_allow,
+               "message word": text_hit, "clean message passes": text_clean, "message key": text_key, "allowed line below it": text_patch}
+        print("self-test commit: " + " ".join(f"{k}={v}" for k, v in new.items()))
         print(f"self-test changed: untracked key={changed_hit} changed word={changed_word} clean change passes={changed_clean_ok} "
               f"history-only key not in the fast scan={full_sees_history}")
         print(f"self-test: history hit={hist_hit} tree key={tree_hit} tree word={word_hit} binary hit={bin_hit} "
@@ -355,7 +475,7 @@ def self_test():
               f"private word not allowable={word_not_allowable} stale entry fails={stale_fails}")
         ok = (hist_hit and tree_hit and word_hit and bin_hit and unset_ok and clean_ok and unset_clean_ok
               and missing_fails and allowed_ok and changed_fails and word_not_allowable and stale_fails
-              and changed_hit and changed_word and changed_clean_ok and full_sees_history)
+              and changed_hit and changed_word and changed_clean_ok and full_sees_history and all(new.values()))
         return 0 if ok else 1
 
 
@@ -364,11 +484,15 @@ def main():
     ap.add_argument("--repo", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--changed", action="store_true", help="scan only the files the next commit adds or changes; no history")
+    ap.add_argument("--staged", action="store_true", help="scan the names and contents the next commit adds or changes, from git's index")
+    ap.add_argument("--text", metavar="FILE", help="scan a commit's message")
     ap.add_argument("--allow", default=ALLOW_FILE)
     a = ap.parse_args()
     if a.self_test:
         return self_test()
-    return (run_changed if a.changed else run)(os.path.abspath(a.repo), a.allow)
+    if a.text:
+        return run_text(a.text, a.allow)
+    return (run_staged if a.staged else run_changed if a.changed else run)(os.path.abspath(a.repo), a.allow)
 
 
 if __name__ == "__main__":

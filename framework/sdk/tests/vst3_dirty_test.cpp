@@ -25,9 +25,11 @@
 #include <gsdf/dsp.h>
 
 static std::atomic<long long> g_blocks{0}, g_torn{0};
+static int g_prepares = 0, g_resets = 0;
 
 struct GsdfDsp {
-  void prepare(const gsdf::ProcessSpec&) {}
+  void prepare(const gsdf::ProcessSpec&) { ++g_prepares; }
+  void reset() { ++g_resets; }
   template <typename Sample>
   void process(gsdf::AudioBlock<Sample>&, const float* params) {
     for (int i = 1; i < GSDF_NUM_PARAMS; ++i)
@@ -189,6 +191,15 @@ int main() {
     check((bool) plugin->stateDirty,
           doubles ? "a 64-bit block whose DSP changed its state marks the session dirty"
                   : "a 32-bit block whose DSP changed its state marks the session dirty");
+    // The transport stops and starts: what sounded before is forgotten, once, with the DSP's own reset().
+    check(g_resets == 0, "processing that starts right after activation resets nothing: the DSP is fresh");
+    const int prepares = g_prepares;
+    proc->lpVtbl->setProcessing(proc, 0);
+    check(g_resets == 0, "a stop alone resets nothing");
+    proc->lpVtbl->setProcessing(proc, 1);
+    proc->lpVtbl->setProcessing(proc, 1);
+    check(g_resets == 1 && g_prepares == prepares, "a stop and a start reset the DSP once, and do not prepare it again");
+    g_resets = 0;
     proc->lpVtbl->setProcessing(proc, 0);
     component->lpVtbl->setActive(component, 0);
   }

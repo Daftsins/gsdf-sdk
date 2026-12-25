@@ -86,6 +86,13 @@ struct GsdfDsp {
     fresh = true;
   }
 
+  // A host's "start over", on the audio thread: every voice silent, nothing allocated.
+  void reset() {
+    for (int i = 0; i < voices.kNumVoices; ++i) voices.voice(i).kill();
+    voices.allNotesOff();
+    fresh = true;
+  }
+
   // The audio thread: no allocation, no locks, no files. The ProcessContext
   // form carries the MIDI and everything that comes with a note: the host's
   // id for it, its expression, its end.

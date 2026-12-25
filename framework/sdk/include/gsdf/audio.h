@@ -17,10 +17,12 @@
 // the DSP a reset() that forgets what is sounding and keeps what prepare()
 // sized, and those resets call it instead. Without one they call prepare()
 // again, which must then neither allocate nor free when nothing it sizes from
-// has changed. An LV2 host's switch into or out of freewheeling also comes on
-// the audio thread, and calls prepare() whether or not there is a reset(),
-// because spec.offline is what changed and LV2 offers no other moment to say
-// so; the same rule holds there. A DSP taking ProcessContext also has
+// has changed. VST3 says it with setProcessing(), on either thread: there
+// reset() is called, and without one nothing is, so what sounded before a stop
+// sounds on after it. An LV2 host's switch into or out of freewheeling also
+// comes on the audio thread, and calls prepare() whether or not there is a
+// reset(), because spec.offline is what changed and LV2 offers no other moment
+// to say so; the same rule holds there. A DSP taking ProcessContext also has
 // ctx.offline, block by block.
 //
 // Everything here is allocation-free and real-time safe: AudioBlock is a view

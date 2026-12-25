@@ -14,7 +14,7 @@
 cmake_minimum_required(VERSION 3.21)
 # 2.0.0: the first GSDF SDK. The SDK it derives from (ORIGIN) was 1.0.0; the
 # rename to gsdf breaks every name, so the major moves (CHANGELOG.md).
-project(GsdfSDK VERSION 4.3.0 LANGUAGES CXX)
+project(GsdfSDK VERSION 4.4.0 LANGUAGES CXX)
 # Threads::Threads rather than a literal -lpthread: on Android the threads
 # are in libc, and there is no libpthread to find.
 find_package(Threads REQUIRED)
@@ -81,10 +81,15 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   endif()
 endif()
 
-# advapi32 is the registry (ASIO driver lookup, Bluetooth MIDI). Linked for
-# every Windows build, headless ones included.
+# advapi32 is the registry (ASIO driver lookup, Bluetooth MIDI),
+# uiautomationcore the accessibility provider of the native window
+# (gfx/uia_win32.h) and oleaut32 the BSTR/SAFEARRAY helpers it answers with.
+# All ship with Windows. Linked for every Windows build: the native window is
+# in a plugin with GSDF_GUI=OFF too, which leaves out only the webview. MSVC
+# picks the last two up from #pragma comment(lib) in the header as well; this
+# is here so a build with any other compiler works the same.
 if(WIN32)
-  target_link_libraries(gsdf_sdk INTERFACE advapi32)
+  target_link_libraries(gsdf_sdk INTERFACE advapi32 uiautomationcore oleaut32)
 endif()
 
 # ── The webview interface ────────────────────────────────────────────────────
@@ -110,15 +115,11 @@ option(GSDF_TUNING_CONTROLS "Show each plugin's tuning table as host parameters 
 
 if(GSDF_GUI AND WIN32)
   include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FetchWebView2.cmake")
-  # uiautomationcore is the accessibility provider (gfx/uia_win32.h) and
-  # oleaut32 the BSTR/SAFEARRAY helpers it answers with. Both ship with
-  # Windows. MSVC picks them up from #pragma comment(lib) in the header too;
-  # this is here so a build with any other compiler works the same.
   # The WebView2 target is fetched into THIS build and is not exportable: a
   # target file cannot carry a .lib that lives in our _deps. BUILD_INTERFACE
   # here, and GsdfSDKConfig.cmake runs the same fetch in the consumer's
   # build and links it there, so an installed SDK gets WebView2 the way we do.
-  target_link_libraries(gsdf_sdk INTERFACE $<BUILD_INTERFACE:gsdf_webview2> uiautomationcore oleaut32)
+  target_link_libraries(gsdf_sdk INTERFACE $<BUILD_INTERFACE:gsdf_webview2>)
 elseif(GSDF_GUI AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
   # The same WKWebView on iOS, and UIKit where the Mac has AppKit: the native
   # editor's view (gfx/window_uikit.h), its display link (QuartzCore), its
@@ -356,6 +357,13 @@ elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   add_executable(embedded_font_test tests/embedded_font_test.cpp "${_embedded_font_src}")
   target_link_libraries(embedded_font_test PRIVATE gsdf_sdk Threads::Threads)
   add_test(NAME embedded_font COMMAND embedded_font_test)
+  # Text cut by its clip. A pointer sum that leaves its buffer stops it: the check traps, so it needs no runtime.
+  add_executable(font_clip_test tests/font_clip_test.cpp "${_embedded_font_src}")
+  target_link_libraries(font_clip_test PRIVATE gsdf_sdk Threads::Threads)
+  if(NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(font_clip_test PRIVATE -fsanitize=pointer-overflow -fsanitize-undefined-trap-on-error)
+  endif()
+  add_test(NAME font_clip COMMAND font_clip_test)
   add_executable(code_editor_test tests/code_editor_test.cpp)
   target_link_libraries(code_editor_test PRIVATE gsdf_sdk Threads::Threads)
   target_include_directories(code_editor_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
@@ -393,6 +401,11 @@ elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     target_link_libraries(mac_host_selftest PRIVATE gsdf_sdk "-framework AudioToolbox"
                           "-framework CoreAudio" "-framework CoreFoundation" "-framework AppKit" objc)
     add_test(NAME mac_host_selftest COMMAND mac_host_selftest)
+    # An AU's input, filled in by the host or handed over in its own buffers.
+    add_executable(au_input_test tests/au_input_test.cpp)
+    target_link_libraries(au_input_test PRIVATE gsdf_sdk "-framework AudioToolbox"
+                          "-framework CoreFoundation" "-framework AppKit" objc)
+    add_test(NAME au_input COMMAND au_input_test)
     add_executable(mac_input_selftest tests/mac_input_selftest.cpp)
     target_link_libraries(mac_input_selftest PRIVATE gsdf_sdk)
   elseif(UNIX)
@@ -882,6 +895,25 @@ elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   target_link_libraries(vst3_dirty_test PRIVATE gsdf_sdk Threads::Threads)
   target_include_directories(vst3_dirty_test PRIVATE "${GSDF_SDK_DIR}/third_party/vst3")
   add_test(NAME vst3_dirty COMMAND vst3_dirty_test)
+  # A host's start over in CLAP, VST3, LV2 and, on a Mac, AU and AUv3: with a reset() in the DSP, and without.
+  foreach(_reset 1 0)
+    set(_name host_reset_test)
+    if(NOT _reset)
+      set(_name host_no_reset_test)
+    endif()
+    add_executable(${_name} tests/host_reset_test.cpp)
+    target_compile_definitions(${_name} PRIVATE GSDF_TEST_RESET=${_reset})
+    target_link_libraries(${_name} PRIVATE gsdf_sdk)
+    target_include_directories(${_name} PRIVATE "${GSDF_SDK_DIR}/third_party/vst3"
+                               "${GSDF_SDK_DIR}/third_party/lv2/include")
+    if(APPLE)
+      target_link_libraries(${_name} PRIVATE "-framework AudioToolbox" "-framework AVFoundation"
+                            "-framework CoreAudioKit" "-framework CoreMIDI" "-framework CoreFoundation"
+                            "-framework WebKit" "-framework AppKit" objc)
+    endif()
+  endforeach()
+  add_test(NAME host_reset COMMAND host_reset_test)
+  add_test(NAME host_no_reset COMMAND host_no_reset_test)
   # A note effect emitting every kind of MIDI message.
   add_executable(vst3_midiout_test tests/vst3_midiout_test.cpp)
   target_link_libraries(vst3_midiout_test PRIVATE gsdf_sdk)

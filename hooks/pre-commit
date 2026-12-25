@@ -1,0 +1,11 @@
+#!/bin/sh
+# Stops a commit that would hold a private name: in a file, or in a file's name. hooks/install.sh links it.
+top="$(git rev-parse --show-toplevel)" || exit 1
+list="${GSDF_DENYLIST:-$HOME/.config/gsdf/denylist.txt}"
+if [ ! -r "$list" ]; then
+  echo "not committed: the list of private names is missing. It belongs in $list, one name on each line." >&2
+  exit 1
+fi
+GSDF_DENYLIST="$list" python3 -I "$top/tests/checks/leakcheck.py" --repo "$top" --staged >&2 && exit 0
+echo "not committed: see the lines above. #1 is the first name in $list." >&2
+exit 1

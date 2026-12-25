@@ -2087,6 +2087,19 @@ inline void resetDspOf(T& dsp, Instance* inst) {
 }
 inline void resetDsp(Instance* inst) { resetDspOf(inst->dsp, inst); }
 
+/** What a reset does to the bypass. A crossfade in flight is something the
+ *  plugin is in the middle of, and after a reset it is in the middle of
+ *  nothing. Snapping it to its target rather than letting it keep ramping is
+ *  what makes a reset deterministic: the host test caught the difference as
+ *  telemetry that drifted by a few percent for several blocks after every
+ *  reset, which is the sort of wrongness that never quite looks like a bug. */
+inline void resetBypass(Instance* inst) {
+  inst->bypass.mix = inst->bypass.engaged ? 1.0f : 0.0f;
+  inst->bypass.pos = 0;
+  for (uint32_t c = 0; c < kMaxAudioChannels; ++c)
+    for (BypassState::RingSample& v : inst->bypass.ring[c]) v = 0;
+}
+
 inline bool renderHasHardRealtimeRequirement(const clap_plugin_t*) {
   // False: nothing here is a proxy for a piece of hardware. Answering true
   // would tell the host this plugin CANNOT be bounced faster than real time,
@@ -3640,16 +3653,7 @@ inline void pluginReset(const clap_plugin_t* plugin) {
   discardEvents(inst);
   forgetHostNotes(inst);
   requeueWideMods(inst);
-  // A reset means the plugin is not in the middle of ANYTHING, and a bypass
-  // crossfade in flight is something. Snapping it to its target rather than
-  // letting it keep ramping is what makes a reset deterministic: the host
-  // test caught the difference as telemetry that drifted by a few percent for
-  // several blocks after every reset, which is the sort of wrongness that
-  // never quite looks like a bug.
-  inst->bypass.mix = inst->bypass.engaged ? 1.0f : 0.0f;
-  inst->bypass.pos = 0;
-  for (uint32_t c = 0; c < kMaxAudioChannels; ++c)
-    for (BypassState::RingSample& v : inst->bypass.ring[c]) v = 0;
+  resetBypass(inst);
   // On the audio thread: the DSP's reset() if it has one, prepare() if not.
   resetDsp(inst);
 }

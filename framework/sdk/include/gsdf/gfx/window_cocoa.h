@@ -677,6 +677,25 @@ public:
     return handled;
   }
 
+  /**
+   * A key with Command, before the menu is asked (performKeyEquivalent:).
+   * True when it was used here. Only for a text field with the focus: with
+   * none, every shortcut is the host's, and the answer is false.
+   *
+   * What an input method is composing is committed first, as a click does
+   * (consumeMouseForInput): the key acts on the text that is there, and the
+   * input method does not go on composing into text that has changed.
+   */
+  bool handleCommandKey(const KeyPress& key) {
+    TextInputTarget* target = textTarget();
+    if (!target) return false;
+    if (target->composition().isActive()) {
+      target->commitComposition();
+      discardInputMethod(cocoa::msg<id>(view_, sel_registerName("inputContext")));
+    }
+    return handleKey(key);
+  }
+
   void handleTimer() {
     if (onTick) onTick();
     renderIfDirty();
@@ -1581,6 +1600,35 @@ inline void gsdfViewKeyDown(id self, SEL, id event) {
   if (!handled) gsdfPassKeyOn(self, event);
 }
 
+/**
+ * A key with Command, offered to the key window's views before the main menu
+ * sees it. The menu takes a key it has -- Cmd-V in any DAW -- and keyDown:
+ * then never comes, so a paste went into the project behind the plugin and
+ * not into the field being typed in.
+ *
+ * Ours only while this view is the first responder and a text field in it has
+ * the focus. Anything else, and a key the field leaves, is answered as NSView
+ * answers it (its subviews, then NO), and the menu gets it as before. A key
+ * without Command goes to keyDown:, where the input method comes first.
+ */
+inline BOOL gsdfViewPerformKeyEquivalent(id self, SEL command, id event) {
+  NativeWindowCocoa* peer = peerOfView(self);
+  id window = cocoa::msg<id>(self, sel_registerName("window"));
+  if (peer && window && gsdfCommandHeld(event) &&
+      cocoa::msg<id>(window, sel_registerName("firstResponder")) == self) {
+    const KeyPress key = gsdfKeyPressOf(event);
+    if (!(key.keyCode == KeyPress::None && key.character == 0) && peer->handleCommandKey(key)) return YES;
+  }
+  // objc_super's layout, with the class ours extends named outright: an
+  // observer subclasses the view at runtime, so its superclass can be ours.
+  struct {
+    id receiver;
+    Class superClass;
+  } super{self, (Class) cocoa::cls("NSView")};
+  using Fn = BOOL (*)(void*, SEL, id);
+  return reinterpret_cast<Fn>(objc_msgSendSuper)(&super, command, event);
+}
+
 // ── NSTextInputClient ──────────────────────────────────────────────────────
 //
 // The protocol, as C functions on the view, each one converting at the edge
@@ -1897,6 +1945,8 @@ inline Class NativeWindowCocoa::registeredViewClass() {
     class_addMethod(c, sel_registerName("acceptsFirstResponder"),
                     (IMP) gsdfViewAcceptsFirstResponder, "c@:");
     class_addMethod(c, sel_registerName("keyDown:"), (IMP) gsdfViewKeyDown, "v@:@");
+    class_addMethod(c, sel_registerName("performKeyEquivalent:"),
+                    (IMP) gsdfViewPerformKeyEquivalent, "c@:@");
     class_addMethod(c, sel_registerName("draggingEntered:"), (IMP) gsdfViewDraggingEntered,
                     "L@:@");
     class_addMethod(c, sel_registerName("draggingUpdated:"), (IMP) gsdfViewDraggingUpdated,

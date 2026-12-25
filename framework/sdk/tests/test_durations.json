@@ -14,6 +14,7 @@
   "seconds": {
     "app_infra": 4.351,
     "app_windows": 0.005,
+    "au_input": 0.013,
     "au_plist": 0.013,
     "audio_io": 0.739,
     "audio_sources": 3.842,
@@ -57,6 +58,7 @@
     "fft": 2.119,
     "fft_accelerate": 3.919,
     "filter_design": 4.963,
+    "font_clip": 0.009,
     "fuzz_app_infra": 0.043,
     "fuzz_audio_io": 0.111,
     "fuzz_calls_ducker": 0.673,
@@ -87,7 +89,9 @@
     "host_bus": 0.01,
     "host_flush": 0.566,
     "host_gui_closed": 0.011,
+    "host_no_reset": 0.096,
     "host_params": 0.042,
+    "host_reset": 0.113,
     "hosting": 2.713,
     "images": 1.795,
     "install_consume": 38.664,
@@ -175,5 +179,10 @@
     "vst3_tuning": 0.01,
     "wasm_pool": 0.008
   },
-  "added": {}
+  "added": {
+    "au_input": "2026-12-24, 1 runs",
+    "font_clip": "2026-12-25, 1 runs",
+    "host_no_reset": "2026-12-25, 1 runs",
+    "host_reset": "2026-12-25, 1 runs"
+  }
 }

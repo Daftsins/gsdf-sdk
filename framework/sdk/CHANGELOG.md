@@ -3,6 +3,36 @@
 The GSDF SDK's own versions. What came before 2.0.0 is the Sonore SDK's history,
 kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 
+## 4.4.0 — 2026-12-24
+
+- A plugin builds for Windows with mingw-w64 again. `presets::canonicalFolder` (`user_presets.h`) passed a
+  `std::wstring` to `pathio::narrow`, which takes a `const wchar_t*`, so no Windows compiler took the header. And
+  `uiautomationcore` and `oleaut32` were linked only with `GSDF_GUI=ON`, though the native window that needs them is in
+  a plugin without it too: they are linked for every Windows build now, beside `advapi32`. Test:
+  `tests/windows_build.sh`, which `test_sdk.sh` runs: a new plugin's CLAP and VST3 are cross-compiled, export their
+  entry points and need only DLLs that Windows has. It says so when mingw-w64 is not installed and it skips.
+- On a Mac, a key with Command reaches a text field in a plugin's own window: Cmd-V pastes into the field, not into the
+  project behind it. A Mac offers such a key to `performKeyEquivalent:` of the window's views and then to the menu,
+  and the view had no such method, so a host's menu took every key it knew. The view answers now, only while it is the
+  first responder and a text field in it has the focus; a key the field and what holds it leave, and every key without
+  a focused field, goes to the host's menu as before. What an input method is composing is committed first. Test:
+  `mac_input_selftest`, "keys with Command".
+- A VST3 forgets what sounded when the host stops and starts its processing, as a CLAP and an Audio Unit do:
+  `setProcessing(1)` did nothing, so an echo or a reverb from before the stop sounded on, and a bounce could begin with
+  it. It calls the DSP's `reset()` now, once, when a block ran since, and never `prepare()`. New plugins and the
+  getting-started guide have a `reset()`. Tests: `vst3_dirty_test`, `host_reset_test`.
+  A VST3 without one, as earlier templates made it, keeps an echo from before a stop until its author adds
+  `void reset()` to `GsdfDsp`: clear delay lines, filters and voices there, and allocate nothing.
+- An AUv3 tells its DSP that it renders offline (`ctx.offline`, and `spec.offline` at the next `prepare()`), as every
+  other format does; the host's `renderingOffline` was never looked at. A DSP that raises its quality for a bounce now
+  does so in an AUv3 too. Test: `host_reset_test`.
+- Text cut at the left by its clip is drawn without a pointer sum that leaves its buffer (`gfx/font.h`): a negative
+  offset went through `size_t`, the right address and undefined behaviour, which `-fsanitize=pointer-overflow`
+  reports. The pixels are the same. Test: `font_clip_test`, built with that check.
+- An Audio Unit effect is heard in a host that hands its input over in buffers of its own, as REAPER does. `render`
+  (`au_wrapper.h`) pulled the input through the host's output list, so the DSP worked in the old, empty buffers and the
+  plugin was silent. It pulls through a list of its own now, as the AUv3 did already. Test: `au_input_test`.
+
 ## 4.3.0 — 2026-12-21
 
 - `gsdf::BlockGraph::blockAs<B>(node)`: the block a graph runs, as the struct it was added as (`add<B>` or

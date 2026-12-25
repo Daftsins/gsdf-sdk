@@ -467,7 +467,7 @@ inline std::string canonicalFolder(const std::string& path) {
   CloseHandle(h);
   if (n == 0 || n >= buffer.size()) return path;
   buffer.resize(n);
-  return pathio::narrow(buffer);
+  return pathio::narrow(buffer.c_str());
 #else
   char* resolved = ::realpath(path.c_str(), nullptr);  // POSIX.1-2008: allocates the result
   if (!resolved) return path;

@@ -613,6 +613,9 @@ struct Plugin {
   double sampleRate = 48000.0;
   int32_t maxBlock = 512;
   bool active = false;
+  /** A block ran since the DSP was last prepared or reset. Only while the host
+   *  processes, or between two times of it: never from two threads at once. */
+  bool played = false;
   /** Negotiated main-bus arrangement; sidechain stays mono/stereo. */
   Steinberg_Vst_SpeakerArrangement mainArr = 0;
   Steinberg_Vst_SpeakerArrangement scArr = 0;
@@ -957,6 +960,7 @@ static Steinberg_tresult SMTG_STDMETHODCALLTYPE componentSetActive(void* self,
     // after it.
     clapwrap::discardEvents(&plugin->shared);
     clapwrap::prepareDsp(&plugin->shared); // the one place allocation is allowed
+    plugin->played = false;
     // The host reads getLatencySamples after activating, so whatever the DSP
     // says now is what the host already knows. Unseeded, the first parameter
     // poll compared it with zero and sent restartComponent(kLatencyChanged)
@@ -1085,7 +1089,27 @@ static Steinberg_tresult SMTG_STDMETHODCALLTYPE processorSetupProcessing(
   return Steinberg_kResultOk;
 }
 
-static Steinberg_tresult SMTG_STDMETHODCALLTYPE processorSetProcessing(void*, Steinberg_TBool) {
+/** VST3 has no reset of its own. The transport stops and starts again as
+ *  setProcessing(0) and (1), and that is where the format wants delay lines
+ *  and reverbs cleared (ivstaudioprocessor.h). Without it an echo from before
+ *  the stop sounded on at the start, and a bounce began with it. Nothing to do
+ *  if no block ran since the DSP was prepared, as after setActive(1).
+ *
+ *  Only a DSP's own reset(). The call may come on the audio thread and must
+ *  not allocate, and this format never called prepare() there: a DSP with no
+ *  reset() is left as it is. */
+static Steinberg_tresult SMTG_STDMETHODCALLTYPE processorSetProcessing(void* self, Steinberg_TBool state) {
+  if constexpr (clapwrap::HasReset<GsdfDsp>::value) {
+    Plugin* plugin = ownerOfProcessor(self);
+    if (state && plugin->active && plugin->played) {
+      plugin->played = false;
+      clapwrap::resetBypass(&plugin->shared);
+      clapwrap::resetDsp(&plugin->shared);
+    }
+  } else {
+    (void) self;
+    (void) state;
+  }
   return Steinberg_kResultOk;
 }
 
@@ -1981,6 +2005,7 @@ static Steinberg_tresult SMTG_STDMETHODCALLTYPE processorProcess(
   Plugin* plugin = ownerOfProcessor(self);
   if (!data) return Steinberg_kInvalidArgument;
   const Steinberg_int32 frames = data->numSamples;
+  if (frames > 0) plugin->played = true;
   const auto most = (Steinberg_int32) plugin->shared.maxFrames;
   // Sample-accurate automation, where the descriptor asks for it: the block
   // is cut where a parameter moves, by the same slicing that keeps a piece

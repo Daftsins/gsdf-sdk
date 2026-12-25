@@ -98,6 +98,12 @@ struct GsdfDsp {
     fresh = true;
   }
 
+  // A host's "start over", on the audio thread: forget what sounds, allocate nothing.
+  void reset() {
+    for (auto& f : filter) f.reset();
+    fresh = true;
+  }
+
   // The audio thread: no allocation, no locks, no files.
   void process(gsdf::AudioBlock<float>& io, const float* p) {
     const float gain = gsdf::dbToGain(p[1]);

@@ -47,6 +47,18 @@ using gfx::nsax::sel;
 namespace {
 
 int failures = 0;
+int menuTaken = 0; // the keys the menu of the Command test took
+
+/** The window's content: a widget that can save with Cmd-S, as an editor does. */
+struct SelfTestRoot : gfx::Widget {
+  bool takesSave = false;
+  int saves = 0;
+  bool keyPressed(const gfx::KeyPress& key) override {
+    if (!takesSave || !key.ctrlDown || key.character != 's') return false;
+    ++saves;
+    return true;
+  }
+};
 
 void check(bool ok, const std::string& what) {
   std::printf("  %s %s\n", ok ? "ok  " : "FAIL", what.c_str());
@@ -181,7 +193,7 @@ int main(int argc, char** argv) {
   id contentView = send<id>(window, sel("contentView"));
 
   auto face = gfx::systemTypeface();
-  gfx::Widget root;
+  SelfTestRoot root;
   root.setFont(face ? gfx::Font(face, 13.0f) : gfx::Font());
   root.setBounds({0.0f, 0.0f, 480.0f, 220.0f});
   gfx::Slider gain;
@@ -322,6 +334,81 @@ int main(int argc, char** argv) {
   send<void>(view, sel("keyDown:"), event);
   std::printf("  'a' through keyDown: with the current input source gave: \"%s\"%s\n", field.getText().c_str(),
               field.composition().isActive() ? " (composing)" : "");
+
+  // ── A key with Command, offered before the menu ──
+  //
+  // A Mac offers it to performKeyEquivalent: of the key window's views first,
+  // and to the main menu only when they all answer NO. The menu here stands
+  // for a DAW's: it has a Paste, a Save and a Zoom of its own, and counts what
+  // reaches it.
+  std::printf("\n-- keys with Command --\n");
+  Class menuTargetClass = objc_allocateClassPair((Class) cls("NSObject"), "GsdfSelfTestMenuTarget", 0);
+  class_addMethod(menuTargetClass, sel("menuItem:"), (IMP) +[](id, SEL, id) { ++menuTaken; }, "v@:@");
+  objc_registerClassPair(menuTargetClass);
+  id menuTarget = send<id>((id) menuTargetClass, sel("new"));
+  id mainMenu = send<id>(cls("NSMenu"), sel("new"));
+  id editItem = send<id>(mainMenu, sel("addItemWithTitle:action:keyEquivalent:"), str("Edit"), (SEL) nullptr, str(""));
+  id editMenu = send<id>(send<id>(cls("NSMenu"), sel("alloc")), sel("initWithTitle:"), str("Edit"));
+  for (const char* letter : {"v", "s", "k"}) {
+    id item = send<id>(editMenu, sel("addItemWithTitle:action:keyEquivalent:"), str(letter), sel("menuItem:"), str(letter));
+    send<void>(item, sel("setTarget:"), menuTarget);
+  }
+  send<void>(editItem, sel("setSubmenu:"), editMenu);
+  send<void>(app, sel("setMainMenu:"), mainMenu);
+
+  // The text to paste is this test's own, never this Mac's clipboard.
+  *gfx::Clipboard::setter() = nullptr;
+  *gfx::Clipboard::getter() = nullptr;
+  gfx::Clipboard::setText("pasted");
+
+  constexpr unsigned long kCommand = 1ul << 20; // NSEventModifierFlagCommand
+  const auto keyEvent = [&](const char* letter, unsigned long flags) {
+    return reinterpret_cast<KeyEvent>(objc_msgSend)(
+        cls("NSEvent"), sel("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:"
+                            "charactersIgnoringModifiers:isARepeat:keyCode:"),
+        10ul /*NSEventTypeKeyDown*/, gfx::nsax::AxPoint{0.0, 0.0}, flags, 0.0, send<long>(window, sel("windowNumber")),
+        (id) nullptr, str(letter), str(letter), (BOOL) NO, (unsigned short) 0);
+  };
+  // Whether the window's views used it; the menu is asked only when they did not.
+  const auto press = [&](const char* letter, unsigned long flags = 1ul << 20) {
+    menuTaken = 0;
+    id e = keyEvent(letter, flags);
+    const bool used = send<BOOL>(window, sel("performKeyEquivalent:"), e) != NO;
+    if (!used) send<BOOL>(mainMenu, sel("performKeyEquivalent:"), e);
+    return used;
+  };
+
+  send<BOOL>(window, sel("makeFirstResponder:"), view);
+  peer.router()->setFocus(&field);
+  field.setText("");
+  check(press("v") && field.getText() == "pasted" && menuTaken == 0,
+        "Cmd-V pastes into the field and the menu is not asked: \"" + field.getText() + "\"");
+  check(!press("s") && menuTaken == 1, "Cmd-S, which a text field does not use, reaches the menu");
+  check(!press("k") && menuTaken == 1 && field.getText() == "pasted", "so does Cmd-K, and nothing is typed");
+  check(!press("v", 0ul) && field.getText() == "pasted", "a key without Command is left to keyDown:");
+
+  // While something is composed, Cmd-V commits it and pastes after it.
+  field.setText("");
+  reinterpret_cast<SetMarked>(objc_msgSend)(view, sel("setMarkedText:selectedRange:replacementRange:"), str("に"),
+                                            gfx::cocoa::NSRange2{1, 0},
+                                            gfx::cocoa::NSRange2{gfx::cocoa::kNSNotFound, 0});
+  check(press("v") && field.getText() == "にpasted" && send<BOOL>(view, sel("hasMarkedText")) == NO && menuTaken == 0,
+        "Cmd-V while composing commits, then pastes: \"" + field.getText() + "\"");
+
+  // An editor that saves with Cmd-S: the keys a field leaves go up to what holds it.
+  field.setText("");
+  root.saves = 0;
+  root.takesSave = true;
+  check(press("s") && root.saves == 1 && menuTaken == 0, "Cmd-S reaches an editor that saves with it, not the menu");
+
+  peer.router()->setFocus(nullptr);
+  check(!press("v") && menuTaken == 1 && field.getText().empty(), "without a focused field Cmd-V is the menu's");
+  check(!press("s") && menuTaken == 1 && root.saves == 1, "and so is Cmd-S");
+  peer.router()->setFocus(&field);
+  send<BOOL>(window, sel("makeFirstResponder:"), (id) nullptr);
+  check(!press("v") && menuTaken == 1 && field.getText().empty(),
+        "with the keyboard in another view of the window Cmd-V is the menu's");
+  send<BOOL>(window, sel("makeFirstResponder:"), view);
 
   // ── Bluetooth MIDI ──
   std::printf("\n-- Bluetooth MIDI --\n");

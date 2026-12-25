@@ -221,6 +221,12 @@ const RULES = [
    "`prepare()`. The rate is not fixed: a plugin that assumes 44100 or 48000 " +
    "is a plugin that breaks at 96k."],
 
+  ["Give a DSP that rings or remembers a `void reset()`.",
+   "A host calls it on the audio thread when the transport starts over: " +
+   "forget what sounds, allocate nothing. Without one CLAP and AU call " +
+   "`prepare()` there instead, which then must not allocate when the spec is " +
+   "the same, and a VST3 keeps an echo from before a stop."],
+
   ["A finite block can be muted at a level you name.",
    "The output guard turns a block with NaN or infinity into silence on its own. " +
    "A DSP that also defines `float outputLimit() const` has a finite block muted " +

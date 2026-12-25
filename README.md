@@ -21,6 +21,10 @@ projects find it with `gsdf kit path`.
 bump the version and add a CHANGELOG entry; `bash tests/test_sdk.sh` and `bash tests/test_kit.sh`
 pass on macOS before a release is tagged (`vX.Y.Z`), then GSDF's `SDK_REF` moves to it.
 
+**Before the first commit in a clone:** `sh hooks/install.sh`. From then on a commit that holds a private name, in a
+file, a file's name or the message, is stopped. The names are in `~/.config/gsdf/denylist.txt`, one on each line; without
+that list no commit goes through. GSDF's `SELF-HOSTING.md` says more.
+
 Derived from the [Sonore SDK](https://github.com/SonorieAI/sonore-sdk) by Sonorie, Apache-2.0
 (`framework/LICENSE`, `framework/NOTICE`, `framework/THIRD_PARTY_NOTICES.md`); not an official
 Sonore distribution. `framework/ORIGIN` records the upstream commit it was taken at (Sonore's tip;

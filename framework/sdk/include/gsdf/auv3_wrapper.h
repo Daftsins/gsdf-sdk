@@ -1447,6 +1447,14 @@ inline void auReset(id self, SEL) {
           : 0);
 }
 
+/** A bounce, as AUv2's kAudioUnitProperty_OfflineRender, which it is bridged
+ *  to: the DSP reads it per block (ctx.offline), and in spec.offline at the
+ *  next allocation or reset. The unit never looked. */
+inline void auSetRenderingOffline(id self, SEL, BOOL offline) {
+  sendSuper<void>(self, audioUnitBaseClass(), "setRenderingOffline:", offline);
+  if (Unit* unit = unitOf(self)) unit->shared.offline = offline != NO;
+}
+
 inline id auParameterTree(id self, SEL) {
   Unit* unit = unitOf(self);
   return unit ? unit->parameterTree : nil;
@@ -1598,6 +1606,7 @@ inline Class audioUnitClass() {
     addOverride(c, base, "allocateRenderResourcesAndReturnError:", (IMP) auAllocate, GSDF_AUV3_BOOL "@:^@");
     addOverride(c, base, "deallocateRenderResources", (IMP) auDeallocate, "v@:");
     addOverride(c, base, "reset", (IMP) auReset, "v@:");
+    addOverride(c, base, "setRenderingOffline:", (IMP) auSetRenderingOffline, "v@:" GSDF_AUV3_BOOL);
     addOverride(c, base, "parameterTree", (IMP) auParameterTree, "@@:");
     addOverride(c, base, "fullState", (IMP) auFullState, "@@:");
     addOverride(c, base, "setFullState:", (IMP) auSetFullState, "v@:@");

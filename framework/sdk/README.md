@@ -329,7 +329,7 @@ non-const `latencySamples()`, `tailSamples()`, `saveState()` or
 | `int latencySamples() const` | the host is told the delay, and told again when it changes |
 | `int tailSamples() const` | a reverb or delay is not cut off at stop or at the end of a render |
 | `float gainReduction() const` | the page's `gsdf.gr` / `onGR(cb)` shows it, in positive dB: forward a dynamics class's own (`return comp.gainReduction();`) and a gain-reduction meter has something to read |
-| `void reset()` | a host's "start over" calls it instead of `prepare()` (see below) |
+| `void reset()` | a host's "start over" calls it instead of `prepare()`; a VST3 forgets what sounded before a stop only with it (see below) |
 | `void saveState(gsdf::StateBag&) const` / `void loadState(const gsdf::StateBag&)` | extra state (a file path, a learned value) is saved with the session; include `<gsdf/state_bag.h>` before the struct |
 | `bool consumeStateDirty()` | the host is told the extra state changed, so it offers to save |
 | `void loadFile(const char* purpose, const char* path)` | the page's file picker (`gsdf.chooseFile(purpose)`) delivers a path |
@@ -346,7 +346,9 @@ buffers are sized, but it is not only called from the main thread: without a
 on the audio thread, and an LV2 host's switch into or out of freewheeling
 always does. So either give the DSP a `reset()` that forgets what is sounding
 and keeps what `prepare()` sized, or make `prepare()` allocate nothing when the
-rate and block size have not changed. `gsdf_add_rt_test(MyRt SOURCES
+rate and block size have not changed. A DSP that rings or remembers wants the
+`reset()`: a VST3 host's stop and start (`setProcessing()`) calls it and never
+`prepare()`, so without one an echo from before a stop is heard after it. `gsdf_add_rt_test(MyRt SOURCES
 plugin.cpp)` checks it: it builds a program with your plugin's source compiled
 in, which counts every allocation made on the audio thread across sample rates
 and block sizes (allocations only -- locks are not measured). It makes the

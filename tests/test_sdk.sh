@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/test_sdk.sh — the SDK's own checks, fast ones first, then its full suite.
 # 1. Fast (seconds, no plugin build): each tests/sdk/*_test.cpp is compiled against
-#    framework/sdk and must exit 0.
+#    framework/sdk and must exit 0. Then tests/windows_build.sh: a plugin cross-compiled for Windows (a minute).
 # 2. The SDK's own suite (minutes, a full build): the standalone SDK build (every example and every
 #    sdk/tests target) and its ctest, with the flags of the SDK's CI (sdk.yml); -j uses every core.
 # The script exits 0 only when the fast checks and every suite step (configure, build, AU install, ctest) pass.
@@ -20,6 +20,8 @@ for t in "$ROOT"/tests/sdk/*_test.cpp; do
 done
 echo "sdk: $PASS passed, $FAIL failed"
 FAST=1; { [ "$FAIL" = 0 ] && [ "$PASS" -gt 0 ]; } || FAST=0
+# A plugin built for Windows, from here (skipped, in words, without mingw-w64).
+bash "$ROOT/tests/windows_build.sh" || FAST=0
 # An Audio Unit is found and loaded through the system's registry, never by file, so the hosting,
 # instances and hosted-call fuzz tests can only load the AUs the build made once macOS has them
 # registered: the SDK's CI (sdk.yml, "Install and register the AUs") installs them before ctest. Here
