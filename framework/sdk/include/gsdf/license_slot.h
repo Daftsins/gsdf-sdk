@@ -9,7 +9,7 @@
 // (registerLicenseSlot) from a static initialiser in its own source file; nothing in the SDK names it.
 // A plugin that never includes this header is untouched.
 //
-// Header-only, no platform headers.
+// Header-only.
 #pragma once
 
 #include <gsdf/audio.h>
@@ -17,6 +17,16 @@
 #include <atomic>
 #include <string>
 #include <thread>
+
+#if defined(_WIN32) && !defined(_MSC_VER)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace gsdf {
 
@@ -74,12 +84,14 @@ inline LicenseSlot& licenseSlot() {
 /// One per process. The slot passed to startOnce() must stay alive for the rest of the process (a
 /// static or a leaked object): the audio hook keeps using it.
 ///
-/// A private slot's check() must bound its own waiting (a timeout on any network call): the
-/// destructor joins the thread, so unloading the plugin library waits for check() to return.
+/// A private slot's check() must bound its own waiting (a timeout on any network call): on a Mac and
+/// on Linux the destructor joins the thread, so unloading the plugin library waits for check() to
+/// return. On Windows it is the other way round: the library stays until check() has returned, and
+/// whoever unloaded it goes on.
 class LicenseCache {
 public:
   static LicenseCache& get() {
-    static LicenseCache cache;  // destroyed at library unload / process exit: joins the thread
+    static LicenseCache cache;  // destroyed at library unload / process exit: see the destructor
     return cache;
   }
 
@@ -89,10 +101,18 @@ public:
     bool expected = false;
     if (!started_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
     slot_.store(&slot, std::memory_order_release);
+#if defined(_WIN32) && !defined(_MSC_VER)
+    // Microsoft's runtime has every thread hold the library its code is in. Others don't, and
+    // nothing could be waited for in the destructor (see there): so the library stays.
+    HMODULE here = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                       reinterpret_cast<LPCWSTR>(&licenseSlot), &here);
+#endif
     thread_ = std::thread([this, &slot] {
       LicenseAnswer a = slot.check();
       howToFix_ = std::move(a.howToFix);  // written before the release store below, read after the acquire
       status_.store((int)a.status, std::memory_order_release);
+      over_.store(true, std::memory_order_release);
     });
   }
 
@@ -116,13 +136,27 @@ public:
   LicenseCache& operator=(const LicenseCache&) = delete;
 
   ~LicenseCache() {
-    if (thread_.joinable()) thread_.join();
+    if (!thread_.joinable()) return;
+#if defined(_WIN32)
+    // The check's thread holds the plugin's library until it is over. A host that closes the plugin
+    // sooner -- one that scans does -- leaves that thread as the last to let go of it, and then this
+    // runs ON it: joining would be waiting for itself, which ends the host. Or the thread let go
+    // first and is on its way out: that way needs the lock Windows holds while it unloads a library,
+    // which is now, so joining would never return. In both cases the check is over and the thread
+    // is in Windows' own code, so nothing is left to wait for.
+    if (thread_.get_id() == std::this_thread::get_id() || over_.load(std::memory_order_acquire)) {
+      thread_.detach();
+      return;
+    }
+#endif
+    thread_.join();
   }
 
 private:
   LicenseCache() = default;
 
   std::atomic<bool> started_{false};
+  std::atomic<bool> over_{false};  // the check has answered, and its thread touches nothing here any more
   std::atomic<LicenseSlot*> slot_{nullptr};
   std::atomic<int> status_{(int)LicenseStatus::Unknown};
   // The audio thread must never wait on this: a lock-free atomic is what status() relies on.

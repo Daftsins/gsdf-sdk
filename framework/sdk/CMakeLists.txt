@@ -1142,6 +1142,16 @@ elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   if(UNIX AND NOT APPLE)
     _gsdf_plugin_exports(GsdfModuleFixture GetPluginFactory ModuleEntry ModuleExit)
   endif()
+  # A module that is unloaded while its licence is still being checked.
+  add_library(GsdfLicenseUnloadFixture MODULE tests/license_unload_fixture.cpp)
+  target_link_libraries(GsdfLicenseUnloadFixture PRIVATE gsdf_sdk Threads::Threads)
+  set_target_properties(GsdfLicenseUnloadFixture PROPERTIES
+    PREFIX "" LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
+  add_executable(license_unload_test tests/license_unload_test.cpp)
+  target_compile_features(license_unload_test PRIVATE cxx_std_17)
+  target_link_libraries(license_unload_test PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+  add_test(NAME license_unload
+           COMMAND license_unload_test "$<TARGET_FILE:GsdfLicenseUnloadFixture>")
   # VST3 processors written against the C API -- one with a sidechain bus,
   # one that takes stereo only -- counting every block whose buses differ
   # from the arrangements they agreed to.

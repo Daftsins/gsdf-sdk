@@ -97,6 +97,7 @@
     "install_consume": 38.664,
     "instances": 2.005,
     "javascript": 5.217,
+    "license_unload": 0.835,
     "lv2_aux_outs": 0.111,
     "lv2_bypass": 0.092,
     "lv2_effect": 0.025,
@@ -183,6 +184,7 @@
     "au_input": "2026-12-24, 1 runs",
     "font_clip": "2026-12-25, 1 runs",
     "host_no_reset": "2026-12-25, 1 runs",
-    "host_reset": "2026-12-25, 1 runs"
+    "host_reset": "2026-12-25, 1 runs",
+    "license_unload": "2026-12-25, 1 runs"
   }
 }

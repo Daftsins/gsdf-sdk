@@ -32,6 +32,11 @@ kept unchanged in [docs/sonore-history.md](docs/sonore-history.md).
 - An Audio Unit effect is heard in a host that hands its input over in buffers of its own, as REAPER does. `render`
   (`au_wrapper.h`) pulled the input through the host's output list, so the DSP worked in the old, empty buffers and the
   plugin was silent. It pulls through a list of its own now, as the AUv3 did already. Test: `au_input_test`.
+- On Windows a plugin with a licence slot can be closed while its check is still running, as a host does that scans.
+  The check's thread is then the last to hold the library, so `LicenseCache`'s destructor ran on it and joined it: a
+  thread waiting for itself, which ended the host (pluginval, about once in 70 openings). It lets go of a thread
+  whose check is over now, and waits for one only where that can end (`license_slot.h`). Test: `license_unload`, with
+  checks of 0 to 50 ms.
 
 ## 4.3.0 — 2026-12-21
 
